@@ -129,21 +129,21 @@ async def main() -> None:
         default=DefaultBotProperties(parse_mode=ParseMode.HTML),
     )
     web_runner = None
+    web_runner = await start_server(
+        create_app(
+            config=config,
+            user_repo=user_repo,
+            product_repo=product_repo,
+            order_repo=order_repo,
+            audit_repo=audit_repo,
+            text_service=text_service,
+            bot=bot,
+            order_service=order_service,
+            referral_service=referral_service,
+        ),
+        config,
+    )
     if config.webapp_url:
-        web_runner = await start_server(
-            create_app(
-                config=config,
-                user_repo=user_repo,
-                product_repo=product_repo,
-                order_repo=order_repo,
-                audit_repo=audit_repo,
-                text_service=text_service,
-                bot=bot,
-                order_service=order_service,
-                referral_service=referral_service,
-            ),
-            config,
-        )
         try:
             await bot.set_chat_menu_button(
                 menu_button=MenuButtonWebApp(
