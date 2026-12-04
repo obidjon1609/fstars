@@ -1,0 +1,56 @@
+(() => {
+  const tg = window.Telegram?.WebApp;
+  if (tg) { tg.ready(); tg.expand(); }
+  const initData = tg?.initData || "";
+  const state = { me: null, products: [], category: "all" };
+  const $ = (id) => document.getElementById(id);
+  const money = (value) => `${Number(value || 0).toLocaleString("uz-UZ")} so'm`;
+  const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (ch) => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[ch]));
+  const statusText = { pending: "Kutilmoqda", processing: "Jarayonda", completed: "Bajarildi", rejected: "Rad etildi", cancelled: "Bekor qilindi", review: "Tekshiruvda", partial: "Qisman bajarildi", api_failed: "Xatolik" };
+  const api = async (path, options = {}) => {
+    const response = await fetch(path, { ...options, headers: { "Content-Type": "application/json", "X-Telegram-Init-Data": initData, ...(options.headers || {}) } });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok || body.ok === false) throw new Error(body.error || "So'rov bajarilmadi");
+    return body;
+  };
+  const toast = (message) => { $("toast").textContent = message; $("toast").classList.add("show"); setTimeout(() => $("toast").classList.remove("show"), 3000); };
+  const iconFor = (category) => ({ gift: "🎁", premium: "💎", stars: "⭐" }[category] || "🛍️");
+
+  function renderMe() {
+    const user = state.me;
+    if (!user) return;
+    $("greeting").textContent = `Salom, ${(user.full_name || "do'st").split(" ")[0]}!`;
+    $("balance").textContent = money(user.balance);
+  }
+
+  function renderCategories() {
+    const categories = ["all", ...new Set(state.products.map((item) => item.category))];
+    $("categoryTabs").innerHTML = categories.map((category) => `<button class="chip ${state.category === category ? "active" : ""}" data-category="${esc(category)}">${category === "all" ? "Barchasi" : esc(category)}</button>`).join("");
+    $("categoryTabs").querySelectorAll("[data-category]").forEach((button) => button.onclick = () => { state.category = button.dataset.category; renderCategories(); renderCatalog(); });
+  }
+
+  function renderCatalog() {
+    const products = state.category === "all" ? state.products : state.products.filter((item) => item.category === state.category);
+    $("catalog").innerHTML = products.length ? products.map((product) => `<article class="product"><div><div class="product-icon">${iconFor(product.category)}</div><h3>${esc(product.title)}</h3><p class="price">${money(product.price_uzs)}</p></div><button data-product="${product.id}">Tanlash</button></article>`).join("") : `<div class="order"><p class="muted">Hozircha mahsulotlar yo'q.</p></div>`;
+    $("catalog").querySelectorAll("[data-product]").forEach((button) => button.onclick = () => openCheckout(state.products.find((item) => item.id === Number(button.dataset.product))));
+  }
+
+  function renderOrders(orders, target = $("orders"), admin = false) {
+    target.innerHTML = orders.length ? orders.map((order) => `<article class="order"><div class="order-head"><div><h3 class="order-title">${esc(order.order_uid)}</h3><p class="order-meta">${esc(order.order_type)} · ${esc(order.target)}${admin && order.full_name ? ` · ${esc(order.full_name)}` : ""}</p></div><strong class="order-amount">${money(order.amount_uzs)}</strong></div><span class="status ${esc(order.status)}">${statusText[order.status] || esc(order.status)}</span>${admin ? `<div class="admin-order-actions"><button data-status="processing" data-order="${esc(order.order_uid)}">Jarayonga</button><button data-status="completed" data-order="${esc(order.order_uid)}">Bajarildi</button><button class="reject" data-status="rejected" data-order="${esc(order.order_uid)}">Rad etish</button></div>` : order.status === "pending" ? `<div class="admin-order-actions"><button class="reject" data-cancel="${esc(order.order_uid)}">Bekor qilish</button></div>` : ""}</article>`).join("") : `<div class="order"><p class="muted">Buyurtmalar topilmadi.</p></div>`;
+    target.querySelectorAll("[data-cancel]").forEach((button) => button.onclick = async () => { try { await api(`/api/orders/${encodeURIComponent(button.dataset.cancel)}/cancel`, { method: "POST" }); toast("Buyurtma bekor qilindi"); loadOrders(); } catch (error) { toast(error.message); } });
+    target.querySelectorAll("[data-status]").forEach((button) => button.onclick = async () => { try { await api(`/api/admin/orders/${encodeURIComponent(button.dataset.order)}/status`, { method: "POST", body: JSON.stringify({ status: button.dataset.status }) }); toast("Status yangilandi"); loadAdmin(); } catch (error) { toast(error.message); } });
+  }
+
+  async function loadOrders() { try { renderOrders((await api("/api/orders")).orders); } catch (error) { toast(error.message); } }
+  async function loadCatalog() { try { state.products = (await api("/api/catalog")).products; renderCategories(); renderCatalog(); } catch (error) { toast(error.message); } }
+  async function loadAdmin() { try { const [overview, orderData] = await Promise.all([api("/api/admin/overview"), api(`/api/admin/orders?status=${encodeURIComponent($("statusFilter").value)}`)]); const s = overview.stats; $("adminStats").innerHTML = `<div class="stat"><span class="muted">Foydalanuvchilar</span><strong>${overview.users}</strong></div><div class="stat"><span class="muted">Bugungi buyurtma</span><strong>${s.today_orders}</strong></div><div class="stat"><span class="muted">Bugungi tushum</span><strong>${money(s.today_revenue)}</strong></div><div class="stat"><span class="muted">Jami tushum</span><strong>${money(s.total_revenue)}</strong></div>`; renderOrders(orderData.orders, $("adminOrders"), true); } catch (error) { toast(error.message); } }
+
+  function showView(view) { document.querySelectorAll(".view").forEach((item) => item.classList.add("hidden")); $(`${view}View`).classList.remove("hidden"); document.querySelectorAll(".tab").forEach((tab) => tab.classList.toggle("active", tab.dataset.view === view)); if (view === "orders") loadOrders(); if (view === "admin") loadAdmin(); }
+  function openCheckout(product) { if (!product) return; $("checkoutTitle").textContent = product.title; $("checkoutPrice").textContent = money(product.price_uzs); $("target").value = ""; $("checkoutForm").dataset.productId = product.id; $("checkoutDialog").showModal(); }
+
+  $("checkoutForm").onsubmit = async (event) => { event.preventDefault(); const button = $("checkoutButton"); button.disabled = true; try { const result = await api("/api/orders", { method: "POST", body: JSON.stringify({ product_id: Number($("checkoutForm").dataset.productId), target: $("target").value }) }); $("checkoutDialog").close(); const payment = result.payment || {}; const message = `Buyurtma yaratildi: ${result.order.order_uid}\nKarta: ${payment.card_number || "Admin bilan bog'laning"}\nTo'lovdan keyin chekni bot chatiga yuboring.`; if (tg?.showPopup) tg.showPopup({ title: "Buyurtma tayyor", message, buttons: [{ type: "ok" }] }); else toast(message); showView("orders"); } catch (error) { toast(error.message); } finally { button.disabled = false; } };
+  document.querySelectorAll("[data-view]").forEach((button) => button.onclick = () => showView(button.dataset.view));
+  $("refreshCatalog").onclick = loadCatalog; $("refreshOrders").onclick = loadOrders; $("refreshAdmin").onclick = loadAdmin; $("loadAdminOrders").onclick = loadAdmin;
+  $("loading").classList.remove("hidden");
+  (async () => { try { state.me = (await api("/api/me")).user; renderMe(); await loadCatalog(); if (state.me?.is_admin) $("adminTab").classList.remove("hidden"); } catch (error) { toast(`${error.message}. Mini App'ni Telegram ichidan oching.`); } finally { $("loading").classList.add("hidden"); } })();
+})();

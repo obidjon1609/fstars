@@ -177,6 +177,26 @@ class UserRepository:
         row = await cursor.fetchone()
         return int(row["cnt"]) if row else 0
 
+    async def search(self, query: str = "", limit: int = 30) -> list[dict[str, Any]]:
+        conn = self.db.get_connection()
+        query = query.strip()
+        if query:
+            like = f"%{query}%"
+            cursor = await conn.execute(
+                """
+                SELECT * FROM users
+                WHERE CAST(user_id AS TEXT) LIKE ? OR username LIKE ? OR full_name LIKE ?
+                ORDER BY created_at DESC LIMIT ?
+                """,
+                (like, like, like, limit),
+            )
+        else:
+            cursor = await conn.execute(
+                "SELECT * FROM users ORDER BY created_at DESC LIMIT ?", (limit,)
+            )
+        rows = await cursor.fetchall()
+        return [dict(r) for r in rows]
+
 
 class ProductRepository:
     def __init__(self, db: DatabaseManager) -> None:
@@ -196,6 +216,14 @@ class ProductRepository:
                 "SELECT * FROM products WHERE category = ? ORDER BY price_uzs ASC, id ASC",
                 (category,),
             )
+        rows = await cursor.fetchall()
+        return [dict(r) for r in rows]
+
+    async def get_active_catalog(self) -> list[dict[str, Any]]:
+        conn = self.db.get_connection()
+        cursor = await conn.execute(
+            "SELECT * FROM products WHERE is_active = 1 ORDER BY category ASC, price_uzs ASC, id ASC"
+        )
         rows = await cursor.fetchall()
         return [dict(r) for r in rows]
 
@@ -286,6 +314,19 @@ class OrderRepository:
         conn = self.db.get_connection()
         cursor = await conn.execute(
             "SELECT * FROM orders WHERE order_uid = ?", (order_uid,)
+        )
+        row = await cursor.fetchone()
+        return dict(row) if row is not None else None
+
+    async def get_latest_pending_order(self, user_id: int) -> dict[str, Any] | None:
+        conn = self.db.get_connection()
+        cursor = await conn.execute(
+            """
+            SELECT * FROM orders
+            WHERE user_id = ? AND status = 'pending' AND receipt_file_id IS NULL
+            ORDER BY rowid DESC LIMIT 1
+            """,
+            (user_id,),
         )
         row = await cursor.fetchone()
         return dict(row) if row is not None else None
@@ -402,6 +443,39 @@ class OrderRepository:
         )
         rows = await cursor.fetchall()
         return [dict(r) for r in rows]
+
+    async def get_admin_orders(
+        self, status: str | None = None, limit: int = 50
+    ) -> list[dict[str, Any]]:
+        conn = self.db.get_connection()
+        if status:
+            cursor = await conn.execute(
+                """
+                SELECT o.*, u.username, u.full_name
+                FROM orders o LEFT JOIN users u ON u.user_id = o.user_id
+                WHERE o.status = ? ORDER BY o.rowid DESC LIMIT ?
+                """,
+                (status, limit),
+            )
+        else:
+            cursor = await conn.execute(
+                """
+                SELECT o.*, u.username, u.full_name
+                FROM orders o LEFT JOIN users u ON u.user_id = o.user_id
+                ORDER BY o.rowid DESC LIMIT ?
+                """,
+                (limit,),
+            )
+        rows = await cursor.fetchall()
+        return [dict(r) for r in rows]
+
+    async def get_status_counts(self) -> dict[str, int]:
+        conn = self.db.get_connection()
+        cursor = await conn.execute(
+            "SELECT status, COUNT(*) AS count FROM orders GROUP BY status"
+        )
+        rows = await cursor.fetchall()
+        return {str(row["status"]): int(row["count"]) for row in rows}
 
     async def count_user_pending_orders(self, user_id: int) -> int:
         conn = self.db.get_connection()

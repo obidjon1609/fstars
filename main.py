@@ -9,7 +9,7 @@ from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import FSInputFile
+from aiogram.types import FSInputFile, MenuButtonWebApp, WebAppInfo
 from bot.handlers import get_main_router
 from bot.keyboards.inline import rent_removal_keyboard
 from bot.ui.custom_emojis import ce
@@ -32,6 +32,7 @@ from services import (
     ReferralService,
     TextService,
 )
+from webapp.server import create_app, start_server, stop_server
 
 
 def setup_logging() -> None:
@@ -127,6 +128,30 @@ async def main() -> None:
         token=config.bot_token,
         default=DefaultBotProperties(parse_mode=ParseMode.HTML),
     )
+    web_runner = None
+    if config.webapp_url:
+        web_runner = await start_server(
+            create_app(
+                config=config,
+                user_repo=user_repo,
+                product_repo=product_repo,
+                order_repo=order_repo,
+                audit_repo=audit_repo,
+                text_service=text_service,
+                bot=bot,
+                order_service=order_service,
+                referral_service=referral_service,
+            ),
+            config,
+        )
+        try:
+            await bot.set_chat_menu_button(
+                menu_button=MenuButtonWebApp(
+                    text="FStars Shop", web_app=WebAppInfo(url=config.webapp_url)
+                )
+            )
+        except Exception as exc:
+            logging.getLogger(__name__).warning("Could not set Mini App menu button: %s", exc)
     dp = Dispatcher(storage=MemoryStorage())
     dp.include_router(get_main_router())
     dp.workflow_data.update(
@@ -165,6 +190,7 @@ async def main() -> None:
         )
         await order_service.close()
         await gifter_service.close()
+        await stop_server(web_runner)
         await db.close()
         await bot.session.close()
 

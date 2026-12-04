@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="uz">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>FStars Shop</title>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <link rel="stylesheet" href="/assets/styles.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <header class="topbar">
+        <div>
+          <p class="eyebrow">FSTARS SHOP</p>
+          <h1 id="greeting">Salom!</h1>
+        </div>
+        <button class="avatar" id="profileButton" aria-label="Profil">👤</button>
+      </header>
+
+      <section class="balance-card">
+        <div>
+          <span class="muted">Balansingiz</span>
+          <strong id="balance">0 so'm</strong>
+        </div>
+        <button class="small-button" data-view="orders">Buyurtmalar</button>
+      </section>
+
+      <nav class="tabs" aria-label="Bo'limlar">
+        <button class="tab active" data-view="shop">Do'kon</button>
+        <button class="tab" data-view="orders">Buyurtmalar</button>
+        <button class="tab hidden" id="adminTab" data-view="admin">Admin</button>
+      </nav>
+
+      <section id="shopView" class="view">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">KATALOG</p>
+            <h2>Xizmatni tanlang</h2>
+          </div>
+          <button class="icon-button" id="refreshCatalog" title="Yangilash">↻</button>
+        </div>
+        <div id="categoryTabs" class="chips"></div>
+        <div id="catalog" class="product-grid"></div>
+      </section>
+
+      <section id="ordersView" class="view hidden">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">TARIX</p>
+            <h2>Buyurtmalarim</h2>
+          </div>
+          <button class="icon-button" id="refreshOrders" title="Yangilash">↻</button>
+        </div>
+        <div id="orders" class="stack"></div>
+      </section>
+
+      <section id="adminView" class="view hidden">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">BOSHQARUV</p>
+            <h2>Admin dashboard</h2>
+          </div>
+          <button class="icon-button" id="refreshAdmin" title="Yangilash">↻</button>
+        </div>
+        <div id="adminStats" class="stats-grid"></div>
+        <div class="admin-toolbar">
+          <select id="statusFilter">
+            <option value="">Barcha buyurtmalar</option>
+            <option value="pending">Kutilmoqda</option>
+            <option value="processing">Jarayonda</option>
+            <option value="completed">Bajarilgan</option>
+            <option value="rejected">Rad etilgan</option>
+          </select>
+          <button class="small-button" id="loadAdminOrders">Yuklash</button>
+        </div>
+        <div id="adminOrders" class="stack"></div>
+      </section>
+
+      <div id="loading" class="loading">Yuklanmoqda...</div>
+      <div id="toast" class="toast" role="status"></div>
+    </main>
+
+    <dialog id="checkoutDialog">
+      <form method="dialog" class="dialog-card" id="checkoutForm">
+        <button class="dialog-close" value="cancel" aria-label="Yopish">×</button>
+        <p class="eyebrow">BUYURTMA</p>
+        <h2 id="checkoutTitle">Mahsulot</h2>
+        <p class="price" id="checkoutPrice">0 so'm</p>
+        <label for="target">Qabul qiluvchi username yoki ID</label>
+        <input id="target" name="target" placeholder="@username" autocomplete="off" required />
+        <p class="hint">O'zingizga olish uchun Telegram username’ingizni kiriting.</p>
+        <button class="primary-button" id="checkoutButton" value="default">Buyurtma yaratish</button>
+      </form>
+    </dialog>
+
+    <script src="/assets/app.js"></script>
+  </body>
+</html>
