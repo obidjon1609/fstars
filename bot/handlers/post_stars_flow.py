@@ -1,0 +1,128 @@
+import re
+from aiogram import Bot, F, Router
+from aiogram.fsm.context import FSMContext
+from aiogram.types import Message
+from bot.filters import DynamicButtonFilter
+from bot.handlers.moderation import submit_receipt_to_admins
+from bot.keyboards.inline import payment_keyboard
+from bot.keyboards.reply import cancel_keyboard
+from bot.states import PostStarsState
+from config import Config
+from database.repositories import OrderRepository, UserRepository
+from services.order_service import OrderService
+from services.text_service import TextService
+
+
+router = Router()
+POST_LINK_PATTERN = re.compile(r"^https?://t\.me/[A-Za-z0-9_]+/\d+(?:\?.*)?$")
+
+
+@router.message(DynamicButtonFilter("btn_post_stars"))
+async def start_post_stars(
+    message: Message, state: FSMContext, text_service: TextService
+) -> None:
+    await state.set_state(PostStarsState.waiting_for_link)
+    await message.answer(
+        text_service.get_text("post_stars_ask_link"),
+        reply_markup=cancel_keyboard(text_service),
+    )
+
+
+@router.message(PostStarsState.waiting_for_link, F.text)
+async def process_post_link(
+    message: Message, state: FSMContext, text_service: TextService
+) -> None:
+    link = message.text.strip()
+    if not POST_LINK_PATTERN.match(link):
+        await message.answer(
+            "⚠️ Havola noto‘g‘ri. Iltimos, ommaviy Telegram post havolasini yuboring:\n<i>Masalan: https://t.me/channel/123</i>"
+        )
+        return
+
+    await state.update_data(post_link=link)
+    await state.set_state(PostStarsState.waiting_for_amount)
+    price = text_service.get_int_setting("post_star_price_uzs", 250)
+    min_stars = text_service.get_int_setting("min_post_stars", 1)
+    await message.answer(
+        text_service.get_text(
+            "post_stars_ask_amount", price=f"{price:,}", min_stars=min_stars
+        ),
+        reply_markup=cancel_keyboard(text_service),
+    )
+
+
+@router.message(PostStarsState.waiting_for_amount, F.text)
+async def process_post_stars_amount(
+    message: Message,
+    state: FSMContext,
+    user_repo: UserRepository,
+    order_repo: OrderRepository,
+    text_service: TextService,
+) -> None:
+    raw = message.text.strip()
+    if not raw.isdigit():
+        await message.answer("⚠️ Iltimos, faqat butun son kiriting.")
+        return
+
+    stars = int(raw)
+    min_stars = text_service.get_int_setting("min_post_stars", 1)
+    if stars < min_stars:
+        await message.answer(f"⚠️ Minimal miqdor: <b>{min_stars}</b> ta stars.")
+        return
+
+    data = await state.get_data()
+    link = data["post_link"]
+    unit_price = text_service.get_int_setting("post_star_price_uzs", 250)
+    amount_uzs = stars * unit_price
+    order_uid = OrderService.generate_order_uid()
+
+    await order_repo.create_order(
+        order_uid=order_uid,
+        user_id=message.from_user.id,
+        order_type="post_stars",
+        target=link,
+        quantity=stars,
+        amount_uzs=amount_uzs,
+        payment_method="p2p_card",
+        status="pending",
+    )
+    await state.update_data(order_uid=order_uid)
+    await state.set_state(PostStarsState.waiting_for_payment)
+
+    user = await user_repo.get_by_id(message.from_user.id)
+    show_balance_btn = bool(user and float(user["balance"]) >= amount_uzs)
+    card_number = text_service.get_setting("card_number", "8600 0000 0000 0000")
+    card_holder = text_service.get_setting("card_holder", "Admin Name")
+
+    invoice = text_service.get_text(
+        "payment_invoice",
+        order_uid=order_uid,
+        item_title=f"⭐ {stars} ta Post Stars",
+        target=link,
+        amount=f"{amount_uzs:,}",
+        card_number=card_number,
+        card_holder=card_holder,
+    )
+    await message.answer(
+        invoice,
+        reply_markup=payment_keyboard(order_uid, card_number, show_balance_btn),
+    )
+
+
+@router.message(PostStarsState.waiting_for_payment)
+async def process_post_stars_receipt(
+    message: Message,
+    bot: Bot,
+    state: FSMContext,
+    config: Config,
+    order_repo: OrderRepository,
+    text_service: TextService,
+) -> None:
+    data = await state.get_data()
+    order_uid = data.get("order_uid")
+    if not order_uid:
+        await state.clear()
+        return
+    await submit_receipt_to_admins(
+        bot, message, state, order_uid, order_repo, text_service, config
+    )

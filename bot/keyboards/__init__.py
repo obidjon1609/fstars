@@ -1,0 +1,41 @@
+from bot.keyboards.inline import (
+    admin_cms_item_keyboard,
+    admin_cms_list_keyboard,
+    admin_pricing_menu_keyboard,
+    admin_product_item_keyboard,
+    admin_products_manage_keyboard,
+    admin_referral_keyboard,
+    admin_settings_keyboard,
+    admin_stats_keyboard,
+    manual_fulfillment_keyboard,
+    moderation_keyboard,
+    payment_keyboard,
+    referral_keyboard,
+)
+from bot.keyboards.reply import (
+    admin_menu_keyboard,
+    cancel_keyboard,
+    main_menu_keyboard,
+    products_reply_keyboard,
+    target_keyboard,
+)
+
+__all__ = [
+    "main_menu_keyboard",
+    "cancel_keyboard",
+    "target_keyboard",
+    "products_reply_keyboard",
+    "admin_menu_keyboard",
+    "payment_keyboard",
+    "moderation_keyboard",
+    "manual_fulfillment_keyboard",
+    "referral_keyboard",
+    "admin_cms_list_keyboard",
+    "admin_cms_item_keyboard",
+    "admin_pricing_menu_keyboard",
+    "admin_products_manage_keyboard",
+    "admin_product_item_keyboard",
+    "admin_referral_keyboard",
+    "admin_settings_keyboard",
+    "admin_stats_keyboard",
+]

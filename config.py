@@ -1,0 +1,37 @@
+from dataclasses import dataclass
+import os
+from dotenv import load_dotenv
+
+load_dotenv()
+
+
+@dataclass(frozen=True)
+class Config:
+    bot_token: str
+    admin_ids: tuple[int, ...]
+    primary_admin_id: int
+    gifter_api_url: str
+    gifter_api_key: str
+    db_path: str
+
+
+def load_config() -> Config:
+    bot_token = os.getenv("BOT_TOKEN", "").strip()
+    raw_admins = os.getenv("ADMIN_IDS", "")
+    admin_ids = tuple(
+        int(item.strip())
+        for item in raw_admins.split(",")
+        if item.strip().isdigit()
+    )
+    primary_admin_id = admin_ids[0] if admin_ids else 8200387119
+    gifter_api_url = os.getenv("GIFTER_API_URL", "").strip().rstrip("/")
+    gifter_api_key = os.getenv("GIFTER_API_KEY", "").strip()
+    db_path = os.getenv("DB_PATH", "database/bot.db").strip()
+    return Config(
+        bot_token=bot_token,
+        admin_ids=admin_ids,
+        primary_admin_id=primary_admin_id,
+        gifter_api_url=gifter_api_url,
+        gifter_api_key=gifter_api_key,
+        db_path=db_path,
+    )

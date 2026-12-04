@@ -1,0 +1,194 @@
+from aiogram import Bot, F, Router
+from aiogram.fsm.context import FSMContext
+from aiogram.types import Message
+from bot.filters import DynamicButtonFilter
+from bot.handlers.moderation import submit_receipt_to_admins
+from bot.keyboards.inline import payment_keyboard
+from bot.keyboards.reply import (
+    main_menu_keyboard,
+    products_reply_keyboard,
+    target_keyboard,
+)
+from bot.states import CatalogOrderState
+from config import Config
+from database.repositories import OrderRepository, ProductRepository, UserRepository
+from services.order_service import OrderService
+from services.text_service import TextService
+
+
+router = Router()
+
+
+async def _open_catalog(
+    message: Message,
+    state: FSMContext,
+    category: str,
+    prompt_key: str,
+    product_repo: ProductRepository,
+    text_service: TextService,
+) -> None:
+    products = await product_repo.get_by_category(category, active_only=True)
+    if not products:
+        await message.answer(
+            "⚠️ Hozircha ushbu bo‘limda faol mahsulotlar mavjud emas.",
+            reply_markup=main_menu_keyboard(text_service),
+        )
+        return
+    await state.update_data(category=category)
+    await state.set_state(CatalogOrderState.choosing_product)
+    await message.answer(
+        text_service.get_text(prompt_key),
+        reply_markup=products_reply_keyboard(products, text_service),
+    )
+
+
+@router.message(DynamicButtonFilter("btn_gift"))
+async def open_gifts_catalog(
+    message: Message,
+    state: FSMContext,
+    product_repo: ProductRepository,
+    text_service: TextService,
+) -> None:
+    await _open_catalog(
+        message, state, "gift", "catalog_choose_gift", product_repo, text_service
+    )
+
+
+@router.message(DynamicButtonFilter("btn_premium"))
+async def open_premium_catalog(
+    message: Message,
+    state: FSMContext,
+    product_repo: ProductRepository,
+    text_service: TextService,
+) -> None:
+    await _open_catalog(
+        message, state, "premium", "catalog_choose_premium", product_repo, text_service
+    )
+
+
+@router.message(DynamicButtonFilter("btn_stars_account"))
+async def open_stars_catalog(
+    message: Message,
+    state: FSMContext,
+    product_repo: ProductRepository,
+    text_service: TextService,
+) -> None:
+    await _open_catalog(
+        message, state, "stars", "catalog_choose_stars", product_repo, text_service
+    )
+
+
+@router.message(CatalogOrderState.choosing_product, F.text)
+async def process_product_choice(
+    message: Message,
+    state: FSMContext,
+    product_repo: ProductRepository,
+    text_service: TextService,
+) -> None:
+    data = await state.get_data()
+    category = data.get("category", "gift")
+    products = await product_repo.get_by_category(category, active_only=True)
+    selected = None
+    for product in products:
+        expected = f"{product['title']} — {int(product['price_uzs']):,} so‘m"
+        if message.text.strip() == expected:
+            selected = product
+            break
+
+    if not selected:
+        await message.answer("⚠️ Iltimos, quyidagi tugmalardan birini tanlang.")
+        return
+
+    await state.update_data(
+        product_id=selected["id"],
+        product_title=selected["title"],
+        price_uzs=int(selected["price_uzs"]),
+    )
+    await state.set_state(CatalogOrderState.waiting_for_target)
+    await message.answer(
+        text_service.get_text("catalog_ask_target"),
+        reply_markup=target_keyboard(text_service),
+    )
+
+
+@router.message(CatalogOrderState.waiting_for_target, F.text)
+async def process_target_input(
+    message: Message,
+    state: FSMContext,
+    user_repo: UserRepository,
+    order_repo: OrderRepository,
+    text_service: TextService,
+) -> None:
+    self_label, _ = text_service.get_button("btn_self")
+    raw_text = message.text.strip()
+
+    if raw_text == self_label.strip():
+        if message.from_user.username:
+            target = f"@{message.from_user.username}"
+        else:
+            target = f"ID:{message.from_user.id}"
+    else:
+        cleaned = raw_text.lstrip("@")
+        if len(cleaned) < 3 or " " in cleaned:
+            await message.answer(
+                "⚠️ Iltimos, to‘g‘ri @username kiriting yoki <b>O‘zimga olish</b> tugmasini bosing."
+            )
+            return
+        target = f"@{cleaned}"
+
+    data = await state.get_data()
+    category = data.get("category", "gift")
+    product_title = data.get("product_title", "Mahsulot")
+    amount_uzs = int(data.get("price_uzs", 0))
+    order_uid = OrderService.generate_order_uid()
+
+    await order_repo.create_order(
+        order_uid=order_uid,
+        user_id=message.from_user.id,
+        order_type=category,
+        target=target,
+        quantity=1,
+        amount_uzs=amount_uzs,
+        payment_method="p2p_card",
+        status="pending",
+    )
+    await state.update_data(order_uid=order_uid)
+    await state.set_state(CatalogOrderState.waiting_for_payment)
+
+    user = await user_repo.get_by_id(message.from_user.id)
+    show_balance_btn = bool(user and float(user["balance"]) >= amount_uzs)
+    card_number = text_service.get_setting("card_number", "8600 0000 0000 0000")
+    card_holder = text_service.get_setting("card_holder", "Admin Name")
+
+    invoice = text_service.get_text(
+        "payment_invoice",
+        order_uid=order_uid,
+        item_title=product_title,
+        target=target,
+        amount=f"{amount_uzs:,}",
+        card_number=card_number,
+        card_holder=card_holder,
+    )
+    await message.answer(
+        invoice,
+        reply_markup=payment_keyboard(order_uid, card_number, show_balance_btn),
+    )
+
+
+@router.message(CatalogOrderState.waiting_for_payment)
+async def process_catalog_receipt(
+    message: Message,
+    bot: Bot,
+    state: FSMContext,
+    config: Config,
+    order_repo: OrderRepository,
+    text_service: TextService,
+) -> None:
+    data = await state.get_data()
+    order_uid = data.get("order_uid")
+    if not order_uid:
+        await state.clear()
+        return
+    await submit_receipt_to_admins(
+        bot, message, state, order_uid, order_repo, text_service, config
+    )
