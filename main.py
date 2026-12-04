@@ -147,7 +147,7 @@ async def main() -> None:
         try:
             await bot.set_chat_menu_button(
                 menu_button=MenuButtonWebApp(
-                    text="FStars Shop", web_app=WebAppInfo(url=config.webapp_url)
+                    text="Shop", web_app=WebAppInfo(url=config.webapp_url)
                 )
             )
         except Exception as exc:
