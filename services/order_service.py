@@ -1,12 +1,14 @@
 import asyncio
 from datetime import datetime
+import html
 import logging
 import secrets
 from typing import Any
 from aiogram import Bot
+from bot.ui.custom_emojis import EFFECT_CELEBRATION, ce
 from config import Config
 from database.repositories import OrderRepository, UserRepository
-from services.gifter_service import GifterService
+from services.gifter_service import GifterService, extract_error_code
 from services.referral_service import ReferralService
 
 
@@ -28,6 +30,30 @@ class OrderService:
         self.gifter_service = gifter_service
         self.referral_service = referral_service
         self.moderation_lock = asyncio.Lock()
+        self._background_tasks: set[asyncio.Task[Any]] = set()
+
+    def _spawn_poll_task(
+        self, bot: Bot, order: dict[str, Any], external_id: str
+    ) -> None:
+        task = asyncio.create_task(
+            self._poll_post_stars_status(bot, order, external_id)
+        )
+        self._background_tasks.add(task)
+        task.add_done_callback(self._background_tasks.discard)
+
+    async def resume_pending_polls(self, bot: Bot) -> None:
+        pending = await self.order_repo.get_processing_post_stars_orders()
+        for order in pending:
+            ext_id = str(order.get("external_order_id") or "")
+            if ext_id:
+                self._spawn_poll_task(bot, order, ext_id)
+
+    async def close(self) -> None:
+        for task in list(self._background_tasks):
+            task.cancel()
+        if self._background_tasks:
+            await asyncio.gather(*self._background_tasks, return_exceptions=True)
+        self._background_tasks.clear()
 
     @staticmethod
     def generate_order_uid() -> str:
@@ -45,7 +71,7 @@ class OrderService:
             client_ref=order_uid,
         )
         if not response.get("ok"):
-            error_code = str(response.get("error", "unknown_error"))
+            error_code = extract_error_code(response.get("error"))
             await self.order_repo.update_status(order_uid, "api_failed")
             await self.user_repo.credit_balance(
                 int(order["user_id"]), float(order["amount_uzs"])
@@ -71,7 +97,10 @@ class OrderService:
             try:
                 await bot.send_message(
                     int(order["user_id"]),
-                    f"✅ <b>Buyurtma bajarildi!</b>\n\n🆔 Buyurtma: <code>{order_uid}</code>\n⭐ Postga <b>{order['quantity']}</b> ta stars muvaffaqiyatli yuborildi!",
+                    f"{ce('check')} <b>Buyurtma bajarildi!</b>\n\n"
+                    f"{ce('card')} Buyurtma: <code>{html.escape(order_uid)}</code>\n"
+                    f"{ce('star')} Postga <b>{order['quantity']}</b> ta stars muvaffaqiyatli yuborildi!",
+                    message_effect_id=EFFECT_CELEBRATION,
                 )
             except Exception as exc:
                 logger.warning("Failed to notify user on done order %s: %s", order_uid, exc)
@@ -80,9 +109,7 @@ class OrderService:
         await self.order_repo.update_status(
             order_uid, "processing", external_order_id=external_id
         )
-        asyncio.create_task(
-            self._poll_post_stars_status(bot, order, external_id)
-        )
+        self._spawn_poll_task(bot, order, external_id)
         return True, "processing"
 
     async def _poll_post_stars_status(
@@ -93,8 +120,10 @@ class OrderService:
         amount_uzs = int(order["amount_uzs"])
         quantity = int(order["quantity"])
 
-        for _ in range(40):
-            await asyncio.sleep(3)
+        # 20 * 3s (60s) + 18 * 10s (180s) = ~4 minutes progressive polling
+        delays = [3] * 20 + [10] * 18
+        for delay in delays:
+            await asyncio.sleep(delay)
             resp = await self.gifter_service.get_order_status(external_id)
             if not resp.get("ok"):
                 continue
@@ -111,7 +140,10 @@ class OrderService:
                 try:
                     await bot.send_message(
                         user_id,
-                        f"✅ <b>Buyurtma bajarildi!</b>\n\n🆔 Buyurtma: <code>{order_uid}</code>\n⭐ Postga <b>{quantity}</b> ta stars muvaffaqiyatli yuborildi!",
+                        f"{ce('check')} <b>Buyurtma bajarildi!</b>\n\n"
+                        f"{ce('card')} Buyurtma: <code>{html.escape(order_uid)}</code>\n"
+                        f"{ce('star')} Postga <b>{quantity}</b> ta stars muvaffaqiyatli yuborildi!",
+                        message_effect_id=EFFECT_CELEBRATION,
                     )
                 except Exception as exc:
                     logger.warning("Notify done failed for %s: %s", order_uid, exc)
@@ -119,7 +151,11 @@ class OrderService:
 
             if status == "partial":
                 await self.order_repo.update_status(order_uid, "partial")
-                delivered = int(result.get("delivered_stars", 0) or 0)
+                delivered = int(
+                    result.get("sent")
+                    if result.get("sent") is not None
+                    else (result.get("delivered_stars") or 0)
+                )
                 refund_ratio = max(0.0, (quantity - delivered) / max(1, quantity))
                 refund_uzs = round(amount_uzs * refund_ratio)
                 if refund_uzs > 0:
@@ -131,7 +167,10 @@ class OrderService:
                 try:
                     await bot.send_message(
                         user_id,
-                        f"⚠️ <b>Buyurtma qisman bajarildi</b>\n\n🆔 Buyurtma: <code>{order_uid}</code>\n⭐ Yuborildi: <b>{delivered}/{quantity}</b>\n💰 Qolgan summa (<b>{refund_uzs:,} so‘m</b>) balansingizga qaytarildi.",
+                        f"{ce('warning')} <b>Buyurtma qisman bajarildi</b>\n\n"
+                        f"{ce('card')} Buyurtma: <code>{html.escape(order_uid)}</code>\n"
+                        f"{ce('star')} Yuborildi: <b>{delivered}/{quantity}</b>\n"
+                        f"{ce('money')} Qolgan summa (<b>{refund_uzs:,} so‘m</b>) balansingizga qaytarildi.",
                     )
                 except Exception as exc:
                     logger.warning("Notify partial failed for %s: %s", order_uid, exc)
@@ -142,34 +181,50 @@ class OrderService:
                 try:
                     await bot.send_message(
                         user_id,
-                        f"⏳ <b>Buyurtma tekshiruvda</b>\n\n🆔 Buyurtma: <code>{order_uid}</code>\nHolat bo‘yicha tez orada xabar beramiz.",
+                        f"{ce('hourglass')} <b>Buyurtma tekshiruvda</b>\n\n"
+                        f"{ce('card')} Buyurtma: <code>{html.escape(order_uid)}</code>\n"
+                        "Holat bo‘yicha tez orada xabar beramiz.",
                     )
                 except Exception as exc:
                     logger.warning("Notify review failed for %s: %s", order_uid, exc)
                 return
 
+            order_err = extract_error_code(result.get("error"), default=status)
             await self.order_repo.update_status(order_uid, "api_failed")
             await self.user_repo.credit_balance(user_id, float(amount_uzs))
             await self.user_repo.add_total_spent(user_id, -float(amount_uzs))
-            await self._notify_user_api_error(bot, order, status)
-            await self._notify_admins_api_error(bot, order, status)
+            await self._notify_user_api_error(bot, order, order_err)
+            await self._notify_admins_api_error(bot, order, order_err)
             return
+
+        logger.warning("Order %s still processing after polling timeout", order_uid)
 
     async def _notify_user_api_error(
         self, bot: Bot, order: dict[str, Any], error_code: str
     ) -> None:
         error_map = {
             "invalid_link": "Post havolasi noto‘g‘ri yoki kanal yopiq.",
+            "post_not_found": "Post topilmadi.",
+            "channel_not_found": "Kanal yoki guruh topilmadi (yopiq kanalga xizmat akkaunti a’zo emas).",
             "reactions_unavailable": "Ushbu postda stars reaksiyalari yoqilmagan.",
+            "recipient_not_found": "Qabul qiluvchi topilmadi.",
             "service_out_of_stock": "Hozirda xizmat vaqtincha mavjud emas.",
+            "service_unavailable": "Xizmat vaqtincha ishlamayapti.",
+            "insufficient_stock": "Hozirda xizmat zaxirasi yetarli emas.",
             "rate_limited": "So‘rovlar limiti oshib ketdi, birozdan so‘ng qayta urining.",
             "insufficient_balance": "Tizim balansida vaqtinchalik cheklov.",
+            "not_configured": "API sozlanmagan.",
         }
-        reason = error_map.get(error_code, f"Tizim xatoligi ({error_code}).")
+        reason = error_map.get(
+            error_code, f"Tizim xatoligi ({html.escape(error_code)})."
+        )
         try:
             await bot.send_message(
                 int(order["user_id"]),
-                f"❌ <b>Buyurtma bajarilmadi</b>\n\n🆔 Buyurtma: <code>{order['order_uid']}</code>\n📌 Sabab: {reason}\n💰 To‘langan summa (<b>{int(order['amount_uzs']):,} so‘m</b>) ichki balansingizga qaytarildi.",
+                f"{ce('cross')} <b>Buyurtma bajarilmadi</b>\n\n"
+                f"{ce('card')} Buyurtma: <code>{html.escape(str(order['order_uid']))}</code>\n"
+                f"{ce('warning')} Sabab: {reason}\n"
+                f"{ce('money')} To‘langan summa (<b>{int(order['amount_uzs']):,} so‘m</b>) ichki balansingizga qaytarildi.",
             )
         except Exception as exc:
             logger.warning("Failed to notify user on error: %s", exc)
@@ -178,12 +233,12 @@ class OrderService:
         self, bot: Bot, order: dict[str, Any], error_code: str
     ) -> None:
         text = (
-            f"🚨 <b>Gifterbot API Xatolik!</b>\n\n"
-            f"🆔 Buyurtma: <code>{order['order_uid']}</code>\n"
-            f"👤 Foydalanuvchi: <code>{order['user_id']}</code>\n"
-            f"🔗 Manzil: {order['target']}\n"
-            f"❌ Xato kodi: <code>{error_code}</code>\n"
-            f"💰 Summa foydalanuvchi balansiga qaytarildi."
+            f"{ce('alert')} <b>Gifterbot API Xatolik!</b>\n\n"
+            f"{ce('card')} Buyurtma: <code>{html.escape(str(order['order_uid']))}</code>\n"
+            f"{ce('user')} Foydalanuvchi: <code>{order['user_id']}</code>\n"
+            f"{ce('target')} Manzil: <code>{html.escape(str(order['target']))}</code>\n"
+            f"{ce('cross')} Xato kodi: <code>{html.escape(error_code)}</code>\n"
+            f"{ce('money')} Summa foydalanuvchi balansiga qaytarildi."
         )
         for admin_id in self.config.admin_ids:
             try:

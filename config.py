@@ -9,7 +9,7 @@ load_dotenv()
 class Config:
     bot_token: str
     admin_ids: tuple[int, ...]
-    primary_admin_id: int
+    primary_admin_id: int | None
     gifter_api_url: str
     gifter_api_key: str
     db_path: str
@@ -21,9 +21,9 @@ def load_config() -> Config:
     admin_ids = tuple(
         int(item.strip())
         for item in raw_admins.split(",")
-        if item.strip().isdigit()
+        if item.strip().isdigit() and int(item.strip()) > 0
     )
-    primary_admin_id = admin_ids[0] if admin_ids else 8200387119
+    primary_admin_id = admin_ids[0] if admin_ids else None
     gifter_api_url = os.getenv("GIFTER_API_URL", "").strip().rstrip("/")
     gifter_api_key = os.getenv("GIFTER_API_KEY", "").strip()
     db_path = os.getenv("DB_PATH", "database/bot.db").strip()

@@ -6,6 +6,9 @@ from bot.handlers.moderation import submit_receipt_to_admins
 from bot.keyboards.inline import payment_keyboard
 from bot.keyboards.reply import cancel_keyboard
 from bot.states import TopupState
+from bot.ui.custom_emojis import ce
+from bot.ui.rich_views import build_invoice_rich_message, send_rich_or_fallback
+from bot.ui.telegram_ui import safe_answer
 from config import Config
 from database.repositories import OrderRepository
 from services.order_service import OrderService
@@ -13,6 +16,7 @@ from services.text_service import TextService
 
 
 router = Router()
+MAX_TOPUP_UZS = 1_000_000_000
 
 
 @router.message(DynamicButtonFilter("btn_topup"))
@@ -20,13 +24,14 @@ async def start_topup(
     message: Message, state: FSMContext, text_service: TextService
 ) -> None:
     await state.set_state(TopupState.waiting_for_amount)
-    await message.answer(
+    await safe_answer(
+        message,
         text_service.get_text("topup_ask_amount"),
         reply_markup=cancel_keyboard(text_service),
     )
 
 
-@router.message(TopupState.waiting_for_amount, F.text)
+@router.message(TopupState.waiting_for_amount, F.text, ~F.text.startswith("/"))
 async def process_topup_amount(
     message: Message,
     state: FSMContext,
@@ -35,12 +40,15 @@ async def process_topup_amount(
 ) -> None:
     raw = message.text.strip().replace(" ", "")
     if not raw.isdigit():
-        await message.answer("⚠️ Iltimos, faqat butun son kiriting.")
+        await safe_answer(message, f"{ce('warning')} Iltimos, faqat butun son kiriting.")
         return
 
     amount_uzs = int(raw)
-    if amount_uzs < 1000:
-        await message.answer("⚠️ Minimal to‘ldirish summasi: <b>1 000 so‘m</b>.")
+    if amount_uzs < 1000 or amount_uzs > MAX_TOPUP_UZS:
+        await safe_answer(
+            message,
+            f"{ce('warning')} Summa <b>1 000</b> dan <b>{MAX_TOPUP_UZS:,} so‘m</b> gacha bo‘lishi kerak.",
+        )
         return
 
     order_uid = OrderService.generate_order_uid()
@@ -62,19 +70,29 @@ async def process_topup_amount(
     invoice = text_service.get_text(
         "payment_invoice",
         order_uid=order_uid,
-        item_title="💳 Hisobni to‘ldirish",
+        item_title="Hisobni to‘ldirish",
         target=f"ID: {message.from_user.id}",
         amount=f"{amount_uzs:,}",
         card_number=card_number,
         card_holder=card_holder,
     )
-    await message.answer(
-        invoice,
+    rich_inv = build_invoice_rich_message(
+        order_uid=order_uid,
+        item_title="Hisobni to‘ldirish",
+        target=f"ID: {message.from_user.id}",
+        amount_str=f"{amount_uzs:,}",
+        card_number=card_number,
+        card_holder=card_holder,
+    )
+    await send_rich_or_fallback(
+        message,
+        rich_inv,
+        fallback_html=invoice,
         reply_markup=payment_keyboard(order_uid, card_number, show_balance_btn=False),
     )
 
 
-@router.message(TopupState.waiting_for_payment)
+@router.message(TopupState.waiting_for_payment, ~(F.text & F.text.startswith("/")))
 async def process_topup_receipt(
     message: Message,
     bot: Bot,

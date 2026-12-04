@@ -1,8 +1,10 @@
 import asyncio
 import html
 import os
+import tempfile
 from typing import Any
 from aiogram import Bot, F, Router
+from aiogram.exceptions import TelegramRetryAfter
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, FSInputFile, InlineKeyboardMarkup, Message
@@ -17,9 +19,23 @@ from bot.keyboards.inline import (
     admin_settings_keyboard,
     admin_stats_keyboard,
 )
-from bot.keyboards.reply import admin_menu_keyboard, main_menu_keyboard
+from bot.keyboards.reply import (
+    ADMIN_BTN_BROADCAST,
+    ADMIN_BTN_CMS,
+    ADMIN_BTN_PRICING,
+    ADMIN_BTN_REFERRAL,
+    ADMIN_BTN_SETTINGS,
+    ADMIN_BTN_STATS,
+    ADMIN_BTN_USER_MENU,
+    admin_menu_keyboard,
+    cancel_keyboard,
+    main_menu_keyboard,
+)
 from bot.states import AdminState
-from config import Config
+from bot.ui.custom_emojis import ce
+from bot.ui.rich_views import build_admin_stats_rich_message, send_rich_or_fallback
+from bot.ui.telegram_ui import safe_answer, safe_edit_text
+from database import DatabaseManager
 from database.repositories import (
     AuditRepository,
     OrderRepository,
@@ -33,6 +49,10 @@ from services.text_service import TextService
 
 
 router = Router()
+
+ALLOWED_SETTING_KEYS = frozenset(
+    {"card_number", "card_holder", "support_username", "min_post_stars", "rent_ton_wallet"}
+)
 
 
 def _pricing_menu_text(
@@ -51,11 +71,11 @@ def _pricing_menu_text(
     markup = text_service.get_int_setting("price_markup_percent", 20)
     sell_price = text_service.get_int_setting("post_star_price_uzs", 250)
     return (
-        f"💰 <b>Tarif va narxlar</b>\n\n"
-        f"⭐ Sotuv narxi: <b>{sell_price:,} so‘m / ⭐</b>\n"
-        f"🌐 API tannarxi: <b>{api_cost}</b>\n"
-        f"🤖 Avtonarx: <b>{auto_label}</b>\n"
-        f"📈 Ustama: <b>{markup}%</b>\n\n"
+        f"{ce('money')} <b>Tarif va narxlar</b>\n\n"
+        f"{ce('star')} Sotuv narxi: <b>{sell_price:,} so‘m / ⭐</b>\n"
+        f"{ce('laptop')} API tannarxi: <b>{api_cost}</b>\n"
+        f"{ce('robot')} Avtonarx: <b>{auto_label}</b>\n"
+        f"{ce('chart_up')} Ustama: <b>{markup}%</b>\n\n"
         "Avtonarx API tannarxini ustama bilan hisoblab, har 5 daqiqada yangilaydi."
     )
 
@@ -70,31 +90,40 @@ def _pricing_menu_keyboard(text_service: TextService) -> InlineKeyboardMarkup:
 @router.message(Command("admin"), IsAdminFilter())
 async def open_admin_panel(message: Message, state: FSMContext) -> None:
     await state.clear()
-    await message.answer(
-        "🛠 <b>Admin boshqaruv paneli</b>\n\nKerakli bo‘limni tanlang:",
+    await safe_answer(
+        message,
+        f"{ce('laptop')} <b>Admin boshqaruv paneli</b>\n\nKerakli bo‘limni tanlang:",
         reply_markup=admin_menu_keyboard(),
     )
 
 
-@router.message(F.text == "🔙 Foydalanuvchi menyusi", IsAdminFilter())
+@router.message(
+    F.text.in_({ADMIN_BTN_USER_MENU, "🔙 Foydalanuvchi menyusi"}),
+    IsAdminFilter(),
+)
 async def back_to_user_menu(
     message: Message, state: FSMContext, text_service: TextService
 ) -> None:
     await state.clear()
-    await message.answer(
-        "🏠 Foydalanuvchi menyusiga qaytdingiz.",
+    await safe_answer(
+        message,
+        f"{ce('home')} Foydalanuvchi menyusiga qaytdingiz.",
         reply_markup=main_menu_keyboard(text_service),
     )
 
 
-@router.message(F.text == "📝 Matn va tugmalar (CMS)", IsAdminFilter())
+@router.message(
+    F.text.in_({ADMIN_BTN_CMS, "📝 Matn va tugmalar (CMS)"}),
+    IsAdminFilter(),
+)
 async def open_cms_list(
     message: Message, state: FSMContext, text_service: TextService
 ) -> None:
     await state.clear()
     texts = text_service.get_all_texts()
-    await message.answer(
-        "📝 <b>Matn va tugmalar (CMS)</b>\n\nTahrirlash uchun elementni tanlang:",
+    await safe_answer(
+        message,
+        f"{ce('memo')} <b>Matn va tugmalar (CMS)</b>\n\nTahrirlash uchun elementni tanlang:",
         reply_markup=admin_cms_list_keyboard(texts),
     )
 
@@ -104,8 +133,9 @@ async def cms_back_cb(
     callback: CallbackQuery, text_service: TextService
 ) -> None:
     texts = text_service.get_all_texts()
-    await callback.message.edit_text(
-        "📝 <b>Matn va tugmalar (CMS)</b>\n\nTahrirlash uchun elementni tanlang:",
+    await safe_edit_text(
+        callback.message,
+        f"{ce('memo')} <b>Matn va tugmalar (CMS)</b>\n\nTahrirlash uchun elementni tanlang:",
         reply_markup=admin_cms_list_keyboard(texts),
     )
     await callback.answer()
@@ -120,12 +150,13 @@ async def cms_view_cb(
     if not entry:
         await callback.answer("Topilmadi.", show_alert=True)
         return
-    emoji_info = entry.get("custom_emoji_id") or "Yo‘q"
+    emoji_info = html.escape(str(entry.get("custom_emoji_id") or "Yo‘q"))
     preview = html.escape(entry["value"])
-    await callback.message.edit_text(
-        f"📌 <b>{entry['label']}</b> (<code>{key}</code>)\n"
-        f"📂 Turi: <b>{entry['category']}</b>\n"
-        f"✨ Custom Emoji ID: <code>{emoji_info}</code>\n\n"
+    await safe_edit_text(
+        callback.message,
+        f"{ce('memo')} <b>{html.escape(entry['label'])}</b> (<code>{html.escape(key)}</code>)\n"
+        f"{ce('folder')} Turi: <b>{html.escape(entry['category'])}</b>\n"
+        f"{ce('sparkle')} Custom Emoji ID: <code>{emoji_info}</code>\n\n"
         f"<b>Joriy qiymat:</b>\n<pre>{preview}</pre>",
         reply_markup=admin_cms_item_keyboard(key),
     )
@@ -134,7 +165,9 @@ async def cms_view_cb(
 
 @router.callback_query(F.data.startswith("cms_edit:"), IsAdminFilter())
 async def cms_edit_cb(
-    callback: CallbackQuery, state: FSMContext, text_service: TextService
+    callback: CallbackQuery,
+    state: FSMContext,
+    text_service: TextService,
 ) -> None:
     key = callback.data.split(":", 1)[1]
     entry = text_service.get_text_entry(key)
@@ -143,14 +176,16 @@ async def cms_edit_cb(
         return
     await state.update_data(cms_key=key, cms_category=entry["category"])
     await state.set_state(AdminState.cms_waiting_value)
-    await callback.message.answer(
-        f"✏️ <b>{entry['label']}</b> uchun yangi matn yuboring.\n"
-        "<i>Matnni formatlashing va premium custom emoji ishlatishingiz mumkin.</i>"
+    await safe_answer(
+        callback.message,
+        f"{ce('edit')} <b>{html.escape(entry['label'])}</b> uchun yangi matn yuboring.\n"
+        "<i>Matnni formatlashingiz va premium custom emoji ishlatishingiz mumkin.</i>",
+        reply_markup=cancel_keyboard(text_service),
     )
     await callback.answer()
 
 
-@router.message(AdminState.cms_waiting_value, F.text, IsAdminFilter())
+@router.message(AdminState.cms_waiting_value, F.text, ~F.text.startswith("/"), IsAdminFilter())
 async def cms_save_value(
     message: Message,
     state: FSMContext,
@@ -185,12 +220,18 @@ async def cms_save_value(
                 new_value = raw_text.strip()
         else:
             new_value = raw_text.strip()
+        if not new_value or len(new_value) > 64:
+            await safe_answer(
+                message, f"{ce('warning')} Tugma matni 1–64 belgi bo‘lishi kerak."
+            )
+            return
 
     await text_service.update_text(key, new_value, custom_emoji_id)
     await audit_repo.log(message.from_user.id, "cms_update", key)
     await state.clear()
-    await message.answer(
-        f"✅ <code>{key}</code> muvaffaqiyatli yangilandi!",
+    await safe_answer(
+        message,
+        f"{ce('check')} <code>{html.escape(key)}</code> muvaffaqiyatli yangilandi!",
         reply_markup=admin_menu_keyboard(),
     )
 
@@ -208,7 +249,10 @@ async def cms_reset_cb(
     await cms_view_cb(callback, text_service)
 
 
-@router.message(F.text == "💰 Tarif va narxlar", IsAdminFilter())
+@router.message(
+    F.text.in_({ADMIN_BTN_PRICING, "💰 Tarif va narxlar"}),
+    IsAdminFilter(),
+)
 async def open_pricing_menu(
     message: Message,
     state: FSMContext,
@@ -217,7 +261,8 @@ async def open_pricing_menu(
 ) -> None:
     await state.clear()
     price_info = await gifter_service.get_price_info()
-    await message.answer(
+    await safe_answer(
+        message,
         _pricing_menu_text(text_service, price_info),
         reply_markup=_pricing_menu_keyboard(text_service),
     )
@@ -230,7 +275,8 @@ async def price_menu_back_cb(
     gifter_service: GifterService,
 ) -> None:
     price_info = await gifter_service.get_price_info()
-    await callback.message.edit_text(
+    await safe_edit_text(
+        callback.message,
         _pricing_menu_text(text_service, price_info),
         reply_markup=_pricing_menu_keyboard(text_service),
     )
@@ -251,7 +297,8 @@ async def auto_price_toggle_cb(
         await pricing_service.sync_post_star_price()
 
     price_info = await gifter_service.get_price_info()
-    await callback.message.edit_text(
+    await safe_edit_text(
+        callback.message,
         _pricing_menu_text(text_service, price_info),
         reply_markup=_pricing_menu_keyboard(text_service),
     )
@@ -260,16 +307,18 @@ async def auto_price_toggle_cb(
 
 @router.callback_query(F.data == "auto_price_markup", IsAdminFilter())
 async def auto_price_markup_cb(
-    callback: CallbackQuery, state: FSMContext
+    callback: CallbackQuery, state: FSMContext, text_service: TextService
 ) -> None:
     await state.set_state(AdminState.price_waiting_markup)
-    await callback.message.answer(
-        "📈 API tannarxiga qo‘shiladigan ustamani foizda kiriting (0–500):"
+    await safe_answer(
+        callback.message,
+        f"{ce('chart_up')} API tannarxiga qo‘shiladigan ustamani foizda kiriting (0–500):",
+        reply_markup=cancel_keyboard(text_service),
     )
     await callback.answer()
 
 
-@router.message(AdminState.price_waiting_markup, F.text, IsAdminFilter())
+@router.message(AdminState.price_waiting_markup, F.text, ~F.text.startswith("/"), IsAdminFilter())
 async def save_auto_price_markup(
     message: Message,
     state: FSMContext,
@@ -280,7 +329,9 @@ async def save_auto_price_markup(
 ) -> None:
     raw = message.text.strip()
     if not raw.isdigit() or not 0 <= int(raw) <= 500:
-        await message.answer("⚠️ Ustama 0 dan 500 gacha butun son bo‘lishi kerak.")
+        await safe_answer(
+            message, f"{ce('warning')} Ustama 0 dan 500 gacha butun son bo‘lishi kerak."
+        )
         return
 
     await text_service.set_setting("price_markup_percent", raw)
@@ -288,41 +339,45 @@ async def save_auto_price_markup(
     synced = await pricing_service.sync_post_star_price()
     await state.clear()
     price_info = await gifter_service.get_price_info()
-    await message.answer(
+    await safe_answer(
+        message,
         _pricing_menu_text(text_service, price_info)
-        + ("\n\n✅ Narx API asosida yangilandi." if synced else ""),
+        + (f"\n\n{ce('check')} Narx API asosida yangilandi." if synced else ""),
         reply_markup=_pricing_menu_keyboard(text_service),
     )
 
 
 @router.callback_query(F.data == "price_edit_post_star", IsAdminFilter())
 async def price_edit_post_star_cb(
-    callback: CallbackQuery, state: FSMContext
+    callback: CallbackQuery, state: FSMContext, text_service: TextService
 ) -> None:
     await state.set_state(AdminState.price_waiting_post_star)
-    await callback.message.answer(
-        "⭐ 1 ta Post Star uchun yangi sotish narxini so‘mda kiriting (masalan: 250):"
+    await safe_answer(
+        callback.message,
+        f"{ce('star')} 1 ta Post Star uchun yangi sotish narxini so‘mda kiriting (masalan: 250):",
+        reply_markup=cancel_keyboard(text_service),
     )
     await callback.answer()
 
 
-@router.message(AdminState.price_waiting_post_star, F.text, IsAdminFilter())
+@router.message(AdminState.price_waiting_post_star, F.text, ~F.text.startswith("/"), IsAdminFilter())
 async def save_post_star_price(
     message: Message,
     state: FSMContext,
     text_service: TextService,
     audit_repo: AuditRepository,
 ) -> None:
-    raw = message.text.strip()
-    if not raw.isdigit() or int(raw) <= 0:
-        await message.answer("⚠️ Iltimos, musbat butun son kiriting.")
+    raw = message.text.strip().replace(" ", "")
+    if not raw.isdigit() or int(raw) <= 0 or int(raw) > 10_000_000:
+        await safe_answer(message, f"{ce('warning')} Iltimos, 1–10 000 000 oralig‘ida son kiriting.")
         return
     await text_service.set_setting("post_star_price_uzs", raw)
     await text_service.set_setting("auto_price_enabled", "0")
     await audit_repo.log(message.from_user.id, "update_post_star_price", raw)
     await state.clear()
-    await message.answer(
-        f"✅ Post Star narxi <b>{int(raw):,} so‘m</b> ga yangilandi. Avtonarx o‘chirildi.",
+    await safe_answer(
+        message,
+        f"{ce('check')} Post Star narxi <b>{int(raw):,} so‘m</b> ga yangilandi. Avtonarx o‘chirildi.",
         reply_markup=admin_menu_keyboard(),
     )
 
@@ -333,8 +388,9 @@ async def prod_cat_cb(
 ) -> None:
     category = callback.data.split(":", 1)[1]
     products = await product_repo.get_by_category(category, active_only=False)
-    await callback.message.edit_text(
-        f"📦 <b>{category.upper()} mahsulotlari</b>\n\nTahrirlash uchun tanlang:",
+    await safe_edit_text(
+        callback.message,
+        f"{ce('bag')} <b>{html.escape(category.upper())} mahsulotlari</b>\n\nTahrirlash uchun tanlang:",
         reply_markup=admin_products_manage_keyboard(products, category),
     )
     await callback.answer()
@@ -344,17 +400,26 @@ async def prod_cat_cb(
 async def prod_item_cb(
     callback: CallbackQuery, product_repo: ProductRepository
 ) -> None:
-    product_id = int(callback.data.split(":", 1)[1])
+    raw_id = callback.data.split(":", 1)[1]
+    if not raw_id.isdigit():
+        await callback.answer("Mahsulot topilmadi.", show_alert=True)
+        return
+    product_id = int(raw_id)
     product = await product_repo.get_by_id(product_id)
     if not product:
         await callback.answer("Mahsulot topilmadi.", show_alert=True)
         return
-    status_label = "🟢 Faol" if int(product["is_active"]) == 1 else "🔴 O‘chirilgan"
-    await callback.message.edit_text(
-        f"📦 <b>{product['title']}</b>\n"
-        f"📂 Bo‘lim: <b>{product['category']}</b>\n"
-        f"💰 Narx: <b>{int(product['price_uzs']):,} so‘m</b>\n"
-        f"⚙️ Holat: {status_label}",
+    status_label = (
+        f"{ce('check')} Faol"
+        if int(product["is_active"]) == 1
+        else f"{ce('cross')} O‘chirilgan"
+    )
+    await safe_edit_text(
+        callback.message,
+        f"{ce('bag')} <b>{html.escape(product['title'])}</b>\n"
+        f"{ce('folder')} Bo‘lim: <b>{html.escape(product['category'])}</b>\n"
+        f"{ce('money')} Narx: <b>{int(product['price_uzs']):,} so‘m</b>\n"
+        f"{ce('sparkle')} Holat: {status_label}",
         reply_markup=admin_product_item_keyboard(
             product_id, int(product["is_active"]), product["category"]
         ),
@@ -368,7 +433,14 @@ async def prod_toggle_cb(
     product_repo: ProductRepository,
     audit_repo: AuditRepository,
 ) -> None:
-    product_id = int(callback.data.split(":", 1)[1])
+    raw_id = callback.data.split(":", 1)[1]
+    if not raw_id.isdigit():
+        await callback.answer("Mahsulot topilmadi.", show_alert=True)
+        return
+    product_id = int(raw_id)
+    if not await product_repo.get_by_id(product_id):
+        await callback.answer("Mahsulot topilmadi.", show_alert=True)
+        return
     new_state = await product_repo.toggle_active(product_id)
     await audit_repo.log(
         callback.from_user.id, "toggle_product", f"{product_id}:{new_state}"
@@ -383,7 +455,11 @@ async def prod_delete_cb(
     product_repo: ProductRepository,
     audit_repo: AuditRepository,
 ) -> None:
-    product_id = int(callback.data.split(":", 1)[1])
+    raw_id = callback.data.split(":", 1)[1]
+    if not raw_id.isdigit():
+        await callback.answer("Topilmadi.", show_alert=True)
+        return
+    product_id = int(raw_id)
     product = await product_repo.get_by_id(product_id)
     if not product:
         await callback.answer("Topilmadi.", show_alert=True)
@@ -394,8 +470,9 @@ async def prod_delete_cb(
         callback.from_user.id, "delete_product", f"{product_id}:{product['title']}"
     )
     products = await product_repo.get_by_category(category, active_only=False)
-    await callback.message.edit_text(
-        f"📦 <b>{category.upper()} mahsulotlari</b>\n\nMahsulot o‘chirildi:",
+    await safe_edit_text(
+        callback.message,
+        f"{ce('bag')} <b>{html.escape(category.upper())} mahsulotlari</b>\n\nMahsulot o‘chirildi:",
         reply_markup=admin_products_manage_keyboard(products, category),
     )
     await callback.answer("O‘chirildi!")
@@ -403,25 +480,32 @@ async def prod_delete_cb(
 
 @router.callback_query(F.data.startswith("prod_edit_price:"), IsAdminFilter())
 async def prod_edit_price_cb(
-    callback: CallbackQuery, state: FSMContext
+    callback: CallbackQuery, state: FSMContext, text_service: TextService
 ) -> None:
-    product_id = int(callback.data.split(":", 1)[1])
-    await state.update_data(edit_product_id=product_id)
+    raw_id = callback.data.split(":", 1)[1]
+    if not raw_id.isdigit():
+        await callback.answer("Topilmadi.", show_alert=True)
+        return
+    await state.update_data(edit_product_id=int(raw_id))
     await state.set_state(AdminState.product_edit_price)
-    await callback.message.answer("💰 Yangi narxni so‘mda kiriting:")
+    await safe_answer(
+        callback.message,
+        f"{ce('money')} Yangi narxni so‘mda kiriting:",
+        reply_markup=cancel_keyboard(text_service),
+    )
     await callback.answer()
 
 
-@router.message(AdminState.product_edit_price, F.text, IsAdminFilter())
+@router.message(AdminState.product_edit_price, F.text, ~F.text.startswith("/"), IsAdminFilter())
 async def prod_save_new_price(
     message: Message,
     state: FSMContext,
     product_repo: ProductRepository,
     audit_repo: AuditRepository,
 ) -> None:
-    raw = message.text.strip()
-    if not raw.isdigit() or int(raw) <= 0:
-        await message.answer("⚠️ Iltimos, musbat butun son kiriting.")
+    raw = message.text.strip().replace(" ", "")
+    if not raw.isdigit() or int(raw) <= 0 or int(raw) > 1_000_000_000:
+        await safe_answer(message, f"{ce('warning')} Iltimos, musbat butun son kiriting.")
         return
     data = await state.get_data()
     product_id = int(data["edit_product_id"])
@@ -430,40 +514,49 @@ async def prod_save_new_price(
         message.from_user.id, "update_product_price", f"{product_id}:{raw}"
     )
     await state.clear()
-    await message.answer(
-        f"✅ Narx <b>{int(raw):,} so‘m</b> ga yangilandi!",
+    await safe_answer(
+        message,
+        f"{ce('check')} Narx <b>{int(raw):,} so‘m</b> ga yangilandi!",
         reply_markup=admin_menu_keyboard(),
     )
 
 
 @router.callback_query(F.data.startswith("prod_add:"), IsAdminFilter())
-async def prod_add_cb(callback: CallbackQuery, state: FSMContext) -> None:
+async def prod_add_cb(
+    callback: CallbackQuery, state: FSMContext, text_service: TextService
+) -> None:
     category = callback.data.split(":", 1)[1]
     await state.update_data(add_category=category)
     await state.set_state(AdminState.product_add_title)
-    await callback.message.answer(
-        f"➕ <b>{category}</b> bo‘limiga yangi mahsulot nomini kiriting:"
+    await safe_answer(
+        callback.message,
+        f"{ce('plus')} <b>{html.escape(category)}</b> bo‘limiga yangi mahsulot nomini kiriting:",
+        reply_markup=cancel_keyboard(text_service),
     )
     await callback.answer()
 
 
-@router.message(AdminState.product_add_title, F.text, IsAdminFilter())
+@router.message(AdminState.product_add_title, F.text, ~F.text.startswith("/"), IsAdminFilter())
 async def prod_add_title(message: Message, state: FSMContext) -> None:
-    await state.update_data(add_title=message.text.strip())
+    title = message.text.strip()
+    if not title or len(title) > 64:
+        await safe_answer(message, f"{ce('warning')} Mahsulot nomi 1–64 belgi bo‘lishi kerak.")
+        return
+    await state.update_data(add_title=title)
     await state.set_state(AdminState.product_add_price)
-    await message.answer("💰 Mahsulot narxini so‘mda kiriting:")
+    await safe_answer(message, f"{ce('money')} Mahsulot narxini so‘mda kiriting:")
 
 
-@router.message(AdminState.product_add_price, F.text, IsAdminFilter())
+@router.message(AdminState.product_add_price, F.text, ~F.text.startswith("/"), IsAdminFilter())
 async def prod_add_price(
     message: Message,
     state: FSMContext,
     product_repo: ProductRepository,
     audit_repo: AuditRepository,
 ) -> None:
-    raw = message.text.strip()
-    if not raw.isdigit() or int(raw) <= 0:
-        await message.answer("⚠️ Iltimos, musbat butun son kiriting.")
+    raw = message.text.strip().replace(" ", "")
+    if not raw.isdigit() or int(raw) <= 0 or int(raw) > 1_000_000_000:
+        await safe_answer(message, f"{ce('warning')} Iltimos, musbat butun son kiriting.")
         return
     data = await state.get_data()
     category = data["add_category"]
@@ -473,8 +566,9 @@ async def prod_add_price(
         message.from_user.id, "add_product", f"{product_id}:{category}:{title}:{raw}"
     )
     await state.clear()
-    await message.answer(
-        f"✅ <b>{title}</b> ({int(raw):,} so‘m) qo‘shildi!",
+    await safe_answer(
+        message,
+        f"{ce('check')} <b>{html.escape(title)}</b> ({int(raw):,} so‘m) qo‘shildi!",
         reply_markup=admin_menu_keyboard(),
     )
 
@@ -483,24 +577,32 @@ def _format_referral_status(text_service: TextService) -> str:
     enabled = text_service.get_setting("ref_enabled", "1")
     bonus_type = text_service.get_setting("ref_bonus_type", "purchase")
     bonus_amount = text_service.get_setting("ref_bonus_amount", "5")
-    status_str = "🟢 Yoqilgan" if enabled == "1" else "🔴 O‘chirilgan"
+    status_str = (
+        f"{ce('check')} Yoqilgan"
+        if enabled == "1"
+        else f"{ce('cross')} O‘chirilgan"
+    )
     type_str = (
         "Xariddan foiz (%)" if bonus_type == "purchase" else "Ro‘yxatdan o‘tish (so‘m)"
     )
     return (
-        f"🤝 <b>Referal tizimi boshqaruvi</b>\n\n"
-        f"⚙️ Holat: <b>{status_str}</b>\n"
-        f"🔄 Bonus turi: <b>{type_str}</b>\n"
-        f"🎁 Bonus miqdori: <b>{bonus_amount}</b>"
+        f"{ce('handshake')} <b>Referal tizimi boshqaruvi</b>\n\n"
+        f"{ce('sparkle')} Holat: <b>{status_str}</b>\n"
+        f"{ce('refresh')} Bonus turi: <b>{type_str}</b>\n"
+        f"{ce('gift')} Bonus miqdori: <b>{html.escape(bonus_amount)}</b>"
     )
 
 
-@router.message(F.text == "🤝 Referal boshqaruvi", IsAdminFilter())
+@router.message(
+    F.text.in_({ADMIN_BTN_REFERRAL, "🤝 Referal boshqaruvi"}),
+    IsAdminFilter(),
+)
 async def open_referral_admin(
     message: Message, state: FSMContext, text_service: TextService
 ) -> None:
     await state.clear()
-    await message.answer(
+    await safe_answer(
+        message,
         _format_referral_status(text_service),
         reply_markup=admin_referral_keyboard(
             text_service.get_setting("ref_enabled", "1"),
@@ -520,7 +622,8 @@ async def ref_toggle_cb(
     new_val = "0" if current == "1" else "1"
     await text_service.set_setting("ref_enabled", new_val)
     await audit_repo.log(callback.from_user.id, "ref_toggle", new_val)
-    await callback.message.edit_text(
+    await safe_edit_text(
+        callback.message,
         _format_referral_status(text_service),
         reply_markup=admin_referral_keyboard(
             new_val,
@@ -541,7 +644,8 @@ async def ref_switch_type_cb(
     new_val = "register" if current == "purchase" else "purchase"
     await text_service.set_setting("ref_bonus_type", new_val)
     await audit_repo.log(callback.from_user.id, "ref_switch_type", new_val)
-    await callback.message.edit_text(
+    await safe_edit_text(
+        callback.message,
         _format_referral_status(text_service),
         reply_markup=admin_referral_keyboard(
             text_service.get_setting("ref_enabled", "1"),
@@ -554,36 +658,50 @@ async def ref_switch_type_cb(
 
 @router.callback_query(F.data == "ref_edit_amount", IsAdminFilter())
 async def ref_edit_amount_cb(
-    callback: CallbackQuery, state: FSMContext
+    callback: CallbackQuery, state: FSMContext, text_service: TextService
 ) -> None:
     await state.set_state(AdminState.ref_waiting_amount)
-    await callback.message.answer(
-        "🎁 Yangi bonus miqdorini kiriting (foiz uchun masalan 5, fiks uchun masalan 500):"
+    await safe_answer(
+        callback.message,
+        f"{ce('gift')} Yangi bonus miqdorini kiriting (foiz uchun 1–100, fiks uchun so‘mda):",
+        reply_markup=cancel_keyboard(text_service),
     )
     await callback.answer()
 
 
-@router.message(AdminState.ref_waiting_amount, F.text, IsAdminFilter())
+@router.message(AdminState.ref_waiting_amount, F.text, ~F.text.startswith("/"), IsAdminFilter())
 async def ref_save_amount(
     message: Message,
     state: FSMContext,
     text_service: TextService,
     audit_repo: AuditRepository,
 ) -> None:
-    raw = message.text.strip()
+    raw = message.text.strip().replace(" ", "")
     if not raw.isdigit() or int(raw) < 0:
-        await message.answer("⚠️ Iltimos, musbat butun son kiriting.")
+        await safe_answer(message, f"{ce('warning')} Iltimos, musbat butun son kiriting.")
         return
-    await text_service.set_setting("ref_bonus_amount", raw)
-    await audit_repo.log(message.from_user.id, "ref_edit_amount", raw)
+    amount = int(raw)
+    bonus_type = text_service.get_setting("ref_bonus_type", "purchase")
+    if bonus_type == "purchase" and amount > 100:
+        await safe_answer(message, f"{ce('warning')} Foiz bonusi 0 dan 100 gacha bo‘lishi kerak.")
+        return
+    if amount > 10_000_000:
+        await safe_answer(message, f"{ce('warning')} Bonus miqdori juda katta.")
+        return
+    await text_service.set_setting("ref_bonus_amount", str(amount))
+    await audit_repo.log(message.from_user.id, "ref_edit_amount", str(amount))
     await state.clear()
-    await message.answer(
-        f"✅ Referal bonus miqdori <b>{raw}</b> ga o‘zgartirildi!",
+    await safe_answer(
+        message,
+        f"{ce('check')} Referal bonus miqdori <b>{amount}</b> ga o‘zgartirildi!",
         reply_markup=admin_menu_keyboard(),
     )
 
 
-@router.message(F.text == "💳 Karta va sozlamalar", IsAdminFilter())
+@router.message(
+    F.text.in_({ADMIN_BTN_SETTINGS, "💳 Karta va sozlamalar"}),
+    IsAdminFilter(),
+)
 async def open_settings_admin(
     message: Message,
     state: FSMContext,
@@ -594,37 +712,48 @@ async def open_settings_admin(
     bal_resp = await gifter_service.get_balance()
     if bal_resp.get("ok"):
         res = bal_resp.get("result") or {}
-        api_bal = f"{res.get('balance', 0)} {res.get('currency', '')} (≈ {res.get('affordable_stars', 0)} ⭐)"
+        bal_val = html.escape(str(res.get("balance", 0)))
+        curr_val = html.escape(str(res.get("currency", "")))
+        aff_val = html.escape(str(res.get("affordable_stars", 0)))
+        api_bal = f"{bal_val} {curr_val} (≈ {aff_val} ⭐)"
     else:
         api_bal = "Olishda xatolik"
 
-    await message.answer(
-        f"💳 <b>Karta va tizim sozlamalari</b>\n\n"
-        f"💳 Karta: <code>{text_service.get_setting('card_number')}</code>\n"
-        f"👤 Karta egasi: <b>{text_service.get_setting('card_holder')}</b>\n"
-        f"🆘 Support: {text_service.get_setting('support_username')}\n"
-        f"🔢 Min Post Stars: <b>{text_service.get_setting('min_post_stars')}</b>\n\n"
-        f"💎 Ijara TON hamyoni: <code>{html.escape(text_service.get_setting('rent_ton_wallet') or 'O‘rnatilmagan')}</code>\n\n"
-        f"🌐 <b>Gifterbot API balansi:</b> {api_bal}",
+    await safe_answer(
+        message,
+        f"{ce('card')} <b>Karta va tizim sozlamalari</b>\n\n"
+        f"{ce('card')} Karta: <code>{html.escape(text_service.get_setting('card_number'))}</code>\n"
+        f"{ce('user')} Karta egasi: <b>{html.escape(text_service.get_setting('card_holder'))}</b>\n"
+        f"{ce('speech')} Support: {html.escape(text_service.get_setting('support_username'))}\n"
+        f"{ce('star')} Min Post Stars: <b>{html.escape(text_service.get_setting('min_post_stars'))}</b>\n\n"
+        f"{ce('diamond')} Ijara TON hamyoni: <code>{html.escape(text_service.get_setting('rent_ton_wallet') or 'O‘rnatilmagan')}</code>\n\n"
+        f"{ce('laptop')} <b>Gifterbot API balansi:</b> {api_bal}",
         reply_markup=admin_settings_keyboard(),
     )
 
 
 @router.callback_query(F.data.startswith("set_edit:"), IsAdminFilter())
-async def set_edit_cb(callback: CallbackQuery, state: FSMContext) -> None:
+async def set_edit_cb(
+    callback: CallbackQuery, state: FSMContext, text_service: TextService
+) -> None:
     key = callback.data.split(":", 1)[1]
+    if key not in ALLOWED_SETTING_KEYS:
+        await callback.answer("Noto‘g‘ri sozlama kaliti.", show_alert=True)
+        return
     await state.update_data(setting_key=key)
     await state.set_state(AdminState.settings_waiting_value)
     prompt = (
-        "TON hamyon manzilini kiriting:"
+        f"{ce('diamond')} TON hamyon manzilini kiriting:"
         if key == "rent_ton_wallet"
-        else f"✏️ <code>{key}</code> uchun yangi qiymat kiriting:"
+        else f"{ce('edit')} <code>{html.escape(key)}</code> uchun yangi qiymat kiriting:"
     )
-    await callback.message.answer(prompt)
+    await safe_answer(
+        callback.message, prompt, reply_markup=cancel_keyboard(text_service)
+    )
     await callback.answer()
 
 
-@router.message(AdminState.settings_waiting_value, F.text, IsAdminFilter())
+@router.message(AdminState.settings_waiting_value, F.text, ~F.text.startswith("/"), IsAdminFilter())
 async def set_save_value(
     message: Message,
     state: FSMContext,
@@ -633,64 +762,101 @@ async def set_save_value(
 ) -> None:
     data = await state.get_data()
     key = data["setting_key"]
+    if key not in ALLOWED_SETTING_KEYS:
+        await state.clear()
+        return
     val = message.text.strip()
-    if key == "min_post_stars" and (not val.isdigit() or int(val) < 1):
-        await message.answer("⚠️ Kamida 1 bo‘lishi kerak.")
+    if key == "min_post_stars" and (not val.isdigit() or not 1 <= int(val) <= 100_000):
+        await safe_answer(message, f"{ce('warning')} Kamida 1, ko‘pi bilan 100 000 bo‘lishi kerak.")
         return
     if key == "rent_ton_wallet" and not is_valid_ton_address(val):
-        await message.answer("⚠️ To‘g‘ri TON wallet manzilini kiriting.")
+        await safe_answer(message, f"{ce('warning')} To‘g‘ri TON wallet manzilini kiriting.")
+        return
+    if not val:
+        await safe_answer(message, f"{ce('warning')} Qiymat bo‘sh bo‘lmasligi kerak.")
         return
     await text_service.set_setting(key, val)
     await audit_repo.log(message.from_user.id, f"update_setting:{key}", val)
     await state.clear()
-    await message.answer(
-        f"✅ <code>{key}</code> yangilandi!",
+    await safe_answer(
+        message,
+        f"{ce('check')} <code>{html.escape(key)}</code> yangilandi!",
         reply_markup=admin_menu_keyboard(),
     )
 
 
-@router.message(F.text == "📊 Statistika & Backup", IsAdminFilter())
+@router.message(
+    F.text.in_({ADMIN_BTN_STATS, "📊 Statistika & Backup"}),
+    IsAdminFilter(),
+)
 async def open_stats_admin(
     message: Message,
     state: FSMContext,
     user_repo: UserRepository,
     order_repo: OrderRepository,
+    text_service: TextService,
 ) -> None:
     await state.clear()
     total_users = await user_repo.count_users()
     stats = await order_repo.get_stats()
-    await message.answer(
-        f"📊 <b>Bot statistikasi</b>\n\n"
-        f"👥 Jami foydalanuvchilar: <b>{total_users:,}</b>\n"
-        f"📦 Jami buyurtmalar: <b>{stats['total_orders']:,}</b>\n"
-        f"💰 Jami tushum: <b>{stats['total_revenue']:,} so‘m</b>\n\n"
-        f"📅 Bugungi buyurtmalar: <b>{stats['today_orders']:,}</b>\n"
-        f"💵 Bugungi tushum: <b>{stats['today_revenue']:,} so‘m</b>",
+    star_price = text_service.get_int_setting("post_star_price_uzs", 250)
+    fallback_html = (
+        f"{ce('chart')} <b>Bot statistikasi</b>\n\n"
+        f"{ce('users')} Jami foydalanuvchilar: <b>{total_users:,}</b>\n"
+        f"{ce('bag')} Jami buyurtmalar: <b>{stats['total_orders']:,}</b>\n"
+        f"{ce('money')} Jami tushum: <b>{stats['total_revenue']:,} so‘m</b>\n\n"
+        f"{ce('calendar')} Bugungi buyurtmalar: <b>{stats['today_orders']:,}</b>\n"
+        f"{ce('chart_up')} Bugungi tushum: <b>{stats['today_revenue']:,} so‘m</b>"
+    )
+    rich_msg = build_admin_stats_rich_message(total_users, stats, star_price)
+    await send_rich_or_fallback(
+        message,
+        rich_msg,
+        fallback_html=fallback_html,
         reply_markup=admin_stats_keyboard(),
     )
 
 
 @router.callback_query(F.data == "admin_backup_db", IsAdminFilter())
-async def send_db_backup_cb(callback: CallbackQuery, config: Config) -> None:
-    if not os.path.exists(config.db_path):
-        await callback.answer("Baza fayli topilmadi.", show_alert=True)
-        return
-    await callback.message.answer_document(
-        FSInputFile(config.db_path),
-        caption="🗄 <b>Ma‘lumotlar bazasi zaxira nusxasi</b>",
+async def send_db_backup_cb(
+    callback: CallbackQuery, db: DatabaseManager
+) -> None:
+    tmp_path = os.path.join(
+        tempfile.gettempdir(), f"fstars_backup_{os.getpid()}.db"
     )
-    await callback.answer()
+    try:
+        await db.create_backup_snapshot(tmp_path)
+        await callback.message.answer_document(
+            FSInputFile(tmp_path, filename="bot_backup.db"),
+            caption=f"{ce('inbox')} <b>Ma‘lumotlar bazasi zaxira nusxasi</b>",
+        )
+        await callback.answer()
+    except Exception:
+        await callback.answer("Zaxira nusxasini yaratishda xatolik.", show_alert=True)
+    finally:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
 
 
-@router.message(F.text == "📢 Rassilka", IsAdminFilter())
-async def start_broadcast(message: Message, state: FSMContext) -> None:
+@router.message(
+    F.text.in_({ADMIN_BTN_BROADCAST, "📢 Rassilka"}),
+    IsAdminFilter(),
+)
+async def start_broadcast(
+    message: Message, state: FSMContext, text_service: TextService
+) -> None:
     await state.set_state(AdminState.broadcast_waiting_message)
-    await message.answer(
-        "📢 Barcha foydalanuvchilarga yuboriladigan xabarni (matn, rasm yoki video) yuboring:"
+    await safe_answer(
+        message,
+        f"{ce('megaphone')} Barcha foydalanuvchilarga yuboriladigan xabarni (matn, rasm yoki video) yuboring:",
+        reply_markup=cancel_keyboard(text_service),
     )
 
 
-@router.message(AdminState.broadcast_waiting_message, IsAdminFilter())
+@router.message(AdminState.broadcast_waiting_message, ~(F.text & F.text.startswith("/")), IsAdminFilter())
 async def execute_broadcast(
     message: Message,
     bot: Bot,
@@ -700,8 +866,10 @@ async def execute_broadcast(
 ) -> None:
     await state.clear()
     user_ids = await user_repo.get_all_user_ids()
-    status_msg = await message.answer(
-        f"⏳ Rassilka boshlandi ({len(user_ids)} ta foydalanuvchi)..."
+    status_msg = await safe_answer(
+        message,
+        f"{ce('hourglass')} Rassilka boshlandi ({len(user_ids)} ta foydalanuvchi)...",
+        reply_markup=admin_menu_keyboard(),
     )
     sent_count = 0
     failed_count = 0
@@ -714,6 +882,17 @@ async def execute_broadcast(
                 message_id=message.message_id,
             )
             sent_count += 1
+        except TelegramRetryAfter as exc:
+            await asyncio.sleep(float(exc.retry_after) + 0.5)
+            try:
+                await bot.copy_message(
+                    chat_id=uid,
+                    from_chat_id=message.chat.id,
+                    message_id=message.message_id,
+                )
+                sent_count += 1
+            except Exception:
+                failed_count += 1
         except Exception:
             failed_count += 1
         await asyncio.sleep(0.05)
@@ -721,8 +900,9 @@ async def execute_broadcast(
     await audit_repo.log(
         message.from_user.id, "broadcast", f"sent={sent_count},failed={failed_count}"
     )
-    await status_msg.edit_text(
-        f"✅ <b>Rassilka yakunlandi!</b>\n\n"
-        f"📤 Yuborildi: <b>{sent_count}</b>\n"
-        f"❌ Yuborilmadi: <b>{failed_count}</b>"
+    await safe_edit_text(
+        status_msg,
+        f"{ce('check')} <b>Rassilka yakunlandi!</b>\n\n"
+        f"{ce('outbox')} Yuborildi: <b>{sent_count}</b>\n"
+        f"{ce('cross')} Yuborilmadi: <b>{failed_count}</b>",
     )

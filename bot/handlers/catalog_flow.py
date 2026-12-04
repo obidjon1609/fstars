@@ -1,3 +1,4 @@
+import re
 from aiogram import Bot, F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.types import Message
@@ -10,13 +11,18 @@ from bot.keyboards.reply import (
     target_keyboard,
 )
 from bot.states import CatalogOrderState
+from bot.ui.custom_emojis import ce
+from bot.ui.rich_views import build_invoice_rich_message, send_rich_or_fallback
+from bot.ui.telegram_ui import safe_answer
 from config import Config
+from database.db import LEGACY_DEFAULT_BOT_TEXTS
 from database.repositories import OrderRepository, ProductRepository, UserRepository
 from services.order_service import OrderService
 from services.text_service import TextService
 
 
 router = Router()
+USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9_]{4,32}$")
 
 
 async def _open_catalog(
@@ -29,14 +35,16 @@ async def _open_catalog(
 ) -> None:
     products = await product_repo.get_by_category(category, active_only=True)
     if not products:
-        await message.answer(
-            "⚠️ Hozircha ushbu bo‘limda faol mahsulotlar mavjud emas.",
+        await safe_answer(
+            message,
+            f"{ce('warning')} Hozircha ushbu bo‘limda faol mahsulotlar mavjud emas.",
             reply_markup=main_menu_keyboard(text_service),
         )
         return
     await state.update_data(category=category)
     await state.set_state(CatalogOrderState.choosing_product)
-    await message.answer(
+    await safe_answer(
+        message,
         text_service.get_text(prompt_key),
         reply_markup=products_reply_keyboard(products, text_service),
     )
@@ -78,7 +86,7 @@ async def open_stars_catalog(
     )
 
 
-@router.message(CatalogOrderState.choosing_product, F.text)
+@router.message(CatalogOrderState.choosing_product, F.text, ~F.text.startswith("/"))
 async def process_product_choice(
     message: Message,
     state: FSMContext,
@@ -96,7 +104,9 @@ async def process_product_choice(
             break
 
     if not selected:
-        await message.answer("⚠️ Iltimos, quyidagi tugmalardan birini tanlang.")
+        await safe_answer(
+            message, f"{ce('warning')} Iltimos, quyidagi tugmalardan birini tanlang."
+        )
         return
 
     await state.update_data(
@@ -105,13 +115,14 @@ async def process_product_choice(
         price_uzs=int(selected["price_uzs"]),
     )
     await state.set_state(CatalogOrderState.waiting_for_target)
-    await message.answer(
+    await safe_answer(
+        message,
         text_service.get_text("catalog_ask_target"),
         reply_markup=target_keyboard(text_service),
     )
 
 
-@router.message(CatalogOrderState.waiting_for_target, F.text)
+@router.message(CatalogOrderState.waiting_for_target, F.text, ~F.text.startswith("/"))
 async def process_target_input(
     message: Message,
     state: FSMContext,
@@ -120,25 +131,27 @@ async def process_target_input(
     text_service: TextService,
 ) -> None:
     self_label, _ = text_service.get_button("btn_self")
+    legacy_self = LEGACY_DEFAULT_BOT_TEXTS.get("btn_self", "")
     raw_text = message.text.strip()
 
-    if raw_text == self_label.strip():
+    if raw_text == self_label.strip() or (legacy_self and raw_text == legacy_self.strip()):
         if message.from_user.username:
             target = f"@{message.from_user.username}"
         else:
             target = f"ID:{message.from_user.id}"
     else:
         cleaned = raw_text.lstrip("@")
-        if len(cleaned) < 3 or " " in cleaned:
-            await message.answer(
-                "⚠️ Iltimos, to‘g‘ri @username kiriting yoki <b>O‘zimga olish</b> tugmasini bosing."
+        if not USERNAME_PATTERN.fullmatch(cleaned):
+            await safe_answer(
+                message,
+                f"{ce('warning')} Iltimos, to‘g‘ri @username kiriting yoki <b>O‘zimga olish</b> tugmasini bosing.",
             )
             return
         target = f"@{cleaned}"
 
     data = await state.get_data()
     category = data.get("category", "gift")
-    product_title = data.get("product_title", "Mahsulot")
+    product_title = str(data.get("product_title", "Mahsulot"))
     amount_uzs = int(data.get("price_uzs", 0))
     order_uid = OrderService.generate_order_uid()
 
@@ -169,13 +182,23 @@ async def process_target_input(
         card_number=card_number,
         card_holder=card_holder,
     )
-    await message.answer(
-        invoice,
+    rich_inv = build_invoice_rich_message(
+        order_uid=order_uid,
+        item_title=product_title,
+        target=target,
+        amount_str=f"{amount_uzs:,}",
+        card_number=card_number,
+        card_holder=card_holder,
+    )
+    await send_rich_or_fallback(
+        message,
+        rich_inv,
+        fallback_html=invoice,
         reply_markup=payment_keyboard(order_uid, card_number, show_balance_btn),
     )
 
 
-@router.message(CatalogOrderState.waiting_for_payment)
+@router.message(CatalogOrderState.waiting_for_payment, ~(F.text & F.text.startswith("/")))
 async def process_catalog_receipt(
     message: Message,
     bot: Bot,

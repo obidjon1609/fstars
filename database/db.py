@@ -1,5 +1,6 @@
 import os
 import aiosqlite
+from bot.ui.custom_emojis import ce, ce_id
 
 
 DEFAULT_SETTINGS: dict[str, str] = {
@@ -35,103 +36,154 @@ DEFAULT_PRODUCTS: list[tuple[str, str | None, str, int, int]] = [
     ("stars", "stars_500", "500 ⭐ Stars", 125000, 1),
 ]
 
+LEGACY_DEFAULT_BOT_TEXTS: dict[str, str] = {
+    "welcome_message": "<b>Assalomu alaykum, {full_name}!</b>\n\nTelegram Stars, sovg‘alar va Premium xizmatlar botiga xush kelibsiz.\nKerakli bo‘limni tanlang:",
+    "post_stars_ask_link": "⭐ <b>Postga stars yuborish</b>\n\nOmmaviy Telegram kanal yoki guruh postining havolasini yuboring:\n<i>Masalan: https://t.me/channel/123</i>",
+    "post_stars_ask_amount": "⭐ 1 ta Post Star narxi: <b>{price} so‘m</b>\nMinimal miqdor: <b>{min_stars}</b>\n\nNechta stars yubormoqchisiz? Raqam kiriting:",
+    "catalog_choose_gift": "🎁 <b>Telegram Giftlar katalogi</b>\n\nSovg‘ani tanlang:",
+    "catalog_choose_premium": "💎 <b>Telegram Premium tariflari</b>\n\nTarifni tanlang:",
+    "catalog_choose_stars": "🌟 <b>Hisobga Stars paketlari</b>\n\nPaketni tanlang:",
+    "catalog_ask_target": "👤 <b>Qabul qiluvchini kiriting</b>\n\nSovg‘a/xizmat yuboriladigan Telegram @username ni yuboring yoki o‘zingizga olish tugmasini bosing:",
+    "topup_ask_amount": "💳 <b>Hisobni to‘ldirish</b>\n\nTo‘ldirmoqchi bo‘lgan summani so‘mda kiriting (minimal 1 000 so‘m):",
+    "payment_invoice": "🧾 <b>Buyurtma:</b> <code>{order_uid}</code>\n📦 <b>Xizmat:</b> {item_title}\n🎯 <b>Manzil:</b> {target}\n💰 <b>To‘lov summasi:</b> <b>{amount} so‘m</b>\n\n💳 <b>Karta:</b> <code>{card_number}</code>\n👤 <b>Karta egasi:</b> {card_holder}\n\nTo‘lovni amalga oshirgach, chekni (rasm yoki PDF) shu yerga yuboring.",
+    "receipt_received": "✅ <b>Chek qabul qilindi!</b>\n\nBuyurtma <code>{order_uid}</code> moderatorlarga yuborildi. Tasdiqlangandan so‘ng xabar beramiz.",
+    "cabinet_text": "👤 <b>Shaxsiy kabinet</b>\n\n🆔 ID: <code>{user_id}</code>\n💰 Balans: <b>{balance} so‘m</b>\n💸 Jami xarajat: <b>{total_spent} so‘m</b>\n👥 Takliflar: <b>{referrals_count} ta</b>\n\n🆘 Qo‘llab-quvvatlash: {support_username}",
+    "referral_text": "🤝 <b>Hamkorlik dasturi</b>\n\nDo‘stlaringizni taklif qiling va bonus oling!\n🎁 Joriy bonus: <b>{bonus_desc}</b>\n👥 Taklif qilgan do‘stlaringiz: <b>{referrals_count} ta</b>\n\n🔗 Sizning havolangiz:\n<code>{ref_link}</code>",
+    "btn_gift": "🎁 Gift sotib olish",
+    "btn_topup": "💳 Hisob to‘ldirish",
+    "btn_post_stars": "⭐ Postga stars",
+    "btn_premium": "💎 Telegram Premium",
+    "btn_cabinet": "👤 Kabinet",
+    "btn_orders": "📦 Buyurtmalarim",
+    "btn_top": "🏆 Top",
+    "btn_referral": "🤝 Hamkorlik",
+    "btn_self": "👤 O‘zimga olish",
+    "btn_cancel": "❌ Bekor qilish",
+    "btn_stars_account": "🌟 Hisobga Stars",
+    "btn_nft_rent": "💠 NFT ijarasi",
+}
+
 DEFAULT_BOT_TEXTS: list[tuple[str, str, str, str, str | None]] = [
     (
         "welcome_message",
         "message",
         "Xush kelibsiz xabari",
-        "<b>Assalomu alaykum, {full_name}!</b>\n\nTelegram Stars, sovg‘alar va Premium xizmatlar botiga xush kelibsiz.\nKerakli bo‘limni tanlang:",
-        None,
+        f"{ce('sparkle')} <b>Assalomu alaykum, {{full_name}}!</b>\n\n"
+        f"{ce('star')} Telegram Stars, {ce('gift')} sovg‘alar va {ce('diamond')} Premium xizmatlar botiga xush kelibsiz.\n"
+        "Kerakli bo‘limni tanlang:",
+        ce_id("sparkle"),
     ),
     (
         "post_stars_ask_link",
         "message",
         "Postga stars: havola so‘rash",
-        "⭐ <b>Postga stars yuborish</b>\n\nOmmaviy Telegram kanal yoki guruh postining havolasini yuboring:\n<i>Masalan: https://t.me/channel/123</i>",
-        None,
+        f"{ce('star')} <b>Postga stars yuborish</b>\n\n"
+        "Ommaviy Telegram kanal yoki guruh postining havolasini yuboring:\n"
+        "<i>Masalan: https://t.me/channel/123</i>",
+        ce_id("star"),
     ),
     (
         "post_stars_ask_amount",
         "message",
         "Postga stars: miqdor so‘rash",
-        "⭐ 1 ta Post Star narxi: <b>{price} so‘m</b>\nMinimal miqdor: <b>{min_stars}</b>\n\nNechta stars yubormoqchisiz? Raqam kiriting:",
-        None,
+        f"{ce('star')} 1 ta Post Star narxi: <b>{{price}} so‘m</b>\n"
+        f"{ce('chart_up')} Minimal miqdor: <b>{{min_stars}}</b>\n\n"
+        "Nechta stars yubormoqchisiz? Raqam kiriting yoki quyidagi interaktiv kalkulyatordan foydalaning:",
+        ce_id("star"),
     ),
     (
         "catalog_choose_gift",
         "message",
         "Gift katalogi xabari",
-        "🎁 <b>Telegram Giftlar katalogi</b>\n\nSovg‘ani tanlang:",
-        None,
+        f"{ce('gift')} <b>Telegram Giftlar katalogi</b>\n\nSovg‘ani tanlang:",
+        ce_id("gift"),
     ),
     (
         "catalog_choose_premium",
         "message",
         "Premium katalogi xabari",
-        "💎 <b>Telegram Premium tariflari</b>\n\nTarifni tanlang:",
-        None,
+        f"{ce('diamond')} <b>Telegram Premium tariflari</b>\n\nTarifni tanlang:",
+        ce_id("diamond"),
     ),
     (
         "catalog_choose_stars",
         "message",
         "Hisobga Stars katalogi",
-        "🌟 <b>Hisobga Stars paketlari</b>\n\nPaketni tanlang:",
-        None,
+        f"{ce('stars')} <b>Hisobga Stars paketlari</b>\n\nPaketni tanlang:",
+        ce_id("stars"),
     ),
     (
         "catalog_ask_target",
         "message",
         "Qabul qiluvchi username so‘rash",
-        "👤 <b>Qabul qiluvchini kiriting</b>\n\nSovg‘a/xizmat yuboriladigan Telegram @username ni yuboring yoki o‘zingizga olish tugmasini bosing:",
-        None,
+        f"{ce('user')} <b>Qabul qiluvchini kiriting</b>\n\n"
+        "Sovg‘a/xizmat yuboriladigan Telegram @username ni yuboring yoki o‘zingizga olish tugmasini bosing:",
+        ce_id("user"),
     ),
     (
         "topup_ask_amount",
         "message",
         "Hisob to‘ldirish miqdori",
-        "💳 <b>Hisobni to‘ldirish</b>\n\nTo‘ldirmoqchi bo‘lgan summani so‘mda kiriting (minimal 1 000 so‘m):",
-        None,
+        f"{ce('card')} <b>Hisobni to‘ldirish</b>\n\n"
+        "To‘ldirmoqchi bo‘lgan summani so‘mda kiriting (minimal 1 000 so‘m):",
+        ce_id("card"),
     ),
     (
         "payment_invoice",
         "message",
         "To‘lov oynasi",
-        "🧾 <b>Buyurtma:</b> <code>{order_uid}</code>\n📦 <b>Xizmat:</b> {item_title}\n🎯 <b>Manzil:</b> {target}\n💰 <b>To‘lov summasi:</b> <b>{amount} so‘m</b>\n\n💳 <b>Karta:</b> <code>{card_number}</code>\n👤 <b>Karta egasi:</b> {card_holder}\n\nTo‘lovni amalga oshirgach, chekni (rasm yoki PDF) shu yerga yuboring.",
-        None,
+        f"{ce('memo')} <b>Buyurtma:</b> <code>{{order_uid}}</code>\n"
+        f"{ce('bag')} <b>Xizmat:</b> {{item_title}}\n"
+        f"{ce('target')} <b>Manzil:</b> {{target}}\n"
+        f"{ce('money')} <b>To‘lov summasi:</b> <b>{{amount}} so‘m</b>\n\n"
+        f"{ce('card')} <b>Karta:</b> <code>{{card_number}}</code>\n"
+        f"{ce('user')} <b>Karta egasi:</b> {{card_holder}}\n\n"
+        "To‘lovni amalga oshirgach, chekni (rasm yoki PDF) shu yerga yuboring.",
+        ce_id("memo"),
     ),
     (
         "receipt_received",
         "message",
         "Chek qabul qilindi",
-        "✅ <b>Chek qabul qilindi!</b>\n\nBuyurtma <code>{order_uid}</code> moderatorlarga yuborildi. Tasdiqlangandan so‘ng xabar beramiz.",
-        None,
+        f"{ce('check')} <b>Chek qabul qilindi!</b>\n\n"
+        "Buyurtma <code>{order_uid}</code> moderatorlarga yuborildi. Tasdiqlangandan so‘ng xabar beramiz.",
+        ce_id("check"),
     ),
     (
         "cabinet_text",
         "message",
         "Shaxsiy kabinet",
-        "👤 <b>Shaxsiy kabinet</b>\n\n🆔 ID: <code>{user_id}</code>\n💰 Balans: <b>{balance} so‘m</b>\n💸 Jami xarajat: <b>{total_spent} so‘m</b>\n👥 Takliflar: <b>{referrals_count} ta</b>\n\n🆘 Qo‘llab-quvvatlash: {support_username}",
-        None,
+        f"{ce('user')} <b>Shaxsiy kabinet</b>\n\n"
+        f"{ce('card')} ID: <code>{{user_id}}</code>\n"
+        f"{ce('money')} Balans: <b>{{balance}} so‘m</b>\n"
+        f"{ce('money_wings')} Jami xarajat: <b>{{total_spent}} so‘m</b>\n"
+        f"{ce('users')} Takliflar: <b>{{referrals_count}} ta</b>\n\n"
+        f"{ce('speech')} Qo‘llab-quvvatlash: {{support_username}}",
+        ce_id("user"),
     ),
     (
         "referral_text",
         "message",
         "Hamkorlik dasturi",
-        "🤝 <b>Hamkorlik dasturi</b>\n\nDo‘stlaringizni taklif qiling va bonus oling!\n🎁 Joriy bonus: <b>{bonus_desc}</b>\n👥 Taklif qilgan do‘stlaringiz: <b>{referrals_count} ta</b>\n\n🔗 Sizning havolangiz:\n<code>{ref_link}</code>",
-        None,
+        f"{ce('handshake')} <b>Hamkorlik dasturi</b>\n\n"
+        "Do‘stlaringizni taklif qiling va bonus oling!\n"
+        f"{ce('gift')} Joriy bonus: <b>{{bonus_desc}}</b>\n"
+        f"{ce('users')} Taklif qilgan do‘stlaringiz: <b>{{referrals_count}} ta</b>\n\n"
+        f"{ce('sparkle')} Sizning havolangiz:\n<code>{{ref_link}}</code>",
+        ce_id("handshake"),
     ),
-    ("btn_gift", "button", "Gift sotib olish", "🎁 Gift sotib olish", None),
-    ("btn_topup", "button", "Hisob to‘ldirish", "💳 Hisob to‘ldirish", None),
-    ("btn_post_stars", "button", "Postga stars", "⭐ Postga stars", None),
-    ("btn_premium", "button", "Telegram Premium", "💎 Telegram Premium", None),
-    ("btn_cabinet", "button", "Kabinet", "👤 Kabinet", None),
-    ("btn_orders", "button", "Buyurtmalarim", "📦 Buyurtmalarim", None),
-    ("btn_top", "button", "Top", "🏆 Top", None),
-    ("btn_referral", "button", "Hamkorlik", "🤝 Hamkorlik", None),
-    ("btn_self", "button", "O‘zimga olish", "👤 O‘zimga olish", None),
-    ("btn_cancel", "button", "Bekor qilish", "❌ Bekor qilish", None),
-    ("btn_stars_account", "button", "Hisobga Stars", "🌟 Hisobga Stars", None),
-    ("btn_nft_rent", "button", "NFT ijarasi", "💠 NFT ijarasi", None),
+    ("btn_gift", "button", "Gift sotib olish", "Gift sotib olish", ce_id("gift")),
+    ("btn_topup", "button", "Hisob to‘ldirish", "Hisob to‘ldirish", ce_id("card")),
+    ("btn_post_stars", "button", "Postga stars", "Postga stars", ce_id("star")),
+    ("btn_premium", "button", "Telegram Premium", "Telegram Premium", ce_id("diamond")),
+    ("btn_cabinet", "button", "Kabinet", "Kabinet", ce_id("user")),
+    ("btn_orders", "button", "Buyurtmalarim", "Buyurtmalarim", ce_id("bag")),
+    ("btn_top", "button", "Top", "Top", ce_id("trophy")),
+    ("btn_referral", "button", "Hamkorlik", "Hamkorlik", ce_id("handshake")),
+    ("btn_self", "button", "O‘zimga olish", "O‘zimga olish", ce_id("user")),
+    ("btn_cancel", "button", "Bekor qilish", "Bekor qilish", ce_id("cross")),
+    ("btn_stars_account", "button", "Hisobga Stars", "Hisobga Stars", ce_id("stars")),
+    ("btn_nft_rent", "button", "NFT ijarasi", "NFT ijarasi", ce_id("diamond")),
 ]
 
 
@@ -163,6 +215,21 @@ class DatabaseManager:
             raise RuntimeError("Database connection is not initialized")
         return self.conn
 
+    async def create_backup_snapshot(self, dest_path: str) -> str:
+        conn = self.get_connection()
+        dest_dir = os.path.dirname(dest_path)
+        if dest_dir:
+            os.makedirs(dest_dir, exist_ok=True)
+        if os.path.exists(dest_path):
+            os.remove(dest_path)
+        backup_conn = await aiosqlite.connect(dest_path)
+        try:
+            await conn.backup(backup_conn)
+            await backup_conn.commit()
+        finally:
+            await backup_conn.close()
+        return dest_path
+
     async def _create_tables(self) -> None:
         conn = self.get_connection()
         await conn.executescript(
@@ -175,6 +242,7 @@ class DatabaseManager:
                 total_spent REAL DEFAULT 0.0,
                 referrer_id INTEGER NULL,
                 referrals_count INTEGER DEFAULT 0,
+                register_bonus_paid INTEGER DEFAULT 0,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
 
@@ -256,6 +324,12 @@ class DatabaseManager:
                 ON nft_rentals(status, expires_at);
             """
         )
+        cursor = await conn.execute("PRAGMA table_info(users)")
+        user_cols = {row["name"] for row in await cursor.fetchall()}
+        if "register_bonus_paid" not in user_cols:
+            await conn.execute(
+                "ALTER TABLE users ADD COLUMN register_bonus_paid INTEGER DEFAULT 0"
+            )
 
     async def _seed_defaults(self) -> None:
         conn = self.get_connection()
@@ -269,6 +343,16 @@ class DatabaseManager:
                 "INSERT OR IGNORE INTO bot_texts (key, category, label, value, custom_emoji_id) VALUES (?, ?, ?, ?, ?)",
                 (key, category, label, value, emoji_id),
             )
+            legacy_val = LEGACY_DEFAULT_BOT_TEXTS.get(key)
+            if legacy_val is not None:
+                await conn.execute(
+                    """
+                    UPDATE bot_texts
+                    SET value = ?, custom_emoji_id = COALESCE(custom_emoji_id, ?)
+                    WHERE key = ? AND value = ? AND custom_emoji_id IS NULL
+                    """,
+                    (value, emoji_id, key, legacy_val),
+                )
         cursor = await conn.execute("SELECT COUNT(*) AS cnt FROM products")
         row = await cursor.fetchone()
         if row and row["cnt"] == 0:

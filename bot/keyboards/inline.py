@@ -1,6 +1,7 @@
 from typing import Any
 from urllib.parse import quote
 from aiogram.types import CopyTextButton, InlineKeyboardButton, InlineKeyboardMarkup
+from bot.ui.custom_emojis import ce_id, product_emoji_key
 
 
 def _build_inline_button(
@@ -33,9 +34,10 @@ def payment_keyboard(
     rows: list[list[InlineKeyboardButton]] = [
         [
             _build_inline_button(
-                text="📋 Karta raqamni nusxalash",
+                text="Karta raqamni nusxalash",
                 copy_text=CopyTextButton(text=clean_card),
                 style="primary",
+                icon_custom_emoji_id=ce_id("card"),
             )
         ]
     ]
@@ -43,18 +45,20 @@ def payment_keyboard(
         rows.append(
             [
                 _build_inline_button(
-                    text="💰 Balansdan to‘lash",
+                    text="Balansdan to‘lash",
                     callback_data=f"pay_balance:{order_uid}",
                     style="success",
+                    icon_custom_emoji_id=ce_id("money"),
                 )
             ]
         )
     rows.append(
         [
             _build_inline_button(
-                text="❌ Bekor qilish",
+                text="Bekor qilish",
                 callback_data=f"cancel_order:{order_uid}",
                 style="danger",
+                icon_custom_emoji_id=ce_id("cross"),
             )
         ]
     )
@@ -66,14 +70,16 @@ def moderation_keyboard(order_uid: str) -> InlineKeyboardMarkup:
         inline_keyboard=[
             [
                 _build_inline_button(
-                    text="✅ Tasdiqlash",
+                    text="Tasdiqlash",
                     callback_data=f"mod_approve:{order_uid}",
                     style="success",
+                    icon_custom_emoji_id=ce_id("check"),
                 ),
                 _build_inline_button(
-                    text="❌ Rad etish",
+                    text="Rad etish",
                     callback_data=f"mod_reject:{order_uid}",
                     style="danger",
+                    icon_custom_emoji_id=ce_id("cross"),
                 ),
             ]
         ]
@@ -85,9 +91,10 @@ def manual_fulfillment_keyboard(order_uid: str) -> InlineKeyboardMarkup:
         inline_keyboard=[
             [
                 _build_inline_button(
-                    text="🎯 Bajarildi deb belgilash",
+                    text="Bajarildi deb belgilash",
                     callback_data=f"mod_complete:{order_uid}",
                     style="success",
+                    icon_custom_emoji_id=ce_id("target"),
                 )
             ]
         ]
@@ -102,16 +109,18 @@ def referral_keyboard(bot_username: str, user_id: int) -> InlineKeyboardMarkup:
         inline_keyboard=[
             [
                 _build_inline_button(
-                    text="📤 Do‘stlarga ulashish",
+                    text="Do‘stlarga ulashish",
                     url=share_url,
                     style="primary",
+                    icon_custom_emoji_id=ce_id("outbox"),
                 )
             ],
             [
                 _build_inline_button(
-                    text="📋 Havolani nusxalash",
+                    text="Havolani nusxalash",
                     copy_text=CopyTextButton(text=ref_url),
                     style="success",
+                    icon_custom_emoji_id=ce_id("memo"),
                 )
             ],
         ]
@@ -121,12 +130,14 @@ def referral_keyboard(bot_username: str, user_id: int) -> InlineKeyboardMarkup:
 def admin_cms_list_keyboard(texts: list[dict[str, Any]]) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = []
     for item in texts:
-        prefix = "💬" if item["category"] == "message" else "🔘"
+        emoji_key = "speech" if item["category"] == "message" else "sparkle"
+        icon_id = item.get("custom_emoji_id") or ce_id(emoji_key)
         rows.append(
             [
                 _build_inline_button(
-                    text=f"{prefix} {item['label']}",
+                    text=item["label"],
                     callback_data=f"cms_view:{item['key']}",
+                    icon_custom_emoji_id=icon_id,
                 )
             ]
         )
@@ -138,20 +149,23 @@ def admin_cms_item_keyboard(key: str) -> InlineKeyboardMarkup:
         inline_keyboard=[
             [
                 _build_inline_button(
-                    text="✏️ Tahrirlash",
+                    text="Tahrirlash",
                     callback_data=f"cms_edit:{key}",
                     style="primary",
+                    icon_custom_emoji_id=ce_id("edit"),
                 ),
                 _build_inline_button(
-                    text="♻️ Asliga qaytarish",
+                    text="Asliga qaytarish",
                     callback_data=f"cms_reset:{key}",
                     style="danger",
+                    icon_custom_emoji_id=ce_id("refresh"),
                 ),
             ],
             [
                 _build_inline_button(
-                    text="⬅️ Ro‘yxatga qaytish",
+                    text="Ro‘yxatga qaytish",
                     callback_data="cms_back",
+                    icon_custom_emoji_id=ce_id("home"),
                 )
             ],
         ]
@@ -161,40 +175,48 @@ def admin_cms_item_keyboard(key: str) -> InlineKeyboardMarkup:
 def admin_pricing_menu_keyboard(
     auto_price_enabled: str, markup_percent: int
 ) -> InlineKeyboardMarkup:
-    auto_label = "🟢 Yoqilgan" if auto_price_enabled == "1" else "🔴 O‘chirilgan"
+    is_auto = auto_price_enabled == "1"
+    auto_label = "Yoqilgan" if is_auto else "O‘chirilgan"
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
                 _build_inline_button(
-                    text="⭐ Post Star narxini tahrirlash",
+                    text="Post Star narxini tahrirlash",
                     callback_data="price_edit_post_star",
                     style="primary",
+                    icon_custom_emoji_id=ce_id("star"),
                 )
             ],
             [
                 _build_inline_button(
-                    text=f"🤖 Avtonarx: {auto_label}",
+                    text=f"Avtonarx: {auto_label}",
                     callback_data="auto_price_toggle",
+                    style="success" if is_auto else "danger",
+                    icon_custom_emoji_id=ce_id("robot"),
                 ),
                 _build_inline_button(
-                    text=f"📈 Ustama: {markup_percent}%",
+                    text=f"Ustama: {markup_percent}%",
                     callback_data="auto_price_markup",
+                    icon_custom_emoji_id=ce_id("chart_up"),
                 ),
             ],
             [
                 _build_inline_button(
-                    text="🎁 Giftlarni boshqarish",
+                    text="Giftlar",
                     callback_data="prod_cat:gift",
+                    icon_custom_emoji_id=ce_id("gift"),
                 ),
                 _build_inline_button(
-                    text="💎 Premiumlarni boshqarish",
+                    text="Premiumlar",
                     callback_data="prod_cat:premium",
+                    icon_custom_emoji_id=ce_id("diamond"),
                 ),
             ],
             [
                 _build_inline_button(
-                    text="🌟 Hisobga Stars boshqaruvi",
+                    text="Hisobga Stars boshqaruvi",
                     callback_data="prod_cat:stars",
+                    icon_custom_emoji_id=ce_id("stars"),
                 )
             ],
         ]
@@ -206,25 +228,33 @@ def admin_products_manage_keyboard(
 ) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = []
     for product in products:
-        status_icon = "🟢" if int(product["is_active"]) == 1 else "🔴"
+        is_active = int(product["is_active"]) == 1
+        emoji_key = (
+            product_emoji_key(product.get("api_code"), category, product["title"])
+            if is_active
+            else "cross"
+        )
         rows.append(
             [
                 _build_inline_button(
-                    text=f"{status_icon} {product['title']} — {int(product['price_uzs']):,} so‘m",
+                    text=f"{product['title']} — {int(product['price_uzs']):,} so‘m",
                     callback_data=f"prod_item:{product['id']}",
+                    icon_custom_emoji_id=ce_id(emoji_key),
                 )
             ]
         )
     rows.append(
         [
             _build_inline_button(
-                text="➕ Yangi qo‘shish",
+                text="Yangi qo‘shish",
                 callback_data=f"prod_add:{category}",
                 style="success",
+                icon_custom_emoji_id=ce_id("plus"),
             ),
             _build_inline_button(
-                text="⬅️ Orqaga",
+                text="Orqaga",
                 callback_data="price_menu_back",
+                icon_custom_emoji_id=ce_id("home"),
             ),
         ]
     )
@@ -234,29 +264,34 @@ def admin_products_manage_keyboard(
 def admin_product_item_keyboard(
     product_id: int, is_active: int, category: str
 ) -> InlineKeyboardMarkup:
-    toggle_label = "🔴 O‘chirish" if is_active == 1 else "🟢 Yoqish"
+    toggle_label = "O‘chirish" if is_active == 1 else "Yoqish"
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
                 _build_inline_button(
-                    text="✏️ Narxni o‘zgartirish",
+                    text="Narxni o‘zgartirish",
                     callback_data=f"prod_edit_price:{product_id}",
                     style="primary",
+                    icon_custom_emoji_id=ce_id("edit"),
                 ),
                 _build_inline_button(
                     text=toggle_label,
                     callback_data=f"prod_toggle:{product_id}",
+                    style="danger" if is_active == 1 else "success",
+                    icon_custom_emoji_id=ce_id("cross" if is_active == 1 else "check"),
                 ),
             ],
             [
                 _build_inline_button(
-                    text="🗑 O‘chirish",
+                    text="O‘chirib tashlash",
                     callback_data=f"prod_delete:{product_id}",
                     style="danger",
+                    icon_custom_emoji_id=ce_id("cross"),
                 ),
                 _build_inline_button(
-                    text="⬅️ Orqaga",
+                    text="Orqaga",
                     callback_data=f"prod_cat:{category}",
+                    icon_custom_emoji_id=ce_id("home"),
                 ),
             ],
         ]
@@ -266,29 +301,33 @@ def admin_product_item_keyboard(
 def admin_referral_keyboard(
     ref_enabled: str, bonus_type: str, bonus_amount: str
 ) -> InlineKeyboardMarkup:
-    toggle_text = "🟢 Yoqish / 🔴 O‘chirish"
-    toggle_style = "success" if ref_enabled != "1" else "danger"
+    is_enabled = ref_enabled == "1"
+    toggle_text = "Referalni o‘chirish" if is_enabled else "Referalni yoqish"
+    toggle_style = "danger" if is_enabled else "success"
     type_label = "Foiz (%)" if bonus_type == "purchase" else "Fiks (so‘m)"
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
                 _build_inline_button(
-                    text=f"{toggle_text}",
+                    text=toggle_text,
                     callback_data="ref_toggle",
                     style=toggle_style,
+                    icon_custom_emoji_id=ce_id("cross" if is_enabled else "check"),
                 )
             ],
             [
                 _build_inline_button(
-                    text=f"🔄 Bonus turini almashtirish ({type_label})",
+                    text=f"Bonus turi ({type_label})",
                     callback_data="ref_switch_type",
                     style="primary",
+                    icon_custom_emoji_id=ce_id("refresh"),
                 )
             ],
             [
                 _build_inline_button(
-                    text=f"✏️ Bonus miqdorini kiritish ({bonus_amount})",
+                    text=f"Bonus miqdori ({bonus_amount})",
                     callback_data="ref_edit_amount",
+                    icon_custom_emoji_id=ce_id("edit"),
                 )
             ],
         ]
@@ -300,34 +339,39 @@ def admin_settings_keyboard() -> InlineKeyboardMarkup:
         inline_keyboard=[
             [
                 _build_inline_button(
-                    text="💳 Karta raqamini o‘zgartirish",
+                    text="Karta raqamini o‘zgartirish",
                     callback_data="set_edit:card_number",
                     style="primary",
+                    icon_custom_emoji_id=ce_id("card"),
                 )
             ],
             [
                 _build_inline_button(
-                    text="👤 Karta egasini o‘zgartirish",
+                    text="Karta egasini o‘zgartirish",
                     callback_data="set_edit:card_holder",
+                    icon_custom_emoji_id=ce_id("user"),
                 )
             ],
             [
                 _build_inline_button(
-                    text="🆘 Qo‘llab-quvvatlash username",
+                    text="Qo‘llab-quvvatlash username",
                     callback_data="set_edit:support_username",
+                    icon_custom_emoji_id=ce_id("speech"),
                 )
             ],
             [
                 _build_inline_button(
-                    text="🔢 Minimal Post Stars",
+                    text="Minimal Post Stars",
                     callback_data="set_edit:min_post_stars",
+                    icon_custom_emoji_id=ce_id("star"),
                 )
             ],
             [
                 _build_inline_button(
-                    text="💎 TON ijara hamyoni",
+                    text="TON ijara hamyoni",
                     callback_data="set_edit:rent_ton_wallet",
                     style="primary",
+                    icon_custom_emoji_id=ce_id("diamond"),
                 )
             ],
         ]
@@ -339,10 +383,17 @@ def admin_stats_keyboard() -> InlineKeyboardMarkup:
         inline_keyboard=[
             [
                 _build_inline_button(
-                    text="📥 Bazani yuklash",
+                    text="Bazani yuklash",
                     callback_data="admin_backup_db",
                     style="primary",
-                )
+                    icon_custom_emoji_id=ce_id("inbox"),
+                ),
+                _build_inline_button(
+                    text="Jonli Vidjet",
+                    callback_data="open_widget:admin_stats",
+                    style="success",
+                    icon_custom_emoji_id=ce_id("chart"),
+                ),
             ]
         ]
     )
@@ -356,6 +407,8 @@ def nft_rent_catalog_keyboard(
             _build_inline_button(
                 text=f"{item['title']} — {item['daily_price']}",
                 callback_data=f"rent_nft:{item['id']}",
+                style="primary",
+                icon_custom_emoji_id=ce_id("diamond"),
             )
         ]
         for item in items
@@ -368,20 +421,29 @@ def rent_admin_menu_keyboard() -> InlineKeyboardMarkup:
         inline_keyboard=[
             [
                 _build_inline_button(
-                    text="➕ NFT qo‘shish",
+                    text="NFT qo‘shish",
                     callback_data="rentadmin_add",
                     style="success",
+                    icon_custom_emoji_id=ce_id("plus"),
                 ),
                 _build_inline_button(
-                    text="📋 NFT ro‘yxati",
+                    text="NFT ro‘yxati",
                     callback_data="rentadmin_list",
+                    icon_custom_emoji_id=ce_id("folder"),
                 ),
             ],
             [
                 _build_inline_button(
-                    text="🧾 Ijara buyurtmalari",
+                    text="Ijara buyurtmalari",
                     callback_data="rentadmin_orders",
-                )
+                    style="primary",
+                    icon_custom_emoji_id=ce_id("memo"),
+                ),
+                _build_inline_button(
+                    text="API dan yuklash",
+                    callback_data="rentadmin_sync_api",
+                    icon_custom_emoji_id=ce_id("refresh"),
+                ),
             ],
         ]
     )
@@ -393,8 +455,9 @@ def rent_admin_items_keyboard(
     rows = [
         [
             _build_inline_button(
-                text=f"{'🟢' if item['is_active'] else '🔴'} {item['title']}",
+                text=item["title"],
                 callback_data=f"rentadmin_item:{item['id']}",
+                icon_custom_emoji_id=ce_id("diamond" if item["is_active"] else "cross"),
             )
         ]
         for item in items
@@ -402,11 +465,16 @@ def rent_admin_items_keyboard(
     rows.append(
         [
             _build_inline_button(
-                text="➕ NFT qo‘shish",
+                text="NFT qo‘shish",
                 callback_data="rentadmin_add",
                 style="success",
+                icon_custom_emoji_id=ce_id("plus"),
             ),
-            _build_inline_button(text="↩️ Orqaga", callback_data="rentadmin_back"),
+            _build_inline_button(
+                text="Orqaga",
+                callback_data="rentadmin_back",
+                icon_custom_emoji_id=ce_id("home"),
+            ),
         ]
     )
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -417,20 +485,25 @@ def rent_admin_item_keyboard(nft_id: int, is_active: int) -> InlineKeyboardMarku
         inline_keyboard=[
             [
                 _build_inline_button(
-                    text="💰 Kunlik narxni o‘zgartirish",
+                    text="Kunlik narxni o‘zgartirish",
                     callback_data=f"rentadmin_price:{nft_id}",
                     style="primary",
+                    icon_custom_emoji_id=ce_id("money"),
                 )
             ],
             [
                 _build_inline_button(
-                    text="🔴 Ijarani yopish" if is_active else "🟢 Ijarani yoqish",
+                    text="Ijarani yopish" if is_active else "Ijarani yoqish",
                     callback_data=f"rentadmin_toggle:{nft_id}",
+                    style="danger" if is_active else "success",
+                    icon_custom_emoji_id=ce_id("cross" if is_active else "check"),
                 ),
                 _build_inline_button(
-                    text="↩️ Orqaga", callback_data="rentadmin_list"
+                    text="Orqaga",
+                    callback_data="rentadmin_list",
+                    icon_custom_emoji_id=ce_id("home"),
                 ),
-            ]
+            ],
         ]
     )
 
@@ -440,9 +513,10 @@ def rent_payment_review_keyboard(rental_id: int) -> InlineKeyboardMarkup:
         inline_keyboard=[
             [
                 _build_inline_button(
-                    text="✅ To‘lov tekshirildi",
+                    text="To‘lov tekshirildi",
                     callback_data=f"rent_payment_ok:{rental_id}",
                     style="success",
+                    icon_custom_emoji_id=ce_id("check"),
                 )
             ]
         ]
@@ -454,27 +528,64 @@ def rent_payment_keyboard(rental_id: int) -> InlineKeyboardMarkup:
         inline_keyboard=[
             [
                 _build_inline_button(
-                    text="❌ Bekor qilish (faqat TON yubormagan bo‘lsangiz)",
+                    text="Bekor qilish (TON yubormagan bo‘lsangiz)",
                     callback_data=f"rent_cancel:{rental_id}",
                     style="danger",
+                    icon_custom_emoji_id=ce_id("cross"),
                 )
             ]
         ]
     )
 
 
-def rent_installation_keyboard(rental_id: int) -> InlineKeyboardMarkup:
+def _legacy_rent_installation_keyboard(rental_id: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
                 _build_inline_button(
-                    text="✅ Fragment’da o‘rnatildi — ijarani boshlash",
+                    text="Fragment’da o‘rnatildi — boshlash",
                     callback_data=f"rent_activate:{rental_id}",
                     style="success",
+                    icon_custom_emoji_id=ce_id("check"),
                 )
             ]
         ]
     )
+
+
+def rent_installation_keyboard(
+    rental_id: int, account_link: str | None = None
+) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = []
+    if account_link:
+        # tc:// is a Telegram client deep-link, not an HTTP URL. Keep it
+        # copyable because custom schemes are not reliable in Bot API buttons.
+        rows.append(
+            [
+                _build_inline_button(
+                    text="tc:// havolasini nusxalash",
+                    copy_text=CopyTextButton(text=account_link),
+                    style="primary",
+                    icon_custom_emoji_id=ce_id("key"),
+                ),
+                _build_inline_button(
+                    text="Fragment’ni ochish",
+                    url="https://fragment.com/",
+                    icon_custom_emoji_id=ce_id("diamond"),
+                ),
+            ]
+        )
+    rows.append(
+        [
+            _build_inline_button(
+                text="Transferni tekshirdim — ijarani boshlash",
+                callback_data=f"rent_activate:{rental_id}",
+                style="success",
+                icon_custom_emoji_id=ce_id("check"),
+            )
+        ]
+    )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def rent_removal_keyboard(rental_id: int) -> InlineKeyboardMarkup:
@@ -482,9 +593,10 @@ def rent_removal_keyboard(rental_id: int) -> InlineKeyboardMarkup:
         inline_keyboard=[
             [
                 _build_inline_button(
-                    text="✅ Fragment’dan olib tashlandi",
+                    text="Fragment’dan olib tashlandi",
                     callback_data=f"rent_remove_done:{rental_id}",
                     style="success",
+                    icon_custom_emoji_id=ce_id("check"),
                 )
             ]
         ]

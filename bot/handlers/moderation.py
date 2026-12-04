@@ -1,3 +1,4 @@
+import html
 import json
 import logging
 from typing import Any
@@ -7,6 +8,13 @@ from aiogram.types import CallbackQuery, Message
 from bot.filters import IsAdminFilter
 from bot.keyboards.inline import manual_fulfillment_keyboard, moderation_keyboard
 from bot.keyboards.reply import main_menu_keyboard
+from bot.ui.custom_emojis import (
+    EFFECT_CELEBRATION,
+    ce,
+    strip_custom_emojis_html,
+    strip_keyboard_custom_emojis,
+)
+from bot.ui.telegram_ui import safe_answer, safe_edit_text, safe_send_message
 from config import Config
 from database.repositories import AuditRepository, OrderRepository, UserRepository
 from services.order_service import OrderService
@@ -16,6 +24,7 @@ from services.text_service import TextService
 
 logger = logging.getLogger(__name__)
 router = Router()
+ALLOWED_DOC_MIMES = {"application/pdf", "image/jpeg", "image/png", "image/webp"}
 
 
 async def submit_receipt_to_admins(
@@ -36,45 +45,54 @@ async def submit_receipt_to_admins(
         file_id = photo.file_id
         file_unique_id = photo.file_unique_id
         is_photo = True
-    elif message.document and message.document.mime_type == "application/pdf":
+    elif message.document and (message.document.mime_type or "") in ALLOWED_DOC_MIMES:
         file_id = message.document.file_id
         file_unique_id = message.document.file_unique_id
         is_photo = False
     else:
-        await message.answer(
-            "⚠️ Iltimos, to‘lov chekini <b>rasm</b> yoki <b>PDF fayl</b> ko‘rinishida yuboring."
+        await safe_answer(
+            message,
+            f"{ce('warning')} Iltimos, to‘lov chekini <b>rasm</b> yoki <b>PDF fayl</b> ko‘rinishida yuboring.",
         )
         return
 
     if await order_repo.receipt_exists(file_unique_id):
-        await message.answer(
-            "🚫 <b>Ushbu chek avval ishlatilgan!</b>\n\nIltimos, yangi to‘lov chekini yuboring."
+        await safe_answer(
+            message,
+            f"{ce('alert')} <b>Ushbu chek avval ishlatilgan!</b>\n\nIltimos, yangi to‘lov chekini yuboring.",
         )
         return
 
     order = await order_repo.get_by_uid(order_uid)
     if not order or order["status"] != "pending":
         await state.clear()
-        await message.answer(
-            "⚠️ Buyurtma topilmadi yoki allaqachon ko‘rib chiqilgan.",
+        await safe_answer(
+            message,
+            f"{ce('warning')} Buyurtma topilmadi yoki allaqachon ko‘rib chiqilgan.",
             reply_markup=main_menu_keyboard(text_service),
         )
         return
 
-    await order_repo.set_receipt(order_uid, file_id, file_unique_id)
+    if not await order_repo.set_receipt(order_uid, file_id, file_unique_id):
+        await safe_answer(
+            message,
+            f"{ce('warning')} Chek saqlanmadi (buyurtma holati o‘zgargan yoki chek takrorlangan).",
+        )
+        return
+
     user_mention = (
-        f"@{message.from_user.username}"
+        f"@{html.escape(message.from_user.username)}"
         if message.from_user and message.from_user.username
         else f"<code>{order['user_id']}</code>"
     )
     caption = (
-        f"🧾 <b>Yangi to‘lov cheki!</b>\n\n"
-        f"🆔 Buyurtma: <code>{order_uid}</code>\n"
-        f"👤 Foydalanuvchi: {user_mention} (<code>{order['user_id']}</code>)\n"
-        f"📦 Turi: <b>{order['order_type']}</b>\n"
-        f"🎯 Manzil: <code>{order['target']}</code>\n"
-        f"🔢 Miqdor: <b>{order['quantity']}</b>\n"
-        f"💰 Summa: <b>{int(order['amount_uzs']):,} so‘m</b>"
+        f"{ce('memo')} <b>Yangi to‘lov cheki!</b>\n\n"
+        f"{ce('card')} Buyurtma: <code>{html.escape(order_uid)}</code>\n"
+        f"{ce('user')} Foydalanuvchi: {user_mention} (<code>{order['user_id']}</code>)\n"
+        f"{ce('bag')} Turi: <b>{html.escape(str(order['order_type']))}</b>\n"
+        f"{ce('target')} Manzil: <code>{html.escape(str(order['target']))}</code>\n"
+        f"{ce('star')} Miqdor: <b>{order['quantity']}</b>\n"
+        f"{ce('money')} Summa: <b>{int(order['amount_uzs']):,} so‘m</b>"
     )
 
     admin_messages: dict[str, int] = {}
@@ -91,13 +109,32 @@ async def submit_receipt_to_admins(
                 )
             admin_messages[str(admin_id)] = sent.message_id
         except Exception as exc:
+            if "emoji" in str(exc).lower() or "premium" in str(exc).lower():
+                try:
+                    clean_cap = strip_custom_emojis_html(caption)
+                    clean_kb = strip_keyboard_custom_emojis(kb)
+                    if is_photo:
+                        sent = await bot.send_photo(
+                            admin_id, photo=file_id, caption=clean_cap, reply_markup=clean_kb
+                        )
+                    else:
+                        sent = await bot.send_document(
+                            admin_id, document=file_id, caption=clean_cap, reply_markup=clean_kb
+                        )
+                    admin_messages[str(admin_id)] = sent.message_id
+                    continue
+                except Exception:
+                    pass
             logger.warning("Failed to send receipt to admin %s: %s", admin_id, exc)
 
     if admin_messages:
         await order_repo.set_admin_messages(order_uid, admin_messages)
+    else:
+        logger.error("No admins received receipt for order %s", order_uid)
 
     await state.clear()
-    await message.answer(
+    await safe_answer(
+        message,
         text_service.get_text("receipt_received", order_uid=order_uid),
         reply_markup=main_menu_keyboard(text_service),
     )
@@ -115,11 +152,11 @@ async def _sync_admin_messages(
         return
 
     base_caption = (
-        f"🧾 <b>Buyurtma:</b> <code>{order['order_uid']}</code>\n"
-        f"👤 Foydalanuvchi: <code>{order['user_id']}</code>\n"
-        f"📦 Turi: <b>{order['order_type']}</b>\n"
-        f"🎯 Manzil: <code>{order['target']}</code>\n"
-        f"💰 Summa: <b>{int(order['amount_uzs']):,} so‘m</b>\n\n"
+        f"{ce('memo')} <b>Buyurtma:</b> <code>{html.escape(str(order['order_uid']))}</code>\n"
+        f"{ce('user')} Foydalanuvchi: <code>{order['user_id']}</code>\n"
+        f"{ce('bag')} Turi: <b>{html.escape(str(order['order_type']))}</b>\n"
+        f"{ce('target')} Manzil: <code>{html.escape(str(order['target']))}</code>\n"
+        f"{ce('money')} Summa: <b>{int(order['amount_uzs']):,} so‘m</b>\n\n"
         f"{status_footer}"
     )
     for admin_id_str, msg_id in msg_map.items():
@@ -131,7 +168,15 @@ async def _sync_admin_messages(
                 reply_markup=None,
             )
         except Exception:
-            pass
+            try:
+                await bot.edit_message_caption(
+                    chat_id=int(admin_id_str),
+                    message_id=int(msg_id),
+                    caption=strip_custom_emojis_html(base_caption),
+                    reply_markup=None,
+                )
+            except Exception:
+                pass
 
 
 @router.callback_query(F.data.startswith("mod_approve:"), IsAdminFilter())
@@ -163,12 +208,12 @@ async def handle_mod_approve(
         return
 
     admin_label = (
-        f"@{callback.from_user.username}"
+        f"@{html.escape(callback.from_user.username)}"
         if callback.from_user.username
         else str(admin_id)
     )
     await _sync_admin_messages(
-        bot, order, f"✅ <b>Tasdiqlandi</b> — {admin_label}"
+        bot, order, f"{ce('check')} <b>Tasdiqlandi</b> — {admin_label}"
     )
     await audit_repo.log(admin_id, "approve_order", order_uid)
     await callback.answer("Buyurtma tasdiqlandi!")
@@ -182,9 +227,13 @@ async def handle_mod_approve(
         await order_repo.update_status(order_uid, "completed", processed_by=admin_id)
         await referral_service.award_bonus_for_order(bot, user_id, amount_uzs)
         try:
-            await bot.send_message(
+            await safe_send_message(
+                bot,
                 user_id,
-                f"✅ <b>Hisobingiz to‘ldirildi!</b>\n\n🆔 Buyurtma: <code>{order_uid}</code>\n💰 Qo‘shilgan summa: <b>{amount_uzs:,} so‘m</b>",
+                f"{ce('check')} <b>Hisobingiz to‘ldirildi!</b>\n\n"
+                f"{ce('card')} Buyurtma: <code>{html.escape(order_uid)}</code>\n"
+                f"{ce('money')} Qo‘shilgan summa: <b>{amount_uzs:,} so‘m</b>",
+                message_effect_id=EFFECT_CELEBRATION,
             )
         except Exception as exc:
             logger.warning("Failed to notify user on topup %s: %s", order_uid, exc)
@@ -193,9 +242,12 @@ async def handle_mod_approve(
     if order_type == "post_stars":
         await user_repo.add_total_spent(user_id, float(amount_uzs))
         try:
-            await bot.send_message(
+            await safe_send_message(
+                bot,
                 user_id,
-                f"✅ <b>To‘lov tasdiqlandi!</b>\n\n🆔 Buyurtma: <code>{order_uid}</code>\n⏳ Postga stars yuborish boshlandi...",
+                f"{ce('check')} <b>To‘lov tasdiqlandi!</b>\n\n"
+                f"{ce('card')} Buyurtma: <code>{html.escape(order_uid)}</code>\n"
+                f"{ce('hourglass')} Postga stars yuborish boshlandi...",
             )
         except Exception:
             pass
@@ -205,25 +257,28 @@ async def handle_mod_approve(
     await user_repo.add_total_spent(user_id, float(amount_uzs))
     await order_repo.update_status(order_uid, "processing", processed_by=admin_id)
     try:
-        await bot.send_message(
+        await safe_send_message(
+            bot,
             user_id,
-            f"✅ <b>To‘lov tasdiqlandi!</b>\n\n🆔 Buyurtma: <code>{order_uid}</code>\n⏳ Adminlar buyurtmangizni bajarishga kirishdi.",
+            f"{ce('check')} <b>To‘lov tasdiqlandi!</b>\n\n"
+            f"{ce('card')} Buyurtma: <code>{html.escape(order_uid)}</code>\n"
+            f"{ce('hourglass')} Adminlar buyurtmangizni bajarishga kirishdi.",
         )
     except Exception:
         pass
 
     fulfillment_text = (
-        f"🎯 <b>Qo‘lda bajarish uchun buyurtma</b>\n\n"
-        f"🆔 Buyurtma: <code>{order_uid}</code>\n"
-        f"📦 Turi: <b>{order_type}</b>\n"
-        f"👤 Qabul qiluvchi: <code>{order['target']}</code>\n"
-        f"🔢 Miqdor: <b>{order['quantity']}</b>\n"
-        f"💰 Summa: <b>{amount_uzs:,} so‘m</b>"
+        f"{ce('target')} <b>Qo‘lda bajarish uchun buyurtma</b>\n\n"
+        f"{ce('card')} Buyurtma: <code>{html.escape(order_uid)}</code>\n"
+        f"{ce('bag')} Turi: <b>{html.escape(str(order_type))}</b>\n"
+        f"{ce('user')} Qabul qiluvchi: <code>{html.escape(str(order['target']))}</code>\n"
+        f"{ce('star')} Miqdor: <b>{order['quantity']}</b>\n"
+        f"{ce('money')} Summa: <b>{amount_uzs:,} so‘m</b>"
     )
     kb = manual_fulfillment_keyboard(order_uid)
     for aid in config.admin_ids:
         try:
-            await bot.send_message(aid, fulfillment_text, reply_markup=kb)
+            await safe_send_message(bot, aid, fulfillment_text, reply_markup=kb)
         except Exception:
             pass
 
@@ -255,20 +310,23 @@ async def handle_mod_reject(
         return
 
     admin_label = (
-        f"@{callback.from_user.username}"
+        f"@{html.escape(callback.from_user.username)}"
         if callback.from_user.username
         else str(admin_id)
     )
     await _sync_admin_messages(
-        bot, order, f"❌ <b>Rad etildi</b> — {admin_label}"
+        bot, order, f"{ce('cross')} <b>Rad etildi</b> — {admin_label}"
     )
     await audit_repo.log(admin_id, "reject_order", order_uid)
     await callback.answer("Buyurtma rad etildi.")
 
     try:
-        await bot.send_message(
+        await safe_send_message(
+            bot,
             int(order["user_id"]),
-            f"❌ <b>To‘lov rad etildi</b>\n\n🆔 Buyurtma: <code>{order_uid}</code>\nAgar xatolik bo‘lsa, qo‘llab-quvvatlash xizmatiga murojaat qiling.",
+            f"{ce('cross')} <b>To‘lov rad etildi</b>\n\n"
+            f"{ce('card')} Buyurtma: <code>{html.escape(order_uid)}</code>\n"
+            "Agar xatolik bo‘lsa, qo‘llab-quvvatlash xizmatiga murojaat qiling.",
         )
     except Exception:
         pass
@@ -297,13 +355,14 @@ async def handle_mod_complete(
     )
 
     admin_label = (
-        f"@{callback.from_user.username}"
+        f"@{html.escape(callback.from_user.username)}"
         if callback.from_user.username
         else str(admin_id)
     )
     try:
-        await callback.message.edit_text(
-            f"{callback.message.html_text}\n\n✅ <b>Bajarildi deb belgilandi</b> — {admin_label}",
+        await safe_edit_text(
+            callback.message,
+            f"{callback.message.html_text}\n\n{ce('check')} <b>Bajarildi deb belgilandi</b> — {admin_label}",
             reply_markup=None,
         )
     except Exception:
@@ -311,9 +370,14 @@ async def handle_mod_complete(
 
     await callback.answer("Buyurtma bajarildi deb belgilandi!")
     try:
-        await bot.send_message(
+        await safe_send_message(
+            bot,
             int(order["user_id"]),
-            f"🎉 <b>Buyurtmangiz bajarildi!</b>\n\n🆔 Buyurtma: <code>{order_uid}</code>\n🎯 Manzil: <code>{order['target']}</code>\nXaridingiz uchun rahmat!",
+            f"{ce('party')} <b>Buyurtmangiz bajarildi!</b>\n\n"
+            f"{ce('card')} Buyurtma: <code>{html.escape(order_uid)}</code>\n"
+            f"{ce('target')} Manzil: <code>{html.escape(str(order['target']))}</code>\n"
+            "Xaridingiz uchun rahmat!",
+            message_effect_id=EFFECT_CELEBRATION,
         )
     except Exception:
         pass

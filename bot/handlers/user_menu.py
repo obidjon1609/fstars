@@ -1,12 +1,20 @@
+import html
 from aiogram import Bot, F, Router
-from aiogram.filters import CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 from bot.filters import DynamicButtonFilter
 from bot.keyboards.inline import manual_fulfillment_keyboard, referral_keyboard
 from bot.keyboards.reply import main_menu_keyboard
+from bot.ui.custom_emojis import EFFECT_CELEBRATION, ce
+from bot.ui.rich_views import (
+    build_cabinet_rich_message,
+    build_orders_rich_message,
+    build_top_rich_message,
+    send_rich_or_fallback,
+)
+from bot.ui.telegram_ui import safe_answer, safe_edit_reply_markup, safe_send_message
 from config import Config
-from database.repositories import OrderRepository, UserRepository
+from database.repositories import NftRentRepository, OrderRepository, UserRepository
 from services.order_service import OrderService
 from services.text_service import TextService
 
@@ -14,52 +22,12 @@ from services.text_service import TextService
 router = Router()
 
 
-@router.message(CommandStart())
-async def handle_start(
-    message: Message,
-    state: FSMContext,
-    user_repo: UserRepository,
-    text_service: TextService,
-) -> None:
-    await state.clear()
-    referrer_id: int | None = None
-    if message.text:
-        parts = message.text.split(maxsplit=1)
-        if len(parts) > 1 and parts[1].startswith("ref_"):
-            raw_ref = parts[1][4:].strip()
-            if raw_ref.isdigit():
-                referrer_id = int(raw_ref)
-
-    user, _ = await user_repo.get_or_create(
-        user_id=message.from_user.id,
-        username=message.from_user.username,
-        full_name=message.from_user.full_name,
-        referrer_id=referrer_id,
-    )
-    welcome = text_service.get_text(
-        "welcome_message",
-        full_name=user.get("full_name", message.from_user.full_name),
-    )
-    await message.answer(
-        welcome, reply_markup=main_menu_keyboard(text_service)
-    )
-
-
-@router.message(DynamicButtonFilter("btn_cancel"))
-async def handle_cancel(
-    message: Message, state: FSMContext, text_service: TextService
-) -> None:
-    await state.clear()
-    await message.answer(
-        "❌ Amal bekor qilindi.",
-        reply_markup=main_menu_keyboard(text_service),
-    )
-
-
 @router.message(DynamicButtonFilter("btn_cabinet"))
 async def handle_cabinet(
     message: Message,
     user_repo: UserRepository,
+    order_repo: OrderRepository,
+    rent_repo: NftRentRepository,
     text_service: TextService,
 ) -> None:
     user, _ = await user_repo.get_or_create(
@@ -67,15 +35,29 @@ async def handle_cabinet(
         username=message.from_user.username,
         full_name=message.from_user.full_name,
     )
-    text = text_service.get_text(
+    support_username = text_service.get_setting("support_username", "@admin")
+    fallback_text = text_service.get_text(
         "cabinet_text",
         user_id=user["user_id"],
         balance=f"{float(user['balance']):,.0f}",
         total_spent=f"{float(user['total_spent']):,.0f}",
         referrals_count=user["referrals_count"],
-        support_username=text_service.get_setting("support_username", "@admin"),
+        support_username=support_username,
     )
-    await message.answer(text, reply_markup=main_menu_keyboard(text_service))
+    pending_orders = await order_repo.count_user_pending_orders(message.from_user.id)
+    active_rentals = await rent_repo.count_user_active_rentals(message.from_user.id)
+    rich_msg = build_cabinet_rich_message(
+        user=user,
+        pending_orders=pending_orders,
+        active_rentals=active_rentals,
+        support_username=support_username,
+    )
+    await send_rich_or_fallback(
+        message,
+        rich_msg,
+        fallback_html=fallback_text,
+        reply_markup=main_menu_keyboard(text_service),
+    )
 
 
 @router.message(DynamicButtonFilter("btn_orders"))
@@ -86,31 +68,37 @@ async def handle_orders(
 ) -> None:
     orders = await order_repo.get_user_orders(message.from_user.id, limit=15)
     if not orders:
-        await message.answer(
-            "📦 Sizda hozircha buyurtmalar mavjud emas.",
+        await safe_answer(
+            message,
+            f"{ce('bag')} Sizda hozircha buyurtmalar mavjud emas.",
             reply_markup=main_menu_keyboard(text_service),
         )
         return
 
     status_labels = {
-        "pending": "⏳ Kutilmoqda",
-        "processing": "⚙️ Jarayonda",
-        "completed": "✅ Bajarildi",
-        "partial": "⚠️ Qisman",
-        "rejected": "❌ Rad etildi",
-        "api_failed": "🚫 Xatolik",
-        "review": "🔍 Tekshiruvda",
-        "cancelled": "🚫 Bekor qilindi",
+        "pending": f"{ce('hourglass')} Kutilmoqda",
+        "processing": f"{ce('bolt')} Jarayonda",
+        "completed": f"{ce('check')} Bajarildi",
+        "partial": f"{ce('warning')} Qisman",
+        "rejected": f"{ce('cross')} Rad etildi",
+        "api_failed": f"{ce('alert')} Xatolik",
+        "review": f"{ce('search')} Tekshiruvda",
+        "cancelled": f"{ce('cross')} Bekor qilindi",
     }
-    lines = ["📦 <b>Oxirgi buyurtmalaringiz:</b>\n"]
+    lines = [f"{ce('bag')} <b>Oxirgi buyurtmalaringiz:</b>\n"]
     for order in orders:
-        st = status_labels.get(order["status"], order["status"])
+        st = status_labels.get(order["status"], html.escape(str(order["status"])))
         lines.append(
-            f"• <code>{order['order_uid']}</code> | {order['order_type']} | "
+            f"• <code>{html.escape(str(order['order_uid']))}</code> | "
+            f"{html.escape(str(order['order_type']))} | "
             f"<b>{int(order['amount_uzs']):,} so‘m</b> | {st}"
         )
-    await message.answer(
-        "\n".join(lines), reply_markup=main_menu_keyboard(text_service)
+    rich_msg = build_orders_rich_message(orders)
+    await send_rich_or_fallback(
+        message,
+        rich_msg,
+        fallback_html="\n".join(lines),
+        reply_markup=main_menu_keyboard(text_service),
     )
 
 
@@ -122,19 +110,27 @@ async def handle_top(
 ) -> None:
     top_users = await user_repo.get_top_spenders(limit=10)
     if not top_users:
-        await message.answer(
-            "🏆 Hozircha reyting bo‘sh.",
+        await safe_answer(
+            message,
+            f"{ce('trophy')} Hozircha reyting bo‘sh.",
             reply_markup=main_menu_keyboard(text_service),
         )
         return
 
-    lines = ["🏆 <b>Eng faol xaridorlar (Top 10):</b>\n"]
+    medal_map = {1: ce("gold"), 2: ce("silver"), 3: ce("bronze")}
+    lines = [f"{ce('trophy')} <b>Eng faol xaridorlar (Top 10):</b>\n"]
     for idx, usr in enumerate(top_users, start=1):
-        name = usr.get("full_name") or f"User {usr['user_id']}"
+        name = html.escape(str(usr.get("full_name") or f"User {usr['user_id']}"))
         spent = float(usr.get("total_spent", 0))
-        lines.append(f"{idx}. <b>{name}</b> — {spent:,.0f} so‘m")
-    await message.answer(
-        "\n".join(lines), reply_markup=main_menu_keyboard(text_service)
+        prefix = medal_map.get(idx, f"{idx}.")
+        lines.append(f"{prefix} <b>{name}</b> — {spent:,.0f} so‘m")
+    rich_msg = build_top_rich_message(top_users)
+    await send_rich_or_fallback(
+        message,
+        rich_msg,
+        fallback_html="\n".join(lines),
+        reply_markup=main_menu_keyboard(text_service),
+        message_effect_id=EFFECT_CELEBRATION,
     )
 
 
@@ -146,8 +142,9 @@ async def handle_referral(
     text_service: TextService,
 ) -> None:
     if text_service.get_setting("ref_enabled", "1") != "1":
-        await message.answer(
-            "🤝 Hamkorlik dasturi hozircha faol emas.",
+        await safe_answer(
+            message,
+            f"{ce('handshake')} Hamkorlik dasturi hozircha faol emas.",
             reply_markup=main_menu_keyboard(text_service),
         )
         return
@@ -174,8 +171,10 @@ async def handle_referral(
         referrals_count=user["referrals_count"],
         ref_link=ref_link,
     )
-    await message.answer(
-        text, reply_markup=referral_keyboard(bot_username, int(user["user_id"]))
+    await safe_answer(
+        message,
+        text,
+        reply_markup=referral_keyboard(bot_username, int(user["user_id"])),
     )
 
 
@@ -188,15 +187,27 @@ async def handle_cancel_order_cb(
 ) -> None:
     order_uid = callback.data.split(":", 1)[1]
     order = await order_repo.get_by_uid(order_uid)
-    if order and int(order["user_id"]) == callback.from_user.id and order["status"] == "pending":
-        await order_repo.update_status(order_uid, "cancelled")
+    if not order or int(order["user_id"]) != callback.from_user.id:
+        await callback.answer("Buyurtma topilmadi.", show_alert=True)
+        return
+    if order.get("receipt_file_id"):
+        await callback.answer(
+            "Chek yuborilgan buyurtmani bekor qilib bo‘lmaydi.", show_alert=True
+        )
+        return
+
+    cancelled = await order_repo.cancel_pending_order(order_uid, callback.from_user.id)
+    if not cancelled:
+        await callback.answer(
+            "Buyurtma allaqachon ko‘rib chiqilgan.", show_alert=True
+        )
+        return
+
     await state.clear()
-    try:
-        await callback.message.edit_reply_markup(reply_markup=None)
-    except Exception:
-        pass
-    await callback.message.answer(
-        "❌ Buyurtma bekor qilindi.",
+    await safe_edit_reply_markup(callback.message, reply_markup=None)
+    await safe_answer(
+        callback.message,
+        f"{ce('cross')} Buyurtma bekor qilindi.",
         reply_markup=main_menu_keyboard(text_service),
     )
     await callback.answer()
@@ -221,6 +232,11 @@ async def handle_pay_balance_cb(
     if order["status"] != "pending" or order["order_type"] == "topup":
         await callback.answer("Bu buyurtmani balansdan to‘lab bo‘lmaydi.", show_alert=True)
         return
+    if order.get("receipt_file_id"):
+        await callback.answer(
+            "Chek allaqachon yuborilgan. Moderator javobini kuting.", show_alert=True
+        )
+        return
 
     amount_uzs = int(order["amount_uzs"])
     paid = await user_repo.pay_order_from_balance(
@@ -235,37 +251,40 @@ async def handle_pay_balance_cb(
         return
 
     await state.clear()
-    try:
-        await callback.message.edit_reply_markup(reply_markup=None)
-    except Exception:
-        pass
+    await safe_edit_reply_markup(callback.message, reply_markup=None)
 
     if order["order_type"] == "post_stars":
-        await callback.message.answer(
-            f"✅ <b>Balansdan to‘landi!</b>\n\n🆔 Buyurtma: <code>{order_uid}</code>\n⏳ Postga stars yuborilmoqda...",
+        await safe_answer(
+            callback.message,
+            f"{ce('check')} <b>Balansdan to‘landi!</b>\n\n"
+            f"{ce('card')} Buyurtma: <code>{html.escape(order_uid)}</code>\n"
+            f"{ce('hourglass')} Postga stars yuborilmoqda...",
             reply_markup=main_menu_keyboard(text_service),
         )
         await callback.answer()
         await order_service.execute_post_stars_order(bot, order)
         return
 
-    await callback.message.answer(
-        f"✅ <b>Balansdan to‘landi!</b>\n\n🆔 Buyurtma: <code>{order_uid}</code>\n⏳ Buyurtma adminlarga yuborildi.",
+    await safe_answer(
+        callback.message,
+        f"{ce('check')} <b>Balansdan to‘landi!</b>\n\n"
+        f"{ce('card')} Buyurtma: <code>{html.escape(order_uid)}</code>\n"
+        f"{ce('hourglass')} Buyurtma adminlarga yuborildi.",
         reply_markup=main_menu_keyboard(text_service),
     )
     await callback.answer()
 
     fulfillment_text = (
-        f"🎯 <b>Balansdan to‘langan buyurtma (Qo‘lda bajarish)</b>\n\n"
-        f"🆔 Buyurtma: <code>{order_uid}</code>\n"
-        f"📦 Turi: <b>{order['order_type']}</b>\n"
-        f"👤 Qabul qiluvchi: <code>{order['target']}</code>\n"
-        f"🔢 Miqdor: <b>{order['quantity']}</b>\n"
-        f"💰 Summa: <b>{amount_uzs:,} so‘m</b>"
+        f"{ce('target')} <b>Balansdan to‘langan buyurtma (Qo‘lda bajarish)</b>\n\n"
+        f"{ce('card')} Buyurtma: <code>{html.escape(order_uid)}</code>\n"
+        f"{ce('bag')} Turi: <b>{html.escape(str(order['order_type']))}</b>\n"
+        f"{ce('user')} Qabul qiluvchi: <code>{html.escape(str(order['target']))}</code>\n"
+        f"{ce('star')} Miqdor: <b>{order['quantity']}</b>\n"
+        f"{ce('money')} Summa: <b>{amount_uzs:,} so‘m</b>"
     )
     kb = manual_fulfillment_keyboard(order_uid)
     for aid in config.admin_ids:
         try:
-            await bot.send_message(aid, fulfillment_text, reply_markup=kb)
+            await safe_send_message(bot, aid, fulfillment_text, reply_markup=kb)
         except Exception:
             pass

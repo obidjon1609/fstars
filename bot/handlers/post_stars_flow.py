@@ -7,6 +7,10 @@ from bot.handlers.moderation import submit_receipt_to_admins
 from bot.keyboards.inline import payment_keyboard
 from bot.keyboards.reply import cancel_keyboard
 from bot.states import PostStarsState
+from bot.ui.custom_emojis import ce
+from bot.ui.rich_views import build_invoice_rich_message, send_rich_or_fallback
+from bot.ui.telegram_ui import safe_answer
+from bot.ui.widgets import send_stars_calculator_widget
 from config import Config
 from database.repositories import OrderRepository, UserRepository
 from services.order_service import OrderService
@@ -14,7 +18,11 @@ from services.text_service import TextService
 
 
 router = Router()
-POST_LINK_PATTERN = re.compile(r"^https?://t\.me/[A-Za-z0-9_]+/\d+(?:\?.*)?$")
+POST_LINK_PATTERN = re.compile(
+    r"^https?://(?:t\.me|telegram\.me)/[A-Za-z0-9_]{4,}/\d+(?:\?.*)?$"
+)
+MAX_POST_STARS = 1_000_000
+MAX_ORDER_UZS = 1_000_000_000
 
 
 @router.message(DynamicButtonFilter("btn_post_stars"))
@@ -22,20 +30,26 @@ async def start_post_stars(
     message: Message, state: FSMContext, text_service: TextService
 ) -> None:
     await state.set_state(PostStarsState.waiting_for_link)
-    await message.answer(
+    await safe_answer(
+        message,
         text_service.get_text("post_stars_ask_link"),
         reply_markup=cancel_keyboard(text_service),
     )
 
 
-@router.message(PostStarsState.waiting_for_link, F.text)
+@router.message(PostStarsState.waiting_for_link, F.text, ~F.text.startswith("/"))
 async def process_post_link(
-    message: Message, state: FSMContext, text_service: TextService
+    message: Message,
+    state: FSMContext,
+    user_repo: UserRepository,
+    text_service: TextService,
 ) -> None:
     link = message.text.strip()
     if not POST_LINK_PATTERN.match(link):
-        await message.answer(
-            "⚠️ Havola noto‘g‘ri. Iltimos, ommaviy Telegram post havolasini yuboring:\n<i>Masalan: https://t.me/channel/123</i>"
+        await safe_answer(
+            message,
+            f"{ce('warning')} Havola noto‘g‘ri. Iltimos, ommaviy Telegram post havolasini yuboring:\n"
+            "<i>Masalan: https://t.me/channel/123</i>",
         )
         return
 
@@ -43,15 +57,21 @@ async def process_post_link(
     await state.set_state(PostStarsState.waiting_for_amount)
     price = text_service.get_int_setting("post_star_price_uzs", 250)
     min_stars = text_service.get_int_setting("min_post_stars", 1)
-    await message.answer(
+    user = await user_repo.get_by_id(message.from_user.id)
+    balance = float(user["balance"]) if user else 0.0
+
+    await safe_answer(
+        message,
         text_service.get_text(
             "post_stars_ask_amount", price=f"{price:,}", min_stars=min_stars
         ),
         reply_markup=cancel_keyboard(text_service),
     )
+    if message.chat.type == "private":
+        await send_stars_calculator_widget(message, price, min_stars, balance)
 
 
-@router.message(PostStarsState.waiting_for_amount, F.text)
+@router.message(PostStarsState.waiting_for_amount, F.text, ~F.text.startswith("/"))
 async def process_post_stars_amount(
     message: Message,
     state: FSMContext,
@@ -59,23 +79,33 @@ async def process_post_stars_amount(
     order_repo: OrderRepository,
     text_service: TextService,
 ) -> None:
-    raw = message.text.strip()
+    raw = message.text.strip().replace(" ", "")
     if not raw.isdigit():
-        await message.answer("⚠️ Iltimos, faqat butun son kiriting.")
+        await safe_answer(message, f"{ce('warning')} Iltimos, faqat butun son kiriting.")
         return
 
     stars = int(raw)
     min_stars = text_service.get_int_setting("min_post_stars", 1)
-    if stars < min_stars:
-        await message.answer(f"⚠️ Minimal miqdor: <b>{min_stars}</b> ta stars.")
+    if stars < min_stars or stars > MAX_POST_STARS:
+        await safe_answer(
+            message,
+            f"{ce('warning')} Miqdor <b>{min_stars}</b> dan <b>{MAX_POST_STARS:,}</b> gacha bo‘lishi kerak.",
+        )
         return
 
     data = await state.get_data()
-    link = data["post_link"]
+    link = data.get("post_link")
+    if not link:
+        await state.clear()
+        return
+
     unit_price = text_service.get_int_setting("post_star_price_uzs", 250)
     amount_uzs = stars * unit_price
-    order_uid = OrderService.generate_order_uid()
+    if amount_uzs <= 0 or amount_uzs > MAX_ORDER_UZS:
+        await safe_answer(message, f"{ce('warning')} Buyurtma summasi ruxsat etilgan limitdan oshdi.")
+        return
 
+    order_uid = OrderService.generate_order_uid()
     await order_repo.create_order(
         order_uid=order_uid,
         user_id=message.from_user.id,
@@ -97,19 +127,29 @@ async def process_post_stars_amount(
     invoice = text_service.get_text(
         "payment_invoice",
         order_uid=order_uid,
-        item_title=f"⭐ {stars} ta Post Stars",
+        item_title=f"{stars} ta Post Stars",
         target=link,
         amount=f"{amount_uzs:,}",
         card_number=card_number,
         card_holder=card_holder,
     )
-    await message.answer(
-        invoice,
+    rich_inv = build_invoice_rich_message(
+        order_uid=order_uid,
+        item_title=f"{stars} ta Post Stars",
+        target=link,
+        amount_str=f"{amount_uzs:,}",
+        card_number=card_number,
+        card_holder=card_holder,
+    )
+    await send_rich_or_fallback(
+        message,
+        rich_inv,
+        fallback_html=invoice,
         reply_markup=payment_keyboard(order_uid, card_number, show_balance_btn),
     )
 
 
-@router.message(PostStarsState.waiting_for_payment)
+@router.message(PostStarsState.waiting_for_payment, ~(F.text & F.text.startswith("/")))
 async def process_post_stars_receipt(
     message: Message,
     bot: Bot,

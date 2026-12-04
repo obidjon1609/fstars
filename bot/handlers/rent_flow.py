@@ -12,10 +12,11 @@ from bot.keyboards.inline import (
     rent_installation_keyboard,
     rent_payment_keyboard,
     rent_payment_review_keyboard,
-    rent_removal_keyboard,
 )
 from bot.keyboards.reply import cancel_keyboard, main_menu_keyboard
 from bot.states import NftRentState
+from bot.ui.custom_emojis import EFFECT_CELEBRATION, ce
+from bot.ui.telegram_ui import safe_answer, safe_edit_reply_markup, safe_send_message
 from config import Config
 from database.repositories import AuditRepository, NftRentRepository
 from services.order_service import OrderService
@@ -33,17 +34,20 @@ router = Router()
 
 
 def _admin_ids(config: Config) -> tuple[int, ...]:
-    return config.admin_ids or (config.primary_admin_id,)
+    if config.admin_ids:
+        return config.admin_ids
+    return (config.primary_admin_id,) if config.primary_admin_id else ()
 
 
 async def _ask_for_payment_tx(message: Message, rental: dict[str, Any]) -> None:
-    await message.answer(
-        f"💎 <b>NFT ijarasi uchun to‘lov</b>\n\n"
-        f"Buyurtma: <code>{html.escape(rental['rental_uid'])}</code>\n"
-        f"NFT: <b>{html.escape(rental['nft_title'])}</b>\n"
-        f"Muddat: <b>{rental['duration_days']} kun</b>\n"
-        f"To‘lov: <b>{format_ton(rental['amount_nano'])} TON</b>\n"
-        f"TON hamyon: <code>{html.escape(rental['wallet_address'])}</code>\n\n"
+    await safe_answer(
+        message,
+        f"{ce('diamond')} <b>NFT ijarasi uchun to‘lov</b>\n\n"
+        f"{ce('card')} Buyurtma: <code>{html.escape(rental['rental_uid'])}</code>\n"
+        f"{ce('diamond')} NFT: <b>{html.escape(rental['nft_title'])}</b>\n"
+        f"{ce('calendar')} Muddat: <b>{rental['duration_days']} kun</b>\n"
+        f"{ce('coin')} To‘lov: <b>{format_ton(rental['amount_nano'])} TON</b>\n"
+        f"{ce('lock')} TON hamyon: <code>{html.escape(rental['wallet_address'])}</code>\n\n"
         "TON’ni yuqoridagi hamyonga yuboring, so‘ng tranzaksiya hashini yoki "
         "tonscan.org / tonviewer.com havolasini yuboring. To‘lov admin tomonidan "
         "zanjirda tekshirilmaguncha tasdiqlanmaydi.",
@@ -55,20 +59,21 @@ async def _notify_admins_payment(
     bot: Bot, config: Config, rental: dict[str, Any]
 ) -> None:
     text = (
-        "💎 <b>NFT ijara to‘lovi tekshiruvi</b>\n\n"
-        f"Buyurtma: <code>{html.escape(rental['rental_uid'])}</code>\n"
-        f"Foydalanuvchi: <code>{rental['user_id']}</code>\n"
-        f"NFT: <b>{html.escape(rental['nft_title'])}</b>\n"
-        f"NFT manzili: <code>{html.escape(rental['nft_address'])}</code>\n"
-        f"Muddat: <b>{rental['duration_days']} kun</b>\n"
-        f"Summa: <b>{format_ton(rental['amount_nano'])} TON</b>\n"
-        f"Qabul qiluvchi hamyon: <code>{html.escape(rental['wallet_address'])}</code>\n"
-        f"Tranzaksiya: <code>{html.escape(rental['payment_tx'])}</code>\n\n"
+        f"{ce('diamond')} <b>NFT ijara to‘lovi tekshiruvi</b>\n\n"
+        f"{ce('card')} Buyurtma: <code>{html.escape(rental['rental_uid'])}</code>\n"
+        f"{ce('user')} Foydalanuvchi: <code>{rental['user_id']}</code>\n"
+        f"{ce('diamond')} NFT: <b>{html.escape(rental['nft_title'])}</b>\n"
+        f"{ce('target')} NFT manzili: <code>{html.escape(rental['nft_address'])}</code>\n"
+        f"{ce('calendar')} Muddat: <b>{rental['duration_days']} kun</b>\n"
+        f"{ce('coin')} Summa: <b>{format_ton(rental['amount_nano'])} TON</b>\n"
+        f"{ce('lock')} Qabul qiluvchi hamyon: <code>{html.escape(rental['wallet_address'])}</code>\n"
+        f"{ce('memo')} Tranzaksiya: <code>{html.escape(rental['payment_tx'] or '')}</code>\n\n"
         "TON explorer’da manzil, summa va tasdiqlarni tekshiring."
     )
     for admin_id in _admin_ids(config):
         try:
-            await bot.send_message(
+            await safe_send_message(
+                bot,
                 admin_id,
                 text,
                 reply_markup=rent_payment_review_keyboard(int(rental["id"])),
@@ -93,25 +98,28 @@ async def _handle_payment_tx(
 ) -> None:
     tx = (message.text or "").strip()
     if not is_valid_tx_reference(tx):
-        await message.answer(
-            "⚠️ Tranzaksiya hashini yoki tonviewer.com / tonscan.org havolasini yuboring."
+        await safe_answer(
+            message,
+            f"{ce('warning')} Tranzaksiya hashini yoki tonviewer.com / tonscan.org havolasini yuboring.",
         )
         return
     submitted = await rent_repo.submit_payment_tx(
         int(rental["id"]), message.from_user.id, tx
     )
     if not submitted:
-        await message.answer(
-            "⚠️ Bu tranzaksiya allaqachon ishlatilgan yoki buyurtma holati o‘zgargan."
+        await safe_answer(
+            message,
+            f"{ce('warning')} Bu tranzaksiya allaqachon ishlatilgan yoki buyurtma holati o‘zgargan.",
         )
         return
     await state.clear()
     updated = await rent_repo.get_rental(int(rental["id"]))
     if updated:
         await _notify_admins_payment(bot, config, updated)
-    await message.answer(
-        "✅ Tranzaksiya ma’lumoti qabul qilindi. Admin tekshirganidan keyin sizdan "
-        "tc:// account havolasi so‘raladi.",
+    await safe_answer(
+        message,
+        f"{ce('check')} Tranzaksiya ma’lumoti qabul qilindi. Admin tekshirganidan keyin sizdan "
+        "<code>tc://</code> account havolasi so‘raladi.",
         reply_markup=main_menu_keyboard(text_service),
     )
 
@@ -127,36 +135,42 @@ async def _handle_account_link(
 ) -> None:
     account_link = (message.text or "").strip()
     if not is_valid_tc_link(account_link):
-        await message.answer(
-            "⚠️ `tc://` bilan boshlanadigan account havolasini yuboring. "
-            "Hech qachon parol, SMS-kod yoki seed phrase yubormang."
+        await safe_answer(
+            message,
+            f"{ce('warning')} <code>tc://</code> bilan boshlanadigan account havolasini yuboring. "
+            "Hech qachon parol, SMS-kod yoki seed phrase yubormang.",
         )
         return
     submitted = await rent_repo.submit_account_link(
         int(rental["id"]), message.from_user.id, account_link
     )
     if not submitted:
-        await message.answer("⚠️ Ijara holati o‘zgargan. Admin bilan bog‘laning.")
+        await safe_answer(
+            message, f"{ce('warning')} Ijara holati o‘zgargan. Admin bilan bog‘laning."
+        )
         return
 
     await state.clear()
     updated = await rent_repo.get_rental(int(rental["id"]))
     if updated:
         admin_text = (
-            "💠 <b>NFT’ni Fragment’da o‘rnatish</b>\n\n"
-            f"Buyurtma: <code>{html.escape(updated['rental_uid'])}</code>\n"
-            f"Foydalanuvchi: <code>{updated['user_id']}</code>\n"
-            f"NFT: <b>{html.escape(updated['nft_title'])}</b>\n"
-            f"NFT manzili: <code>{html.escape(updated['nft_address'])}</code>\n"
-            f"Account havolasi: <code>{html.escape(account_link)}</code>\n"
-            f"Muddat: <b>{updated['duration_days']} kun</b>"
+            f"{ce('diamond')} <b>NFT’ni Fragment’da o‘rnatish</b>\n\n"
+            f"{ce('card')} Buyurtma: <code>{html.escape(updated['rental_uid'])}</code>\n"
+            f"{ce('user')} Foydalanuvchi: <code>{updated['user_id']}</code>\n"
+            f"{ce('diamond')} NFT: <b>{html.escape(updated['nft_title'])}</b>\n"
+            f"{ce('target')} NFT manzili: <code>{html.escape(updated['nft_address'])}</code>\n"
+            f"{ce('key')} Account havolasi: <code>{html.escape(account_link)}</code>\n"
+            f"{ce('calendar')} Muddat: <b>{updated['duration_days']} kun</b>"
         )
         for admin_id in _admin_ids(config):
             try:
-                await bot.send_message(
+                await safe_send_message(
+                    bot,
                     admin_id,
                     admin_text,
-                    reply_markup=rent_installation_keyboard(int(updated["id"])),
+                    reply_markup=rent_installation_keyboard(
+                        int(updated["id"]), account_link=account_link
+                    ),
                 )
             except Exception as exc:
                 logger.warning(
@@ -164,8 +178,9 @@ async def _handle_account_link(
                     admin_id,
                     exc,
                 )
-    await message.answer(
-        "✅ Account havolasi adminlarga yuborildi. NFT Fragment orqali o‘rnatilib, "
+    await safe_answer(
+        message,
+        f"{ce('check')} Account havolasi adminlarga yuborildi. NFT Fragment orqali o‘rnatilib, "
         "admin ijarani faollashtirgach muddat boshlanadi.",
         reply_markup=main_menu_keyboard(text_service),
     )
@@ -176,6 +191,7 @@ async def cancel_unpaid_rental(
     callback: CallbackQuery,
     state: FSMContext,
     rent_repo: NftRentRepository,
+    text_service: TextService,
 ) -> None:
     raw_id = callback.data.split(":", 1)[1]
     if not raw_id.isdigit():
@@ -192,9 +208,13 @@ async def cancel_unpaid_rental(
         )
         return
     await state.clear()
-    await callback.message.edit_reply_markup(reply_markup=None)
+    await safe_edit_reply_markup(callback.message, reply_markup=None)
     await callback.answer("Ijara buyurtmasi bekor qilindi.")
-    await callback.message.answer("Ijara buyurtmasi bekor qilindi.")
+    await safe_answer(
+        callback.message,
+        f"{ce('cross')} Ijara buyurtmasi bekor qilindi.",
+        reply_markup=main_menu_keyboard(text_service),
+    )
 
 
 class RentalInputFilter(BaseFilter):
@@ -229,9 +249,10 @@ async def open_nft_rent(
             await _ask_for_payment_tx(message, pending)
         elif pending["status"] == "awaiting_account_link":
             await state.set_state(NftRentState.waiting_for_account_link)
-            await message.answer(
-                "To‘lov tasdiqlandi. <code>tc://</code> bilan boshlanadigan account havolangizni "
-                "yuboring. Parol yoki SMS-kod yubormang."
+            await safe_answer(
+                message,
+                f"{ce('check')} To‘lov tasdiqlandi. <code>tc://</code> bilan boshlanadigan account havolangizni "
+                "yuboring. Parol yoki SMS-kod yubormang.",
             )
         else:
             status_text = (
@@ -239,15 +260,17 @@ async def open_nft_rent(
                 if pending["status"] == "removal_pending"
                 else "Buyurtmangiz admin tekshiruvida yoki Fragment’da o‘rnatilmoqda."
             )
-            await message.answer(
-                f"⏳ <code>{html.escape(pending['rental_uid'])}</code> — {status_text}"
+            await safe_answer(
+                message,
+                f"{ce('hourglass')} <code>{html.escape(pending['rental_uid'])}</code> — {status_text}",
             )
         return
 
     items = await rent_repo.get_nfts()
     if not items:
-        await message.answer(
-            "Hozircha ijaraga beriladigan NFT yo‘q.",
+        await safe_answer(
+            message,
+            f"{ce('warning')} Hozircha ijaraga beriladigan NFT yo‘q.",
             reply_markup=main_menu_keyboard(text_service),
         )
         return
@@ -255,8 +278,9 @@ async def open_nft_rent(
         {**item, "daily_price": f"{format_ton(item['daily_price_nano'])} TON/kun"}
         for item in items
     ]
-    await message.answer(
-        "💠 <b>NFT ijarasi</b>\n\nIjaraga olmoqchi bo‘lgan NFT’ni tanlang:",
+    await safe_answer(
+        message,
+        f"{ce('diamond')} <b>NFT ijarasi</b>\n\nIjaraga olmoqchi bo‘lgan NFT’ni tanlang:",
         reply_markup=nft_rent_catalog_keyboard(display_items),
     )
 
@@ -272,8 +296,15 @@ async def select_nft_for_rent(
     if not raw_id.isdigit():
         await callback.answer("NFT topilmadi.", show_alert=True)
         return
-    nft = await rent_repo.get_nft(int(raw_id))
-    if not nft or not nft["is_active"]:
+    pending = await rent_repo.get_user_pending_rental(callback.from_user.id)
+    if pending:
+        await callback.answer(
+            "Sizda yakunlanmagan ijara buyurtmasi mavjud.", show_alert=True
+        )
+        return
+    available_nfts = {int(item["id"]): item for item in await rent_repo.get_nfts()}
+    nft = available_nfts.get(int(raw_id))
+    if not nft:
         await callback.answer("Bu NFT hozir ijarada mavjud emas.", show_alert=True)
         return
     if not text_service.get_setting("rent_ton_wallet"):
@@ -281,24 +312,14 @@ async def select_nft_for_rent(
         return
     await state.update_data(rent_nft_id=int(raw_id))
     await state.set_state(NftRentState.waiting_for_duration)
-    await callback.message.answer(
-        f"💠 <b>{html.escape(nft['title'])}</b>\n"
-        f"Kunlik narx: <b>{format_ton(nft['daily_price_nano'])} TON</b>\n\n"
+    await safe_answer(
+        callback.message,
+        f"{ce('diamond')} <b>{html.escape(nft['title'])}</b>\n"
+        f"{ce('coin')} Kunlik narx: <b>{format_ton(nft['daily_price_nano'])} TON</b>\n\n"
         "Ijara muddatini kunlarda kiriting (1–365):",
         reply_markup=cancel_keyboard(text_service),
     )
     await callback.answer()
-
-
-@router.message(NftRentState.waiting_for_duration, DynamicButtonFilter("btn_cancel"))
-async def cancel_rent_duration(
-    message: Message, state: FSMContext, text_service: TextService
-) -> None:
-    await state.clear()
-    await message.answer(
-        "NFT ijarasi bekor qilindi.",
-        reply_markup=main_menu_keyboard(text_service),
-    )
 
 
 @router.message(NftRentState.waiting_for_duration, F.text, ~F.text.startswith("/"))
@@ -310,20 +331,28 @@ async def process_rent_duration(
 ) -> None:
     raw_days = message.text.strip()
     if not raw_days.isdigit() or not 1 <= int(raw_days) <= 365:
-        await message.answer("⚠️ Ijara muddati 1–365 kun oralig‘ida bo‘lishi kerak.")
+        await safe_answer(
+            message, f"{ce('warning')} Ijara muddati 1–365 kun oralig‘ida bo‘lishi kerak."
+        )
         return
     data = await state.get_data()
     nft = await rent_repo.get_nft(int(data["rent_nft_id"]))
     wallet = text_service.get_setting("rent_ton_wallet")
     if not nft or not nft["is_active"] or not wallet:
         await state.clear()
-        await message.answer("⚠️ NFT yoki to‘lov hamyoni hozir mavjud emas.")
+        await safe_answer(
+            message,
+            f"{ce('warning')} NFT yoki to‘lov hamyoni hozir mavjud emas.",
+            reply_markup=main_menu_keyboard(text_service),
+        )
         return
 
     days = int(raw_days)
     amount_nano = int(nft["daily_price_nano"]) * days
     if amount_nano > MAX_NANO_TON:
-        await message.answer("⚠️ Hisoblangan summa limitdan oshib ketdi.")
+        await safe_answer(
+            message, f"{ce('warning')} Hisoblangan summa limitdan oshib ketdi."
+        )
         return
     rental = await rent_repo.create_rental(
         rental_uid=OrderService.generate_order_uid(),
@@ -335,9 +364,11 @@ async def process_rent_duration(
     )
     if not rental:
         await state.clear()
-        await message.answer(
-            "NFT boshqa foydalanuvchiga band yoki sizda yakunlanmagan ijara bor. "
-            "To‘lovni yakunlang yoki admin tekshiruvini kuting."
+        await safe_answer(
+            message,
+            f"{ce('warning')} NFT boshqa foydalanuvchiga band yoki sizda yakunlanmagan ijara bor. "
+            "To‘lovni yakunlang yoki admin tekshiruvini kuting.",
+            reply_markup=main_menu_keyboard(text_service),
         )
         return
     await state.clear()
@@ -359,11 +390,19 @@ async def receive_rent_payment_tx(
     text_service: TextService,
 ) -> None:
     rental = await rent_repo.get_user_pending_rental(message.from_user.id)
-    if rental and rental["status"] == "awaiting_payment":
+    if not rental:
+        await state.clear()
+        await safe_answer(
+            message,
+            f"{ce('warning')} Faol ijara buyurtmasi topilmadi.",
+            reply_markup=main_menu_keyboard(text_service),
+        )
+        return
+    if rental["status"] == "awaiting_payment":
         await _handle_payment_tx(
             message, rental, state, bot, config, rent_repo, text_service
         )
-    elif rental and rental["status"] == "awaiting_account_link":
+    elif rental["status"] == "awaiting_account_link":
         await _handle_account_link(
             message, rental, state, bot, config, rent_repo, text_service
         )
@@ -381,11 +420,19 @@ async def receive_rent_account_link(
     text_service: TextService,
 ) -> None:
     rental = await rent_repo.get_user_pending_rental(message.from_user.id)
-    if rental and rental["status"] == "awaiting_account_link":
+    if not rental:
+        await state.clear()
+        await safe_answer(
+            message,
+            f"{ce('warning')} Faol ijara buyurtmasi topilmadi.",
+            reply_markup=main_menu_keyboard(text_service),
+        )
+        return
+    if rental["status"] == "awaiting_account_link":
         await _handle_account_link(
             message, rental, state, bot, config, rent_repo, text_service
         )
-    elif rental and rental["status"] == "awaiting_payment":
+    elif rental["status"] == "awaiting_payment":
         await _handle_payment_tx(
             message, rental, state, bot, config, rent_repo, text_service
         )
@@ -429,14 +476,18 @@ async def approve_rent_payment(
         await callback.answer("Ijara buyurtmasi topilmadi.", show_alert=True)
         return
     await audit_repo.log(callback.from_user.id, "verify_rent_payment", rental["rental_uid"])
-    await callback.message.edit_reply_markup(reply_markup=None)
+    await safe_edit_reply_markup(callback.message, reply_markup=None)
     await callback.answer("To‘lov tasdiqlandi.")
-    await bot.send_message(
-        int(rental["user_id"]),
-        "✅ To‘lov admin tomonidan tasdiqlandi. Endi <code>tc://</code> bilan boshlanadigan "
-        "Telegram account havolangizni yuboring. Parol, SMS-kod yoki seed phrase "
-        "yubormang.",
-    )
+    try:
+        await safe_send_message(
+            bot,
+            int(rental["user_id"]),
+            f"{ce('check')} To‘lov admin tomonidan tasdiqlandi. Endi <code>tc://</code> bilan boshlanadigan "
+            "Telegram account havolangizni yuboring. Parol, SMS-kod yoki seed phrase "
+            "yubormang.",
+        )
+    except Exception as exc:
+        logger.warning("Could not notify rent user %s: %s", rental["user_id"], exc)
 
 
 @router.callback_query(F.data.startswith("rent_activate:"), IsAdminFilter())
@@ -455,18 +506,23 @@ async def activate_rental(
         await callback.answer("Ijara buyurtmasi topilmadi.", show_alert=True)
         return
     await audit_repo.log(callback.from_user.id, "activate_nft_rental", rental["rental_uid"])
-    await callback.message.edit_reply_markup(reply_markup=None)
-    await callback.answer("Ijara faollashtirildi.")
-    await bot.send_message(
-        int(rental["user_id"]),
-        f"🎉 <b>NFT ijarangiz boshlandi!</b>\n\n"
-        f"Buyurtma: <code>{html.escape(rental['rental_uid'])}</code>\n"
-        f"NFT: <b>{html.escape(rental['nft_title'])}</b>\n"
-        f"Muddat: <b>{rental['duration_days']} kun</b>\n"
-        f"Tugash vaqti (UTC): <code>{rental['expires_at']}</code>\n\n"
-        "NFT’ni Fragment orqali Telegram accountingizga o‘rnating. Ijara muddati "
-        "tugaganda bot sizga xabar beradi.",
-    )
+    await safe_edit_reply_markup(callback.message, reply_markup=None)
+    await callback.answer("Transfer admin tomonidan tekshirildi, ijara faollashtirildi.")
+    try:
+        await safe_send_message(
+            bot,
+            int(rental["user_id"]),
+            f"{ce('party')} <b>NFT ijarangiz boshlandi!</b>\n\n"
+            f"{ce('card')} Buyurtma: <code>{html.escape(rental['rental_uid'])}</code>\n"
+            f"{ce('diamond')} NFT: <b>{html.escape(rental['nft_title'])}</b>\n"
+            f"{ce('calendar')} Muddat: <b>{rental['duration_days']} kun</b>\n"
+            f"{ce('hourglass')} Tugash vaqti (UTC): <code>{rental['expires_at']}</code>\n\n"
+            "NFT’ni Fragment orqali Telegram accountingizga o‘rnating. Ijara muddati "
+            "tugaganda bot sizga xabar beradi.",
+            message_effect_id=EFFECT_CELEBRATION,
+        )
+    except Exception as exc:
+        logger.warning("Could not notify rent activation %s: %s", rental["user_id"], exc)
 
 
 @router.callback_query(F.data.startswith("rent_remove_done:"), IsAdminFilter())
@@ -494,12 +550,16 @@ async def finish_rental_removal(
     await audit_repo.log(
         callback.from_user.id, "complete_rent_removal", rental["rental_uid"]
     )
-    await callback.message.edit_reply_markup(reply_markup=None)
+    await safe_edit_reply_markup(callback.message, reply_markup=None)
     await callback.answer("NFT inventarga qaytdi.")
-    await bot.send_message(
-        int(rental["user_id"]),
-        f"⌛ <b>NFT ijarasi yakunlandi</b>\n\n"
-        f"Buyurtma: <code>{html.escape(rental['rental_uid'])}</code>\n"
-        f"NFT: <b>{html.escape(rental['nft_title'])}</b>\n"
-        "Keyingi ijara uchun bot katalogidan tanlashingiz mumkin.",
-    )
+    try:
+        await safe_send_message(
+            bot,
+            int(rental["user_id"]),
+            f"{ce('hourglass_done')} <b>NFT ijarasi yakunlandi</b>\n\n"
+            f"{ce('card')} Buyurtma: <code>{html.escape(rental['rental_uid'])}</code>\n"
+            f"{ce('diamond')} NFT: <b>{html.escape(rental['nft_title'])}</b>\n"
+            "Keyingi ijara uchun bot katalogidan tanlashingiz mumkin.",
+        )
+    except Exception as exc:
+        logger.warning("Could not notify rent removal %s: %s", rental["user_id"], exc)

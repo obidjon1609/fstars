@@ -1,5 +1,6 @@
 import logging
 from aiogram import Bot
+from bot.ui.custom_emojis import EFFECT_CELEBRATION, ce
 from database.repositories import OrderRepository, UserRepository
 from services.text_service import TextService
 
@@ -36,13 +37,9 @@ class ReferralService:
 
         bonus_uzs = 0.0
         if bonus_type == "register":
-            orders = await self.order_repo.get_user_orders(user_id, limit=50)
-            approved_count = sum(
-                1
-                for item in orders
-                if item["status"] in ("completed", "processing", "partial")
-            )
-            if approved_count <= 1:
+            claimed_referrer = await self.user_repo.claim_register_bonus(user_id)
+            if claimed_referrer is not None:
+                referrer_id = claimed_referrer
                 bonus_uzs = float(bonus_amount_setting)
         else:
             bonus_uzs = round(order_amount_uzs * (bonus_amount_setting / 100.0), 2)
@@ -54,7 +51,10 @@ class ReferralService:
         try:
             await bot.send_message(
                 referrer_id,
-                f"🎉 <b>Hamkorlik bonusi!</b>\n\nTaklif qilgan do‘stingizning buyurtmasi tasdiqlandi. Hisobingizga <b>{bonus_uzs:,.0f} so‘m</b> qo‘shildi!",
+                f"{ce('party')} <b>Hamkorlik bonusi!</b>\n\n"
+                f"Taklif qilgan do‘stingizning buyurtmasi tasdiqlandi. "
+                f"Hisobingizga <b>{bonus_uzs:,.0f} so‘m</b> qo‘shildi!",
+                message_effect_id=EFFECT_CELEBRATION,
             )
         except Exception as exc:
             logger.warning("Failed to notify referrer %s: %s", referrer_id, exc)

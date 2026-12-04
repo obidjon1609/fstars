@@ -1,15 +1,71 @@
 import base64
 import binascii
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+from bot.handlers import get_main_router
+from bot.keyboards.inline import (
+    admin_cms_item_keyboard,
+    admin_cms_list_keyboard,
+    admin_pricing_menu_keyboard,
+    admin_product_item_keyboard,
+    admin_products_manage_keyboard,
+    admin_referral_keyboard,
+    admin_settings_keyboard,
+    admin_stats_keyboard,
+    manual_fulfillment_keyboard,
+    moderation_keyboard,
+    nft_rent_catalog_keyboard,
+    payment_keyboard,
+    referral_keyboard,
+    rent_admin_item_keyboard,
+    rent_admin_items_keyboard,
+    rent_admin_menu_keyboard,
+    rent_installation_keyboard,
+    rent_payment_keyboard,
+    rent_payment_review_keyboard,
+    rent_removal_keyboard,
+)
+from bot.keyboards.reply import (
+    admin_menu_keyboard,
+    cancel_keyboard,
+    main_menu_keyboard,
+    products_reply_keyboard,
+    target_keyboard,
+)
+from bot.ui.custom_emojis import (
+    ce,
+    ce_id,
+    strip_custom_emojis_html,
+    strip_keyboard_custom_emojis,
+)
+from bot.ui.rich_views import (
+    build_admin_stats_rich_message,
+    build_cabinet_rich_message,
+    build_invoice_rich_message,
+    build_orders_rich_message,
+    build_top_rich_message,
+    build_welcome_rich_message,
+)
+from bot.ui.widgets import (
+    _ADMIN_STATS_WIDGET_HTML,
+    _CABINET_WIDGET_HTML,
+    _STARS_CALC_HTML,
+    validate_widget_size,
+)
+from config import load_config
 from database import (
     DatabaseManager,
     NftRentRepository,
     OrderRepository,
+    SettingsRepository,
+    TextRepository,
     UserRepository,
 )
+from services.gifter_service import extract_error_code
 from services.pricing_service import PricingService
 from services.rent_utils import (
     format_ton,
@@ -217,6 +273,161 @@ class RentUtilityTests(unittest.TestCase):
         self.assertFalse(is_valid_tx_reference("https://example.com/tx/123"))
         self.assertTrue(is_valid_tc_link("tc://account?id=123"))
         self.assertFalse(is_valid_tc_link("https://example.com"))
+
+
+class BugfixAndUiTests(unittest.IsolatedAsyncioTestCase):
+    async def test_config_does_not_fallback_to_hardcoded_admin(self) -> None:
+        with patch.dict(os.environ, {"BOT_TOKEN": "tok", "ADMIN_IDS": ""}, clear=False):
+            cfg = load_config()
+            self.assertEqual(cfg.admin_ids, ())
+            self.assertIsNone(cfg.primary_admin_id)
+
+    async def test_wal_backup_snapshot_and_receipt_guards(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db_path = Path(temp_dir) / "main.db"
+            backup_path = Path(temp_dir) / "backup.db"
+            db = DatabaseManager(str(db_path))
+            await db.connect()
+            users = UserRepository(db)
+            orders = OrderRepository(db)
+            try:
+                referrer, created = await users.get_or_create(1, "ref", "Ref User")
+                self.assertTrue(created)
+                ref_user, created2 = await users.get_or_create(2, "u2", "User Two", referrer_id=1)
+                self.assertTrue(created2)
+                self.assertEqual(ref_user["referrer_id"], 1)
+                self.assertEqual(await users.claim_register_bonus(2), 1)
+                self.assertIsNone(await users.claim_register_bonus(2))
+
+                await users.credit_balance(2, 5000)
+                await orders.create_order(
+                    order_uid="ord-receipt-1",
+                    user_id=2,
+                    order_type="gift",
+                    target="@target",
+                    quantity=1,
+                    amount_uzs=5000,
+                    payment_method="p2p_card",
+                    status="pending",
+                )
+                self.assertTrue(await orders.set_receipt("ord-receipt-1", "fid1", "uid1"))
+                self.assertFalse(await orders.set_receipt("ord-receipt-1", "fid2", "uid2"))
+                self.assertFalse(await users.pay_order_from_balance("ord-receipt-1", 2, 5000))
+                self.assertFalse(await orders.cancel_pending_order("ord-receipt-1", 2))
+
+                await db.create_backup_snapshot(str(backup_path))
+                self.assertTrue(backup_path.exists())
+                backup_db = DatabaseManager(str(backup_path))
+                await backup_db.connect()
+                try:
+                    b_user = await UserRepository(backup_db).get_by_id(2)
+                    self.assertIsNotNone(b_user)
+                    self.assertEqual(b_user["balance"], 5000)
+                finally:
+                    await backup_db.close()
+            finally:
+                await db.close()
+
+    async def test_text_service_malformed_braces_and_all_ui_builders(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db = DatabaseManager(str(Path(temp_dir) / "ui.db"))
+            await db.connect()
+            try:
+                ts = TextService(TextRepository(db), SettingsRepository(db))
+                await ts.refresh()
+                broken_ts = TextService(None, None)
+                broken_ts._texts = {"broken": {"value": "Salom {full_name"}}
+                self.assertEqual(broken_ts.get_text("broken", full_name="Ali"), "Salom {full_name")
+
+                for kb in [
+                    main_menu_keyboard(ts),
+                    cancel_keyboard(ts),
+                    target_keyboard(ts),
+                    products_reply_keyboard(
+                        [{"id": 1, "category": "gift", "api_code": "bear", "title": "Ayiq", "price_uzs": 4500}],
+                        ts,
+                    ),
+                    admin_menu_keyboard(),
+                ]:
+                    for row in kb.keyboard:
+                        for btn in row:
+                            self.assertTrue(btn.icon_custom_emoji_id)
+
+                for ikb in [
+                    payment_keyboard("o1", "8600 0000 0000 0000", True),
+                    moderation_keyboard("o1"),
+                    manual_fulfillment_keyboard("o1"),
+                    referral_keyboard("mybot", 1),
+                    admin_cms_list_keyboard(ts.get_all_texts()),
+                    admin_cms_item_keyboard("welcome_message"),
+                    admin_pricing_menu_keyboard("1", 20),
+                    admin_products_manage_keyboard(
+                        [{"id": 1, "api_code": "bear", "title": "Ayiq", "price_uzs": 4500, "is_active": 1}],
+                        "gift",
+                    ),
+                    admin_product_item_keyboard(1, 1, "gift"),
+                    admin_referral_keyboard("1", "purchase", "5"),
+                    admin_settings_keyboard(),
+                    admin_stats_keyboard(),
+                    nft_rent_catalog_keyboard([{"id": 1, "title": "NFT #1", "daily_price": "1 TON/kun"}]),
+                    rent_admin_menu_keyboard(),
+                    rent_admin_items_keyboard([{"id": 1, "title": "NFT #1", "is_active": 1}]),
+                    rent_admin_item_keyboard(1, 1),
+                    rent_payment_review_keyboard(1),
+                    rent_payment_keyboard(1),
+                    rent_installation_keyboard(1),
+                    rent_removal_keyboard(1),
+                ]:
+                    for row in ikb.inline_keyboard:
+                        for btn in row:
+                            self.assertTrue(btn.icon_custom_emoji_id)
+
+                self.assertIn("tg-emoji", ce("star"))
+                self.assertEqual(strip_custom_emojis_html(ce("star")), "⭐")
+                stripped_kb = strip_keyboard_custom_emojis(payment_keyboard("o1", "8600", True))
+                self.assertIsNone(stripped_kb.inline_keyboard[0][0].icon_custom_emoji_id)
+
+                self.assertTrue(validate_widget_size(_STARS_CALC_HTML))
+                self.assertTrue(validate_widget_size(_CABINET_WIDGET_HTML))
+                self.assertTrue(validate_widget_size(_ADMIN_STATS_WIDGET_HTML))
+
+                self.assertTrue(build_welcome_rich_message("Ali", "Hi", 250, 1).blocks)
+                self.assertTrue(
+                    build_cabinet_rich_message(
+                        {"user_id": 1, "balance": 1000, "total_spent": 500, "referrals_count": 2},
+                        1,
+                        0,
+                        "@admin",
+                    ).blocks
+                )
+                self.assertTrue(
+                    build_orders_rich_message(
+                        [{"order_uid": "ORD-1", "order_type": "gift", "amount_uzs": 4500, "status": "completed"}]
+                    ).blocks
+                )
+                self.assertTrue(
+                    build_top_rich_message([{"user_id": 1, "full_name": "Ali", "total_spent": 1000}]).blocks
+                )
+                self.assertTrue(
+                    build_invoice_rich_message("ORD-1", "Gift", "@u", "4,500", "8600", "Admin").blocks
+                )
+                self.assertTrue(
+                    build_admin_stats_rich_message(
+                        10,
+                        {"total_orders": 5, "total_revenue": 10000, "today_orders": 1, "today_revenue": 2000},
+                        250,
+                    ).blocks
+                )
+
+                root = get_main_router()
+                self.assertGreater(len(root.sub_routers), 0)
+                self.assertEqual(
+                    extract_error_code({"code": "insufficient_balance", "message": "No"}),
+                    "insufficient_balance",
+                )
+                self.assertEqual(extract_error_code("network_error"), "network_error")
+            finally:
+                await db.close()
 
 
 if __name__ == "__main__":

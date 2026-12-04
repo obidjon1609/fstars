@@ -28,7 +28,7 @@ class TextService:
                     for name, value in kwargs.items()
                 }
                 return raw.format(**safe_kwargs)
-            except KeyError:
+            except (KeyError, ValueError, IndexError):
                 return raw
         return raw
 

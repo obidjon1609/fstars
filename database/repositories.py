@@ -16,35 +16,70 @@ class UserRepository:
         referrer_id: int | None = None,
     ) -> tuple[dict[str, Any], bool]:
         conn = self.db.get_connection()
-        cursor = await conn.execute("SELECT * FROM users WHERE user_id = ?", (user_id,))
-        row = await cursor.fetchone()
-        if row is not None:
-            await conn.execute(
-                "UPDATE users SET username = ?, full_name = ? WHERE user_id = ?",
-                (username, full_name, user_id),
+        await conn.execute("BEGIN IMMEDIATE")
+        try:
+            cursor = await conn.execute(
+                "SELECT * FROM users WHERE user_id = ?", (user_id,)
             )
+            row = await cursor.fetchone()
+            if row is not None:
+                await conn.execute(
+                    "UPDATE users SET username = ?, full_name = ? WHERE user_id = ?",
+                    (username, full_name, user_id),
+                )
+                await conn.commit()
+                updated = await self.get_by_id(user_id)
+                return updated or dict(row), False
+
+            valid_referrer: int | None = None
+            if referrer_id and referrer_id != user_id:
+                ref_cursor = await conn.execute(
+                    "SELECT user_id FROM users WHERE user_id = ?", (referrer_id,)
+                )
+                if await ref_cursor.fetchone() is not None:
+                    valid_referrer = referrer_id
+
+            ins_cursor = await conn.execute(
+                "INSERT OR IGNORE INTO users (user_id, username, full_name, referrer_id) VALUES (?, ?, ?, ?)",
+                (user_id, username, full_name, valid_referrer),
+            )
+            created_now = ins_cursor.rowcount > 0
+            if created_now and valid_referrer is not None:
+                await conn.execute(
+                    "UPDATE users SET referrals_count = referrals_count + 1 WHERE user_id = ?",
+                    (valid_referrer,),
+                )
             await conn.commit()
-            updated = await self.get_by_id(user_id)
-            return updated or dict(row), False
+            created = await self.get_by_id(user_id)
+            return created or {}, created_now
+        except Exception:
+            await conn.rollback()
+            raise
 
-        valid_referrer: int | None = None
-        if referrer_id and referrer_id != user_id:
-            ref_row = await self.get_by_id(referrer_id)
-            if ref_row is not None:
-                valid_referrer = referrer_id
-
-        await conn.execute(
-            "INSERT INTO users (user_id, username, full_name, referrer_id) VALUES (?, ?, ?, ?)",
-            (user_id, username, full_name, valid_referrer),
-        )
-        if valid_referrer is not None:
-            await conn.execute(
-                "UPDATE users SET referrals_count = referrals_count + 1 WHERE user_id = ?",
-                (valid_referrer,),
+    async def claim_register_bonus(self, user_id: int) -> int | None:
+        conn = self.db.get_connection()
+        await conn.execute("BEGIN IMMEDIATE")
+        try:
+            cursor = await conn.execute(
+                """
+                UPDATE users
+                SET register_bonus_paid = 1
+                WHERE user_id = ? AND COALESCE(register_bonus_paid, 0) = 0 AND referrer_id IS NOT NULL
+                """,
+                (user_id,),
             )
-        await conn.commit()
-        created = await self.get_by_id(user_id)
-        return created or {}, True
+            if cursor.rowcount == 0:
+                await conn.rollback()
+                return None
+            row_cursor = await conn.execute(
+                "SELECT referrer_id FROM users WHERE user_id = ?", (user_id,)
+            )
+            row = await row_cursor.fetchone()
+            await conn.commit()
+            return int(row["referrer_id"]) if row and row["referrer_id"] else None
+        except Exception:
+            await conn.rollback()
+            raise
 
     async def get_by_id(self, user_id: int) -> dict[str, Any] | None:
         conn = self.db.get_connection()
@@ -97,8 +132,9 @@ class UserRepository:
 
             order_cursor = await conn.execute(
                 """
-                UPDATE orders SET status = 'processing'
+                UPDATE orders SET status = 'processing', payment_method = 'balance'
                 WHERE order_uid = ? AND user_id = ? AND status = 'pending'
+                    AND receipt_file_id IS NULL
                     AND order_type != 'topup' AND amount_uzs = ?
                 """,
                 (order_uid, user_id, amount),
@@ -265,13 +301,33 @@ class OrderRepository:
 
     async def set_receipt(
         self, order_uid: str, receipt_file_id: str, receipt_unique_id: str
-    ) -> None:
+    ) -> bool:
         conn = self.db.get_connection()
-        await conn.execute(
-            "UPDATE orders SET receipt_file_id = ?, receipt_unique_id = ? WHERE order_uid = ?",
-            (receipt_file_id, receipt_unique_id, order_uid),
+        try:
+            cursor = await conn.execute(
+                """
+                UPDATE orders SET receipt_file_id = ?, receipt_unique_id = ?
+                WHERE order_uid = ? AND status = 'pending' AND receipt_file_id IS NULL
+                """,
+                (receipt_file_id, receipt_unique_id, order_uid),
+            )
+            await conn.commit()
+            return cursor.rowcount > 0
+        except sqlite3.IntegrityError:
+            await conn.rollback()
+            return False
+
+    async def cancel_pending_order(self, order_uid: str, user_id: int) -> bool:
+        conn = self.db.get_connection()
+        cursor = await conn.execute(
+            """
+            UPDATE orders SET status = 'cancelled'
+            WHERE order_uid = ? AND user_id = ? AND status = 'pending' AND receipt_file_id IS NULL
+            """,
+            (order_uid, user_id),
         )
         await conn.commit()
+        return cursor.rowcount > 0
 
     async def set_admin_messages(
         self, order_uid: str, admin_messages: dict[str, int]
@@ -343,6 +399,27 @@ class OrderRepository:
         cursor = await conn.execute(
             "SELECT * FROM orders WHERE user_id = ? ORDER BY rowid DESC LIMIT ?",
             (user_id, limit),
+        )
+        rows = await cursor.fetchall()
+        return [dict(r) for r in rows]
+
+    async def count_user_pending_orders(self, user_id: int) -> int:
+        conn = self.db.get_connection()
+        cursor = await conn.execute(
+            "SELECT COUNT(*) AS cnt FROM orders WHERE user_id = ? AND status IN ('pending', 'processing', 'review')",
+            (user_id,),
+        )
+        row = await cursor.fetchone()
+        return int(row["cnt"]) if row else 0
+
+    async def get_processing_post_stars_orders(self) -> list[dict[str, Any]]:
+        conn = self.db.get_connection()
+        cursor = await conn.execute(
+            """
+            SELECT * FROM orders
+            WHERE order_type = 'post_stars' AND status = 'processing'
+                AND external_order_id IS NOT NULL AND external_order_id != ''
+            """
         )
         rows = await cursor.fetchall()
         return [dict(r) for r in rows]
@@ -548,6 +625,15 @@ class NftRentRepository:
         )
         row = await cursor.fetchone()
         return dict(row) if row else None
+
+    async def count_user_active_rentals(self, user_id: int) -> int:
+        conn = self.db.get_connection()
+        cursor = await conn.execute(
+            "SELECT COUNT(*) AS cnt FROM nft_rentals WHERE user_id = ? AND status = 'active'",
+            (user_id,),
+        )
+        row = await cursor.fetchone()
+        return int(row["cnt"]) if row else 0
 
     async def create_rental(
         self,

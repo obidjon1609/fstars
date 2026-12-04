@@ -4,6 +4,7 @@ import html
 import logging
 from logging.handlers import RotatingFileHandler
 import os
+import tempfile
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
@@ -11,12 +12,14 @@ from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import FSInputFile
 from bot.handlers import get_main_router
 from bot.keyboards.inline import rent_removal_keyboard
+from bot.ui.custom_emojis import ce
+from bot.ui.telegram_ui import safe_send_message
 from config import Config, load_config
 from database import (
     AuditRepository,
     DatabaseManager,
-    OrderRepository,
     NftRentRepository,
+    OrderRepository,
     ProductRepository,
     SettingsRepository,
     TextRepository,
@@ -49,7 +52,9 @@ def setup_logging() -> None:
     root_logger.addHandler(stream_handler)
 
 
-async def daily_backup_loop(bot: Bot, config: Config) -> None:
+async def daily_backup_loop(
+    bot: Bot, db: DatabaseManager, config: Config
+) -> None:
     logger = logging.getLogger(__name__)
     while True:
         now = datetime.now()
@@ -58,15 +63,26 @@ async def daily_backup_loop(bot: Bot, config: Config) -> None:
         )
         sleep_seconds = max(1.0, (next_midnight - now).total_seconds())
         await asyncio.sleep(sleep_seconds)
+        if not config.primary_admin_id:
+            continue
+        tmp_path = os.path.join(
+            tempfile.gettempdir(), f"fstars_daily_{os.getpid()}.db"
+        )
         try:
-            if os.path.exists(config.db_path):
-                await bot.send_document(
-                    config.primary_admin_id,
-                    FSInputFile(config.db_path),
-                    caption=f"🗄 Kunlik avtomatik baza nusxasi ({datetime.now().strftime('%Y-%m-%d')})",
-                )
+            await db.create_backup_snapshot(tmp_path)
+            await bot.send_document(
+                config.primary_admin_id,
+                FSInputFile(tmp_path, filename="bot_daily_backup.db"),
+                caption=f"{ce('inbox')} Kunlik avtomatik baza nusxasi ({datetime.now().strftime('%Y-%m-%d')})",
+            )
         except Exception as exc:
             logger.error("Daily backup failed: %s", exc)
+        finally:
+            if os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
 
 
 async def main() -> None:
@@ -132,7 +148,8 @@ async def main() -> None:
         }
     )
 
-    backup_task = asyncio.create_task(daily_backup_loop(bot, config))
+    await order_service.resume_pending_polls(bot)
+    backup_task = asyncio.create_task(daily_backup_loop(bot, db, config))
     pricing_task = asyncio.create_task(pricing_service.run())
     rent_expiry_task = asyncio.create_task(
         rent_expiry_loop(bot, rent_repo, config)
@@ -146,6 +163,7 @@ async def main() -> None:
         await asyncio.gather(
             backup_task, pricing_task, rent_expiry_task, return_exceptions=True
         )
+        await order_service.close()
         await gifter_service.close()
         await db.close()
         await bot.session.close()
@@ -155,23 +173,27 @@ async def rent_expiry_loop(
     bot: Bot, rent_repo: NftRentRepository, config: Config
 ) -> None:
     logger = logging.getLogger(__name__)
+    admin_ids = config.admin_ids or (
+        (config.primary_admin_id,) if config.primary_admin_id else ()
+    )
     while True:
         await asyncio.sleep(60)
         try:
             due_rentals = await rent_repo.mark_due_rentals_for_removal()
             for rental in due_rentals:
                 text = (
-                    "⌛ <b>NFT ijara muddati tugadi — Fragment’dan olib tashlang</b>\n\n"
-                    f"Buyurtma: <code>{html.escape(rental['rental_uid'])}</code>\n"
-                    f"Foydalanuvchi: <code>{rental['user_id']}</code>\n"
-                    f"NFT: <b>{html.escape(rental['nft_title'])}</b>\n"
-                    f"NFT manzili: <code>{html.escape(rental['nft_address'])}</code>\n"
-                    f"Account havolasi: <code>{html.escape(rental['account_link'] or '')}</code>\n"
+                    f"{ce('hourglass_done')} <b>NFT ijara muddati tugadi — Fragment’dan olib tashlang</b>\n\n"
+                    f"{ce('card')} Buyurtma: <code>{html.escape(rental['rental_uid'])}</code>\n"
+                    f"{ce('user')} Foydalanuvchi: <code>{rental['user_id']}</code>\n"
+                    f"{ce('diamond')} NFT: <b>{html.escape(rental['nft_title'])}</b>\n"
+                    f"{ce('target')} NFT manzili: <code>{html.escape(rental['nft_address'])}</code>\n"
+                    f"{ce('key')} Account havolasi: <code>{html.escape(rental['account_link'] or '')}</code>\n"
                     "NFT’ni account’dan olib tashlagach, quyidagi tugmani bosing."
                 )
-                for admin_id in config.admin_ids or (config.primary_admin_id,):
+                for admin_id in admin_ids:
                     try:
-                        await bot.send_message(
+                        await safe_send_message(
+                            bot,
                             admin_id,
                             text,
                             reply_markup=rent_removal_keyboard(int(rental["id"])),
