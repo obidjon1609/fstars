@@ -190,7 +190,6 @@ class MiniAppServer:
         )
 
     async def catalog(self, request: web.Request) -> web.Response:
-        await self._auth(request)
         products = await self.product_repo.get_active_catalog()
         return web.json_response({"ok": True, "products": [_public_product(p) for p in products]})
 

@@ -10,7 +10,7 @@
   const api = async (path, options = {}) => {
     const response = await fetch(path, { ...options, headers: { "Content-Type": "application/json", "X-Telegram-Init-Data": initData, ...(options.headers || {}) } });
     const body = await response.json().catch(() => ({}));
-    if (!response.ok || body.ok === false) throw new Error(body.error || "So'rov bajarilmadi");
+    if (!response.ok || body.ok === false) throw new Error(`${response.status}: ${body.error || "So'rov bajarilmadi"}`);
     return body;
   };
   const toast = (message) => { $("toast").textContent = message; $("toast").classList.add("show"); setTimeout(() => $("toast").classList.remove("show"), 3000); };
@@ -52,5 +52,5 @@
   document.querySelectorAll("[data-view]").forEach((button) => button.onclick = () => showView(button.dataset.view));
   $("refreshCatalog").onclick = loadCatalog; $("refreshOrders").onclick = loadOrders; $("refreshAdmin").onclick = loadAdmin; $("loadAdminOrders").onclick = loadAdmin;
   $("loading").classList.remove("hidden");
-  (async () => { try { state.me = (await api("/api/me")).user; renderMe(); await loadCatalog(); if (state.me?.is_admin) $("adminTab").classList.remove("hidden"); } catch (error) { toast(`${error.message}. Mini App'ni Telegram ichidan oching.`); } finally { $("loading").classList.add("hidden"); } })();
+  (async () => { try { state.me = (await api("/api/me")).user; renderMe(); if (state.me?.is_admin) $("adminTab").classList.remove("hidden"); } catch (error) { toast(`Profil: ${error.message}`); } await loadCatalog(); $("loading").classList.add("hidden"); })();
 })();
