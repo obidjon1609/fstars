@@ -2,7 +2,7 @@
   const tg = window.Telegram?.WebApp;
   if (tg) { tg.ready(); tg.expand(); }
   const initData = tg?.initData || "";
-  const state = { me: null, products: [], category: "all" };
+  const state = { me: null, products: [], category: "all", fragCat: "all", fragCol: "all", fragItems: [], fragCols: [], fragCounts: {} };
   const $ = (id) => document.getElementById(id);
   const money = (value) => `${Number(value || 0).toLocaleString("uz-UZ")} so'm`;
   const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (ch) => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[ch]));
@@ -43,14 +43,51 @@
 
   async function loadOrders() { try { renderOrders((await api("/api/orders")).orders); } catch (error) { toast(error.message); } }
   async function loadCatalog() { try { state.products = (await api("/api/catalog")).products; renderCategories(); renderCatalog(); } catch (error) { toast(error.message); } }
+  function renderFragCategories() {
+    const c = state.fragCounts || {};
+    const cats = [
+      ["all", `🌐 Barchasi (${c.all || 0})`],
+      ["gifts", `🎁 Giftlar (${c.gifts || 0})`],
+      ["usernames", `👤 Usernamelar (${c.usernames || 0})`],
+      ["numbers", `📱 +888 (${c.numbers || 0})`],
+      ["rent", `💠 Ijara (${c.rent || 0})`],
+    ];
+    $("fragCategories").innerHTML = cats.map(([k, lbl]) => `<button class="chip ${state.fragCat === k ? "active" : ""}" data-fcat="${k}">${lbl}</button>`).join("");
+    $("fragCategories").querySelectorAll("[data-fcat]").forEach((b) => b.onclick = () => { state.fragCat = b.dataset.fcat; state.fragCol = "all"; renderFragCategories(); loadFragment(); });
+  }
+  function renderFragCollections() {
+    const box = $("fragCollections");
+    if (state.fragCat !== "gifts" || !state.fragCols.length) { box.classList.add("hidden"); return; }
+    box.classList.remove("hidden");
+    box.innerHTML = `<button class="chip ${state.fragCol === "all" ? "active" : ""}" data-fcol="all">Barcha kolleksiyalar</button>` +
+      state.fragCols.slice(0, 40).map((col) => `<button class="chip ${state.fragCol === col.slug ? "active" : ""}" data-fcol="${esc(col.slug)}">${esc(col.name)}</button>`).join("");
+    box.querySelectorAll("[data-fcol]").forEach((b) => b.onclick = () => { state.fragCol = b.dataset.fcol; loadFragment(); });
+  }
+  function renderFragment() {
+    renderFragCategories();
+    renderFragCollections();
+    $("fragCatalog").innerHTML = state.fragItems.length ? state.fragItems.map((item) => `<article class="product"><div>${item.image_url ? `<img src="${esc(item.image_url)}" alt="${esc(item.title)}" style="width:100%;aspect-ratio:1/1;object-fit:cover;border-radius:10px;margin-bottom:8px"/>` : `<div class="product-icon">${item.category === "numbers" ? "📱" : item.category === "usernames" ? "👤" : "💠"}</div>`}<h3>${esc(item.title)}</h3><p class="muted" style="font-size:12px">${esc(item.subtitle)}</p><p class="price">${esc(item.price_label)}</p></div>${item.category === "rent" ? `<button data-rent="${esc(item.id)}">Ijaraga olish</button>` : `<a class="small-button" style="display:block;text-align:center;text-decoration:none;margin-top:8px" href="${esc(item.url)}" target="_blank" rel="noopener">Fragment’da ochish</a>`}</article>`).join("") : `<div class="order"><p class="muted">Fragment NFTlar topilmadi.</p></div>`;
+    $("fragCatalog").querySelectorAll("[data-rent]").forEach((b) => b.onclick = () => { if (tg) tg.sendData(JSON.stringify({ action: "rent", id: b.dataset.rent })); });
+  }
+  async function loadFragment() {
+    try {
+      const q = encodeURIComponent($("fragSearch").value || "");
+      const sort = encodeURIComponent($("fragSort").value || "default");
+      const data = await api(`/api/fragment/nfts?category=${encodeURIComponent(state.fragCat)}&collection=${encodeURIComponent(state.fragCol)}&q=${q}&sort=${sort}&limit=40`);
+      state.fragItems = data.items || [];
+      state.fragCols = data.collections || [];
+      state.fragCounts = data.counts || {};
+      renderFragment();
+    } catch (error) { toast(error.message); }
+  }
   async function loadAdmin() { try { const [overview, orderData] = await Promise.all([api("/api/admin/overview"), api(`/api/admin/orders?status=${encodeURIComponent($("statusFilter").value)}`)]); const s = overview.stats; $("adminStats").innerHTML = `<div class="stat"><span class="muted">Foydalanuvchilar</span><strong>${overview.users}</strong></div><div class="stat"><span class="muted">Bugungi buyurtma</span><strong>${s.today_orders}</strong></div><div class="stat"><span class="muted">Bugungi tushum</span><strong>${money(s.today_revenue)}</strong></div><div class="stat"><span class="muted">Jami tushum</span><strong>${money(s.total_revenue)}</strong></div>`; renderOrders(orderData.orders, $("adminOrders"), true); } catch (error) { toast(error.message); } }
 
-  function showView(view) { document.querySelectorAll(".view").forEach((item) => item.classList.add("hidden")); $(`${view}View`).classList.remove("hidden"); document.querySelectorAll(".tab").forEach((tab) => tab.classList.toggle("active", tab.dataset.view === view)); if (view === "orders") loadOrders(); if (view === "admin") loadAdmin(); }
+  function showView(view) { document.querySelectorAll(".view").forEach((item) => item.classList.add("hidden")); $(`${view}View`).classList.remove("hidden"); document.querySelectorAll(".tab").forEach((tab) => tab.classList.toggle("active", tab.dataset.view === view)); if (view === "fragment" && !state.fragItems.length) loadFragment(); if (view === "orders") loadOrders(); if (view === "admin") loadAdmin(); }
   function openCheckout(product) { if (!product) return; $("checkoutTitle").textContent = product.title; $("checkoutPrice").textContent = money(product.price_uzs); $("target").value = ""; $("checkoutForm").dataset.productId = product.id; $("checkoutDialog").showModal(); }
 
   $("checkoutForm").onsubmit = async (event) => { event.preventDefault(); const button = $("checkoutButton"); button.disabled = true; try { const result = await api("/api/orders", { method: "POST", body: JSON.stringify({ product_id: Number($("checkoutForm").dataset.productId), target: $("target").value }) }); $("checkoutDialog").close(); const payment = result.payment || {}; const message = `Buyurtma yaratildi: ${result.order.order_uid}\nKarta: ${payment.card_number || "Admin bilan bog'laning"}\nTo'lovdan keyin chekni bot chatiga yuboring.`; if (tg?.showPopup) tg.showPopup({ title: "Buyurtma tayyor", message, buttons: [{ type: "ok" }] }); else toast(message); showView("orders"); } catch (error) { toast(error.message); } finally { button.disabled = false; } };
   document.querySelectorAll("[data-view]").forEach((button) => button.onclick = () => showView(button.dataset.view));
-  $("refreshCatalog").onclick = loadCatalog; $("refreshOrders").onclick = loadOrders; $("refreshAdmin").onclick = loadAdmin; $("loadAdminOrders").onclick = loadAdmin;
+  $("refreshCatalog").onclick = loadCatalog; $("refreshFragment").onclick = loadFragment; $("fragSort").onclick = null; $("fragSort").onchange = loadFragment; $("fragSearch").oninput = () => { clearTimeout(window._fragTimer); window._fragTimer = setTimeout(loadFragment, 250); }; $("refreshOrders").onclick = loadOrders; $("refreshAdmin").onclick = loadAdmin; $("loadAdminOrders").onclick = loadAdmin;
   $("loading").classList.remove("hidden");
   (async () => { try { state.me = (await api("/api/me")).user; renderMe(); if (state.me?.is_admin) $("adminTab").classList.remove("hidden"); } catch (error) { toast(`Profil: ${error.message}`); } await loadCatalog(); $("loading").classList.add("hidden"); })();
 })();

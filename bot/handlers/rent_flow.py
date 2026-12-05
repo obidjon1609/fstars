@@ -3,11 +3,13 @@ import logging
 from typing import Any
 
 from aiogram import Bot, F, Router
-from aiogram.filters import BaseFilter
+from aiogram.filters import BaseFilter, Command
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
+import json
 from bot.filters import DynamicButtonFilter, IsAdminFilter
 from bot.keyboards.inline import (
+    fragment_catalog_keyboard,
     nft_rent_catalog_keyboard,
     rent_installation_keyboard,
     rent_payment_keyboard,
@@ -16,9 +18,10 @@ from bot.keyboards.inline import (
 from bot.keyboards.reply import cancel_keyboard, main_menu_keyboard
 from bot.states import NftRentState
 from bot.ui.custom_emojis import EFFECT_CELEBRATION, ce
-from bot.ui.telegram_ui import safe_answer, safe_edit_reply_markup, safe_send_message
+from bot.ui.telegram_ui import safe_answer, safe_edit_reply_markup, safe_edit_text, safe_send_message
 from config import Config
 from database.repositories import AuditRepository, NftRentRepository
+from services.fragment_service import FragmentService
 from services.order_service import OrderService
 from services.rent_utils import (
     MAX_NANO_TON,
@@ -238,6 +241,7 @@ class RentalInputFilter(BaseFilter):
 async def open_nft_rent(
     message: Message,
     state: FSMContext,
+    config: Config,
     rent_repo: NftRentRepository,
     text_service: TextService,
 ) -> None:
@@ -267,21 +271,111 @@ async def open_nft_rent(
         return
 
     items = await rent_repo.get_nfts()
-    if not items:
-        await safe_answer(
-            message,
-            f"{ce('warning')} Hozircha ijaraga beriladigan NFT yo‘q.",
-            reply_markup=main_menu_keyboard(text_service),
-        )
-        return
     display_items = [
         {**item, "daily_price": f"{format_ton(item['daily_price_nano'])} TON/kun"}
         for item in items
     ]
+    intro = (
+        f"{ce('diamond')} <b>NFT ijarasi</b>\n\nIjaraga olmoqchi bo‘lgan NFT’ni tanlang:"
+        if items
+        else f"{ce('diamond')} <b>NFT ijarasi va Fragment katalogi</b>\n\n"
+        "Hozircha bot inventarida bo‘sh NFT yo‘q, lekin Fragment’dagi sotuvdagi NFT’larni ko‘rishingiz mumkin:"
+    )
     await safe_answer(
         message,
-        f"{ce('diamond')} <b>NFT ijarasi</b>\n\nIjaraga olmoqchi bo‘lgan NFT’ni tanlang:",
-        reply_markup=nft_rent_catalog_keyboard(display_items),
+        intro,
+        reply_markup=nft_rent_catalog_keyboard(display_items, config.webapp_url),
+    )
+
+
+async def _render_fragment_catalog_text(
+    fragment_service: FragmentService, category: str
+) -> str:
+    data = await fragment_service.query_items(category=category, limit=12, offset=0)
+    counts = data["counts"]
+    cat_titles = {
+        "all": "Barcha kategoriyalar",
+        "gifts": "🎁 Collectible Giftlar",
+        "usernames": "👤 Telegram Usernamelar",
+        "numbers": "📱 Anonymous +888 Raqamlar",
+    }
+    lines = [
+        f"{ce('diamond')} <b>Fragment Sotuvdagi NFTlar — {cat_titles.get(category, category)}</b>\n",
+        f"{ce('gift')} Giftlar: <b>{counts['gifts']}</b> | "
+        f"{ce('user')} Usernamelar: <b>{counts['usernames']}</b> | "
+        f"{ce('phone')} +888: <b>{counts['numbers']}</b>\n",
+    ]
+    for item in data["items"][:10]:
+        lines.append(
+            f"• <a href=\"{html.escape(item['url'])}\">{html.escape(item['title'])}</a> — <b>{html.escape(item['price_label'])}</b>"
+        )
+    return "\n".join(lines)
+
+
+@router.message(Command("fragment"))
+async def cmd_fragment_catalog(
+    message: Message,
+    config: Config,
+    fragment_service: FragmentService,
+) -> None:
+    text = await _render_fragment_catalog_text(fragment_service, "all")
+    await safe_answer(
+        message,
+        text,
+        reply_markup=fragment_catalog_keyboard(config.webapp_url),
+        disable_web_page_preview=True,
+    )
+
+
+@router.callback_query(F.data.startswith("fragment_catalog:"))
+async def cb_fragment_catalog(
+    callback: CallbackQuery,
+    config: Config,
+    fragment_service: FragmentService,
+) -> None:
+    category = callback.data.split(":", 1)[1]
+    text = await _render_fragment_catalog_text(fragment_service, category)
+    if callback.message:
+        await safe_edit_text(
+            callback.message,
+            text,
+            reply_markup=fragment_catalog_keyboard(config.webapp_url),
+            disable_web_page_preview=True,
+        )
+    await callback.answer()
+
+
+@router.message(F.web_app_data)
+async def handle_webapp_data(
+    message: Message,
+    state: FSMContext,
+    rent_repo: NftRentRepository,
+    text_service: TextService,
+) -> None:
+    try:
+        payload = json.loads(message.web_app_data.data)
+    except Exception:
+        return
+    if payload.get("action") != "rent":
+        return
+    raw_id = str(payload.get("id", "")).replace("rent:", "")
+    if not raw_id.isdigit():
+        return
+    nft = await rent_repo.get_nft(int(raw_id))
+    if not nft or not nft["is_active"]:
+        await safe_answer(message, f"{ce('warning')} Bu NFT hozir ijarada mavjud emas.")
+        return
+    if not text_service.get_setting("rent_ton_wallet"):
+        await safe_answer(message, f"{ce('warning')} Ijara to‘lov hamyoni sozlanmagan.")
+        return
+    await state.update_data(rent_nft_id=int(raw_id))
+    await state.set_state(NftRentState.waiting_for_duration)
+    await safe_answer(
+        message,
+        f"{ce('diamond')} <b>{html.escape(nft['title'])}</b>\n"
+        f"{ce('coin')} Kunlik narx: <b>{format_ton(nft['daily_price_nano'])} TON</b>\n\n"
+        "Ijara muddatini kunlarda kiriting (1–365):",
+        reply_markup=cancel_keyboard(text_service),
     )
 
 

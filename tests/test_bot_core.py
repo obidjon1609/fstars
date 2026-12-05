@@ -65,6 +65,11 @@ from database import (
     TextRepository,
     UserRepository,
 )
+from services.fragment_service import (
+    parse_gift_collections,
+    parse_gifts_html,
+    parse_table_items_html,
+)
 from services.gifter_service import extract_error_code
 from services.pricing_service import PricingService
 from services.rent_utils import (
@@ -426,6 +431,31 @@ class BugfixAndUiTests(unittest.IsolatedAsyncioTestCase):
                     "insufficient_balance",
                 )
                 self.assertEqual(extract_error_code("network_error"), "network_error")
+
+                sample_gifts_html = (
+                    '<div data-value="plushpepe"><img src="/file/gifts/plushpepe/thumb.webp">'
+                    '<span class="tm-main-filters-name">Plush Pepes</span></div>'
+                    '<a href="/gift/plushpepe-1?filter=sale" class="tm-grid-item">'
+                    '<img src="https://nft.fragment.com/gift/plushpepe-1.medium.jpg"/>'
+                    '<span class="item-name">Plush Pepe</span><span class="item-num">#1</span>'
+                    '<div class="icon-ton">120</div></a>'
+                )
+                cols = parse_gift_collections(sample_gifts_html)
+                self.assertEqual(len(cols), 1)
+                self.assertEqual(cols[0].slug, "plushpepe")
+                gifts = parse_gifts_html(sample_gifts_html)
+                self.assertEqual(len(gifts), 1)
+                self.assertEqual(gifts[0].price_ton, 120.0)
+
+                sample_users_html = (
+                    '<tr class="tm-row-selectable"><td><a href="/username/fstars">'
+                    '<div class="tm-value">@fstars</div></a></td>'
+                    '<td><div class="tm-value icon-ton">1,500</div></td></tr>'
+                )
+                usernames = parse_table_items_html(sample_users_html, "usernames")
+                self.assertEqual(len(usernames), 1)
+                self.assertEqual(usernames[0].title, "@fstars")
+                self.assertEqual(usernames[0].price_ton, 1500.0)
             finally:
                 await db.close()
 

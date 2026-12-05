@@ -1,3 +1,4 @@
+from services.fragment_service import FragmentService
 from services.gifter_service import GifterService
 from services.order_service import OrderService
 from services.pricing_service import PricingService
@@ -13,6 +14,7 @@ from services.text_service import TextService
 
 __all__ = [
     "TextService",
+    "FragmentService",
     "GifterService",
     "OrderService",
     "PricingService",

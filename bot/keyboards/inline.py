@@ -1,6 +1,6 @@
 from typing import Any
 from urllib.parse import quote
-from aiogram.types import CopyTextButton, InlineKeyboardButton, InlineKeyboardMarkup
+from aiogram.types import CopyTextButton, InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 from bot.ui.custom_emojis import ce_id, product_emoji_key
 
 
@@ -9,6 +9,7 @@ def _build_inline_button(
     callback_data: str | None = None,
     url: str | None = None,
     copy_text: CopyTextButton | None = None,
+    web_app: WebAppInfo | None = None,
     style: str | None = None,
     icon_custom_emoji_id: str | None = None,
 ) -> InlineKeyboardButton:
@@ -19,6 +20,8 @@ def _build_inline_button(
         kwargs["url"] = url
     if copy_text is not None:
         kwargs["copy_text"] = copy_text
+    if web_app is not None:
+        kwargs["web_app"] = web_app
     fields = InlineKeyboardButton.model_fields
     if style and "style" in fields:
         kwargs["style"] = style
@@ -401,6 +404,7 @@ def admin_stats_keyboard() -> InlineKeyboardMarkup:
 
 def nft_rent_catalog_keyboard(
     items: list[dict[str, Any]],
+    webapp_url: str = "",
 ) -> InlineKeyboardMarkup:
     rows = [
         [
@@ -413,6 +417,72 @@ def nft_rent_catalog_keyboard(
         ]
         for item in items
     ]
+    if webapp_url.startswith("https://"):
+        rows.append(
+            [
+                _build_inline_button(
+                    text="Fragment NFT Katalog (WebApp)",
+                    web_app=WebAppInfo(url=webapp_url),
+                    style="success",
+                    icon_custom_emoji_id=ce_id("rocket"),
+                )
+            ]
+        )
+    else:
+        rows.append(
+            [
+                _build_inline_button(
+                    text="Fragment sotuvdagi NFTlar",
+                    callback_data="fragment_catalog:all",
+                    style="success",
+                    icon_custom_emoji_id=ce_id("search"),
+                )
+            ]
+        )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def fragment_catalog_keyboard(webapp_url: str = "") -> InlineKeyboardMarkup:
+    rows = [
+        [
+            _build_inline_button(
+                text="Giftlar",
+                callback_data="fragment_catalog:gifts",
+                style="primary",
+                icon_custom_emoji_id=ce_id("gift"),
+            ),
+            _build_inline_button(
+                text="Usernamelar",
+                callback_data="fragment_catalog:usernames",
+                style="primary",
+                icon_custom_emoji_id=ce_id("user"),
+            ),
+        ],
+        [
+            _build_inline_button(
+                text="+888 Raqamlar",
+                callback_data="fragment_catalog:numbers",
+                style="primary",
+                icon_custom_emoji_id=ce_id("phone"),
+            ),
+            _build_inline_button(
+                text="Yangilash",
+                callback_data="fragment_catalog:all",
+                icon_custom_emoji_id=ce_id("refresh"),
+            ),
+        ],
+    ]
+    if webapp_url.startswith("https://"):
+        rows.append(
+            [
+                _build_inline_button(
+                    text="WebApp Katalogini ochish",
+                    web_app=WebAppInfo(url=webapp_url),
+                    style="success",
+                    icon_custom_emoji_id=ce_id("rocket"),
+                )
+            ]
+        )
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 

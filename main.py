@@ -26,6 +26,7 @@ from database import (
     UserRepository,
 )
 from services import (
+    FragmentService,
     GifterService,
     OrderService,
     PricingService,
@@ -123,6 +124,7 @@ async def main() -> None:
         referral_service=referral_service,
     )
     pricing_service = PricingService(gifter_service, text_service)
+    fragment_service = FragmentService()
 
     bot = Bot(
         token=config.bot_token,
@@ -140,6 +142,8 @@ async def main() -> None:
             bot=bot,
             order_service=order_service,
             referral_service=referral_service,
+            fragment_service=fragment_service,
+            rent_repo=rent_repo,
         ),
         config,
     )
@@ -167,6 +171,7 @@ async def main() -> None:
             "audit_repo": audit_repo,
             "text_service": text_service,
             "gifter_service": gifter_service,
+            "fragment_service": fragment_service,
             "referral_service": referral_service,
             "order_service": order_service,
             "pricing_service": pricing_service,
@@ -189,6 +194,7 @@ async def main() -> None:
             backup_task, pricing_task, rent_expiry_task, return_exceptions=True
         )
         await order_service.close()
+        await fragment_service.close()
         await gifter_service.close()
         await stop_server(web_runner)
         await db.close()

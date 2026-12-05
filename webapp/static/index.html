@@ -27,6 +27,7 @@
 
       <nav class="tabs" aria-label="Bo'limlar">
         <button class="tab active" data-view="shop">Do'kon</button>
+        <button class="tab" data-view="fragment">Fragment NFT</button>
         <button class="tab" data-view="orders">Buyurtmalar</button>
         <button class="tab hidden" id="adminTab" data-view="admin">Admin</button>
       </nav>
@@ -41,6 +42,27 @@
         </div>
         <div id="categoryTabs" class="chips"></div>
         <div id="catalog" class="product-grid"></div>
+      </section>
+
+      <section id="fragmentView" class="view hidden">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">FRAGMENT.COM</p>
+            <h2>Sotuvdagi NFTlar</h2>
+          </div>
+          <button class="icon-button" id="refreshFragment" title="Yangilash">↻</button>
+        </div>
+        <div class="admin-toolbar">
+          <input id="fragSearch" type="search" placeholder="Qidirish (@username, +888, gift)..." />
+          <select id="fragSort">
+            <option value="default">Standart</option>
+            <option value="price_asc">Arzon → Qimmat</option>
+            <option value="price_desc">Qimmat → Arzon</option>
+          </select>
+        </div>
+        <div id="fragCategories" class="chips"></div>
+        <div id="fragCollections" class="chips hidden"></div>
+        <div id="fragCatalog" class="product-grid"></div>
       </section>
 
       <section id="ordersView" class="view hidden">
