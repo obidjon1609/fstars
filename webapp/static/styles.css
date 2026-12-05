@@ -71,3 +71,27 @@ dialog::backdrop { background: rgba(0,0,0,.5); }
 .dialog-card label { margin-top: 8px; font-size: 13px; font-weight: 700; }
 .primary-button { margin-top: 8px; }
 @media (min-width: 620px) { .product-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+
+/* FStars Aurora theme */
+body { background: radial-gradient(circle at 8% 0%, rgba(99,102,241,.18), transparent 32rem), radial-gradient(circle at 100% 20%, rgba(14,165,233,.14), transparent 28rem), var(--bg); }
+.shell { max-width: 980px; padding-top: 28px; }
+.topbar { animation: rise .55s ease both; }
+.balance-card { position: relative; overflow: hidden; background: linear-gradient(120deg, #111827 0%, #312e81 48%, #0891b2 100%); border: 1px solid rgba(255,255,255,.18); }
+.balance-card::after { content: ""; position: absolute; width: 220px; height: 220px; right: -60px; top: -80px; border: 1px solid rgba(255,255,255,.25); border-radius: 50%; box-shadow: 0 0 0 18px rgba(255,255,255,.05), 0 0 0 38px rgba(255,255,255,.04); }
+.tabs, .product, .order, .stat { backdrop-filter: blur(18px); box-shadow: 0 10px 30px rgba(15,23,42,.07); }
+.product { transition: transform .2s ease, box-shadow .2s ease, border-color .2s ease; animation: rise .45s ease both; }
+.product:hover { transform: translateY(-5px); border-color: color-mix(in srgb, var(--accent) 60%, transparent); box-shadow: 0 18px 36px rgba(36,124,255,.16); }
+.product-icon { width: 52px; height: 52px; font-size: 27px; background: linear-gradient(135deg, rgba(99,102,241,.25), rgba(6,182,212,.18)); }
+.chip, .small-button, .primary-button, .product button { transition: transform .16s ease, filter .16s ease; }
+.chip:hover, .small-button:hover, .primary-button:hover, .product button:hover { filter: brightness(1.08); transform: translateY(-1px); }
+.payment-hint { border: 1px dashed var(--line); border-radius: 10px; padding: 9px 11px; color: var(--muted); font-size: 12px; }
+.loading::after { content: ""; display: block; width: 22px; height: 22px; margin: 12px auto; border: 3px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin .7s linear infinite; }
+@keyframes rise { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes spin { to { transform: rotate(360deg); } }
+.admin-control-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+.admin-mini-row, .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
+.admin-mini-row small { display: block; color: var(--muted); margin-top: 2px; }
+.admin-mini-row button { border: 0; border-radius: 8px; padding: 6px 8px; color: var(--accent-text); background: var(--success); font-size: 11px; }
+.setting-row { display: grid; grid-template-columns: 1fr 1.4fr; }
+.setting-row input { padding: 8px; font-size: 12px; }
+@media (max-width: 620px) { .admin-control-grid { grid-template-columns: 1fr; } }

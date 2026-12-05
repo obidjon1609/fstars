@@ -1,12 +1,15 @@
+import asyncio
 import hashlib
 import hmac
 import json
 import logging
+import aiohttp
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl
 
 from aiogram import Bot
+from aiogram.types import LabeledPrice
 from aiohttp import web
 
 from config import Config
@@ -126,9 +129,7 @@ def create_app(
         )
 
     async def catalog_handler(_request: web.Request) -> web.Response:
-        products: list[dict[str, Any]] = []
-        for cat in ("gift", "premium", "stars"):
-            products.extend(await product_repo.get_by_category(cat, active_only=True))
+        products = await product_repo.get_active_catalog()
         return web.json_response({"ok": True, "products": products})
 
     async def orders_list_handler(request: web.Request) -> web.Response:
@@ -151,6 +152,9 @@ def create_app(
         if not target:
             return web.json_response({"ok": False, "error": "Manzilni kiriting"}, status=400)
         order_uid = OrderService.generate_order_uid()
+        payment_method = str(body.get("payment_method", "p2p_card")).strip()
+        if payment_method not in {"p2p_card", "telegram_stars", "ton"}:
+            return web.json_response({"ok": False, "error": "To'lov usuli noto'g'ri"}, status=400)
         order = await order_repo.create_order(
             order_uid=order_uid,
             user_id=int(tg_user["id"]),
@@ -158,17 +162,46 @@ def create_app(
             target=target,
             quantity=1,
             amount_uzs=int(product["price_uzs"]),
-            payment_method="p2p_card",
+            payment_method=payment_method,
             status="pending",
         )
+        payment: dict[str, Any] = {
+            "method": payment_method,
+            "card_number": text_service.get_setting("card_number"),
+            "card_holder": text_service.get_setting("card_holder"),
+        }
+        if payment_method == "telegram_stars":
+            stars_rate = max(1, text_service.get_int_setting("stars_uzs_rate", 250))
+            stars_amount = max(1, round(int(product["price_uzs"]) / stars_rate))
+            try:
+                invoice = await bot.send_invoice(
+                    chat_id=int(tg_user["id"]),
+                    title=str(product["title"])[:32],
+                    description=f"FStars buyurtma {order_uid}"[:255],
+                    payload=f"fstars:{order_uid}",
+                    currency="XTR",
+                    prices=[LabeledPrice(label=str(product["title"])[:32], amount=stars_amount)],
+                )
+                payment.update({"stars": stars_amount, "invoice_message_id": invoice.message_id})
+            except Exception as exc:
+                logger.exception("Could not send Telegram Stars invoice")
+                await order_repo.update_status(order_uid, "payment_error")
+                return web.json_response({"ok": False, "error": "Stars invoice yuborilmadi"}, status=502)
+        elif payment_method == "ton":
+            rate = max(1, text_service.get_int_setting("ton_uzs_rate", 35000))
+            amount_ton = int(product["price_uzs"]) / rate
+            payment.update({
+                "wallet": text_service.get_setting("ton_wallet"),
+                "amount_ton": round(amount_ton, 6),
+                "memo": order_uid,
+                "network": "TON",
+                "auto_verify": text_service.get_setting("ton_auto_verify", "1") == "1",
+            })
         return web.json_response(
             {
                 "ok": True,
                 "order": order,
-                "payment": {
-                    "card_number": text_service.get_setting("card_number"),
-                    "card_holder": text_service.get_setting("card_holder"),
-                },
+                "payment": payment,
             }
         )
 
@@ -183,6 +216,57 @@ def create_app(
                 {"ok": False, "error": "Buyurtmani bekor qilib bo'lmaydi"}, status=400
             )
         return web.json_response({"ok": True})
+
+    async def ton_verify_handler(request: web.Request) -> web.Response:
+        tg_user = _auth_user(request)
+        if not tg_user:
+            return web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+        order_uid = request.match_info["uid"]
+        order = await order_repo.get_by_uid(order_uid)
+        if not order or int(order["user_id"]) != int(tg_user["id"]):
+            return web.json_response({"ok": False, "error": "Buyurtma topilmadi"}, status=404)
+        if order["payment_method"] != "ton":
+            return web.json_response({"ok": False, "error": "Bu TON buyurtmasi emas"}, status=400)
+        if order["status"] in {"processing", "completed"}:
+            return web.json_response({"ok": True, "status": order["status"]})
+        wallet = text_service.get_setting("ton_wallet").strip()
+        if not wallet:
+            return web.json_response({"ok": False, "error": "TON wallet hali sozlanmagan"}, status=503)
+        rate = max(1, text_service.get_int_setting("ton_uzs_rate", 35000))
+        expected_nano = int(round(int(order["amount_uzs"]) / rate * 1_000_000_000))
+        headers = {"Accept": "application/json"}
+        if config.ton_api_key:
+            headers["Authorization"] = f"Bearer {config.ton_api_key}"
+        url = f"{config.ton_api_url}/blockchain/accounts/{wallet}/transactions?limit=100"
+        try:
+            timeout = aiohttp.ClientTimeout(total=12)
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with session.get(url, headers=headers) as response:
+                    if response.status != 200:
+                        return web.json_response({"ok": False, "error": "TON provider javob bermadi"}, status=502)
+                    payload = await response.json()
+        except (aiohttp.ClientError, asyncio.TimeoutError):
+            return web.json_response({"ok": False, "error": "TON tekshiruv vaqtincha ishlamadi"}, status=502)
+        for tx in payload.get("transactions", []):
+            incoming = tx.get("in_msg") or {}
+            comment = str(incoming.get("message") or "")
+            decoded = incoming.get("decoded_body") or {}
+            comment = comment or str(decoded.get("comment") or decoded.get("text") or "")
+            if order_uid not in comment:
+                continue
+            try:
+                value = int(incoming.get("value") or 0)
+            except (TypeError, ValueError):
+                value = 0
+            if value < expected_nano:
+                continue
+            tx_hash = str(tx.get("hash") or tx.get("transaction_id", {}).get("hash") or "")
+            if not tx_hash:
+                continue
+            if await order_repo.mark_paid_external(order_uid, "ton", tx_hash):
+                await audit_repo.log(int(tg_user["id"]), "ton_payment_verified", order_uid)
+            return web.json_response({"ok": True, "status": "processing", "tx": tx_hash})
+        return web.json_response({"ok": True, "status": "pending"})
 
     async def admin_overview_handler(request: web.Request) -> web.Response:
         tg_user = _auth_user(request)
@@ -238,6 +322,36 @@ def create_app(
                 )
         return web.json_response({"ok": True})
 
+    async def admin_products_handler(request: web.Request) -> web.Response:
+        tg_user = _auth_user(request)
+        if not tg_user or int(tg_user["id"]) not in config.admin_ids:
+            return web.json_response({"ok": False, "error": "Forbidden"}, status=403)
+        return web.json_response({"ok": True, "products": await product_repo.get_active_catalog()})
+
+    async def admin_product_toggle_handler(request: web.Request) -> web.Response:
+        tg_user = _auth_user(request)
+        if not tg_user or int(tg_user["id"]) not in config.admin_ids:
+            return web.json_response({"ok": False, "error": "Forbidden"}, status=403)
+        product_id = int(request.match_info["id"])
+        active = await product_repo.toggle_active(product_id)
+        await audit_repo.log(int(tg_user["id"]), "webapp_product_toggle", f"{product_id}:{active}")
+        return web.json_response({"ok": True, "is_active": active})
+
+    async def admin_settings_handler(request: web.Request) -> web.Response:
+        tg_user = _auth_user(request)
+        if not tg_user or int(tg_user["id"]) not in config.admin_ids:
+            return web.json_response({"ok": False, "error": "Forbidden"}, status=403)
+        if request.method == "GET":
+            return web.json_response({"ok": True, "settings": await text_service.settings_repo.get_all()})
+        body = await request.json()
+        key, value = str(body.get("key", "")), str(body.get("value", ""))
+        allowed = {"card_number", "card_holder", "support_username", "ton_wallet", "ton_uzs_rate", "stars_uzs_rate", "ton_auto_verify"}
+        if key not in allowed or not value.strip():
+            return web.json_response({"ok": False, "error": "Sozlama ruxsat etilmagan"}, status=400)
+        await text_service.set_setting(key, value.strip())
+        await audit_repo.log(int(tg_user["id"]), "webapp_setting_update", key)
+        return web.json_response({"ok": True})
+
     async def fragment_nfts_handler(request: web.Request) -> web.Response:
         category = request.query.get("category", "all")
         collection = request.query.get("collection", "all")
@@ -288,9 +402,14 @@ def create_app(
     app.router.add_get("/api/orders", orders_list_handler)
     app.router.add_post("/api/orders", create_order_handler)
     app.router.add_post("/api/orders/{uid}/cancel", cancel_order_handler)
+    app.router.add_post("/api/orders/{uid}/ton-verify", ton_verify_handler)
     app.router.add_get("/api/admin/overview", admin_overview_handler)
     app.router.add_get("/api/admin/orders", admin_orders_handler)
     app.router.add_post("/api/admin/orders/{uid}/status", admin_order_status_handler)
+    app.router.add_get("/api/admin/products", admin_products_handler)
+    app.router.add_post("/api/admin/products/{id}/toggle", admin_product_toggle_handler)
+    app.router.add_get("/api/admin/settings", admin_settings_handler)
+    app.router.add_post("/api/admin/settings", admin_settings_handler)
     app.router.add_get("/api/fragment/nfts", fragment_nfts_handler)
     app.router.add_get("/api/fragment/collections", fragment_collections_handler)
     if STATIC_DIR.exists():

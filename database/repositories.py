@@ -358,6 +358,25 @@ class OrderRepository:
             await conn.rollback()
             return False
 
+    async def mark_paid_external(
+        self, order_uid: str, payment_method: str, payment_tx: str, new_status: str = "processing"
+    ) -> bool:
+        conn = self.db.get_connection()
+        try:
+            cursor = await conn.execute(
+                """
+                UPDATE orders
+                SET status = ?, payment_method = ?, payment_tx = ?
+                WHERE order_uid = ? AND status = 'pending' AND payment_tx IS NULL
+                """,
+                (new_status, payment_method, payment_tx, order_uid),
+            )
+            await conn.commit()
+            return cursor.rowcount > 0
+        except sqlite3.IntegrityError:
+            await conn.rollback()
+            return False
+
     async def cancel_pending_order(self, order_uid: str, user_id: int) -> bool:
         conn = self.db.get_connection()
         cursor = await conn.execute(

@@ -16,6 +16,8 @@ class Config:
     webapp_host: str = "0.0.0.0"
     webapp_port: int = 8080
     webapp_url: str = ""
+    ton_api_url: str = "https://tonapi.io/v2"
+    ton_api_key: str = ""
 
 
 def load_config() -> Config:
@@ -36,6 +38,8 @@ def load_config() -> Config:
     except ValueError:
         webapp_port = 8080
     webapp_url = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
+    ton_api_url = os.getenv("TON_API_URL", "https://tonapi.io/v2").strip().rstrip("/")
+    ton_api_key = os.getenv("TON_API_KEY", "").strip()
     return Config(
         bot_token=bot_token,
         admin_ids=admin_ids,
@@ -46,4 +50,6 @@ def load_config() -> Config:
         webapp_host=webapp_host,
         webapp_port=webapp_port,
         webapp_url=webapp_url,
+        ton_api_url=ton_api_url,
+        ton_api_key=ton_api_key,
     )

@@ -96,6 +96,10 @@
           <button class="small-button" id="loadAdminOrders">Yuklash</button>
         </div>
         <div id="adminOrders" class="stack"></div>
+        <div class="admin-control-grid">
+          <article class="stat"><p class="eyebrow">CATALOG CONTROL</p><h3>Mahsulotlar</h3><div id="adminProducts" class="stack"></div></article>
+          <article class="stat"><p class="eyebrow">PAYMENT CONTROL</p><h3>To'lov sozlamalari</h3><div id="adminSettings" class="stack"></div></article>
+        </div>
       </section>
 
       <div id="loading" class="loading">Yuklanmoqda...</div>
@@ -110,6 +114,13 @@
         <p class="price" id="checkoutPrice">0 so'm</p>
         <label for="target">Qabul qiluvchi username yoki ID</label>
         <input id="target" name="target" placeholder="@username" autocomplete="off" required />
+        <label for="paymentMethod">To'lov usuli</label>
+        <select id="paymentMethod">
+          <option value="p2p_card">💳 Karta — chek bilan</option>
+          <option value="telegram_stars">⭐ Telegram Stars — avtomatik invoice</option>
+          <option value="ton">💎 TON — wallet va memo bilan</option>
+        </select>
+        <div id="paymentHint" class="payment-hint">To'lovdan keyin chekni botga yuboring.</div>
         <p class="hint">O'zingizga olish uchun Telegram username’ingizni kiriting.</p>
         <button class="primary-button" id="checkoutButton" value="default">Buyurtma yaratish</button>
       </form>

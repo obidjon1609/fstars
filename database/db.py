@@ -15,6 +15,10 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "auto_price_enabled": "1",
     "price_markup_percent": "20",
     "rent_ton_wallet": "",
+    "ton_wallet": "",
+    "ton_uzs_rate": "35000",
+    "stars_uzs_rate": "250",
+    "ton_auto_verify": "1",
 }
 
 DEFAULT_PRODUCTS: list[tuple[str, str | None, str, int, int]] = [
@@ -34,6 +38,11 @@ DEFAULT_PRODUCTS: list[tuple[str, str | None, str, int, int]] = [
     ("stars", "stars_100", "100 ⭐ Stars", 27000, 1),
     ("stars", "stars_250", "250 ⭐ Stars", 65000, 1),
     ("stars", "stars_500", "500 ⭐ Stars", 125000, 1),
+    ("smm", "smm_subs_100", "100 Kanal obunachi", 9000, 1),
+    ("smm", "smm_subs_500", "500 Kanal obunachi", 40000, 1),
+    ("smm", "smm_views_1000", "1 000 Post ko‘rish", 5000, 1),
+    ("smm", "smm_react_100", "100 Post reaksiya", 7000, 1),
+    ("smm", "smm_boost_1", "1 Kanal Boost", 18000, 1),
 ]
 
 LEGACY_DEFAULT_BOT_TEXTS: dict[str, str] = {
@@ -330,6 +339,15 @@ class DatabaseManager:
             await conn.execute(
                 "ALTER TABLE users ADD COLUMN register_bonus_paid INTEGER DEFAULT 0"
             )
+        order_cursor = await conn.execute("PRAGMA table_info(orders)")
+        order_cols = {row["name"] for row in await order_cursor.fetchall()}
+        if "payment_tx" not in order_cols:
+            await conn.execute(
+                "ALTER TABLE orders ADD COLUMN payment_tx TEXT NULL"
+            )
+        await conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_payment_tx ON orders(payment_tx) WHERE payment_tx IS NOT NULL"
+        )
 
     async def _seed_defaults(self) -> None:
         conn = self.get_connection()
@@ -360,3 +378,13 @@ class DatabaseManager:
                 "INSERT INTO products (category, api_code, title, price_uzs, is_active) VALUES (?, ?, ?, ?, ?)",
                 DEFAULT_PRODUCTS,
             )
+        else:
+            smm_cursor = await conn.execute(
+                "SELECT COUNT(*) AS cnt FROM products WHERE category = 'smm'"
+            )
+            smm_row = await smm_cursor.fetchone()
+            if smm_row and smm_row["cnt"] == 0:
+                await conn.executemany(
+                    "INSERT INTO products (category, api_code, title, price_uzs, is_active) VALUES (?, ?, ?, ?, ?)",
+                    [p for p in DEFAULT_PRODUCTS if p[0] == "smm"],
+                )
