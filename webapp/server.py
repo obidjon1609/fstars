@@ -54,6 +54,20 @@ def verify_telegram_init_data(init_data: str, bot_token: str) -> dict[str, Any] 
         return None
 
 
+@web.middleware
+async def cors_middleware(
+    request: web.Request, handler: Any
+) -> web.StreamResponse:
+    if request.method == "OPTIONS":
+        resp = web.Response(status=204)
+    else:
+        resp = await handler(request)
+    resp.headers["Access-Control-Allow-Origin"] = "*"
+    resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+    resp.headers["Access-Control-Allow-Headers"] = "Content-Type, X-Telegram-Init-Data"
+    return resp
+
+
 def create_app(
     *,
     config: Config,
@@ -68,7 +82,7 @@ def create_app(
     fragment_service: FragmentService | None = None,
     rent_repo: NftRentRepository | None = None,
 ) -> web.Application:
-    app = web.Application()
+    app = web.Application(middlewares=[cors_middleware])
     frag = fragment_service or FragmentService()
 
     def _auth_user(request: web.Request) -> dict[str, Any] | None:

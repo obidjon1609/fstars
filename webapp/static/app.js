@@ -1,16 +1,22 @@
 (() => {
   const tg = window.Telegram?.WebApp;
   if (tg) { tg.ready(); tg.expand(); }
-  const initData = tg?.initData || "";
+  const hashParams = new URLSearchParams((window.location.hash || "").replace(/^#/, ""));
+  const queryParams = new URLSearchParams(window.location.search || "");
+  const initData = tg?.initData || hashParams.get("tgWebAppData") || "";
+  const apiBase = (queryParams.get("api") || window.FSTARS_API_BASE || "").replace(/\/+$/, "");
   const state = { me: null, products: [], category: "all", fragCat: "all", fragCol: "all", fragItems: [], fragCols: [], fragCounts: {} };
   const $ = (id) => document.getElementById(id);
   const money = (value) => `${Number(value || 0).toLocaleString("uz-UZ")} so'm`;
   const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (ch) => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[ch]));
   const statusText = { pending: "Kutilmoqda", processing: "Jarayonda", completed: "Bajarildi", rejected: "Rad etildi", cancelled: "Bekor qilindi", review: "Tekshiruvda", partial: "Qisman bajarildi", api_failed: "Xatolik" };
   const api = async (path, options = {}) => {
-    const response = await fetch(path, { ...options, headers: { "Content-Type": "application/json", "X-Telegram-Init-Data": initData, ...(options.headers || {}) } });
+    const response = await fetch(`${apiBase}${path}`, { ...options, headers: { "Content-Type": "application/json", "X-Telegram-Init-Data": initData, ...(options.headers || {}) } });
     const body = await response.json().catch(() => ({}));
-    if (!response.ok || body.ok === false) throw new Error(`${response.status}: ${body.error || "So'rov bajarilmadi"}`);
+    if (!response.ok || body.ok === false) {
+      if (response.status === 404 && !apiBase) throw new Error("Backend API ulanmagan (404). WebApp’ni Python server URL orqali oching.");
+      throw new Error(`${response.status}: ${body.error || "So'rov bajarilmadi"}`);
+    }
     return body;
   };
   const toast = (message) => { $("toast").textContent = message; $("toast").classList.add("show"); setTimeout(() => $("toast").classList.remove("show"), 3000); };
