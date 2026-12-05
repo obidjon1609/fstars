@@ -189,6 +189,24 @@
       </div>
     </dialog>
 
+    <dialog id="rentDialog">
+      <div class="dialog-card">
+        <button class="dialog-close" id="closeRentDialog" aria-label="Yopish">×</button>
+        <p class="eyebrow">NFT IJARA</p>
+        <h2 id="rentTitle">NFT</h2>
+        <label for="rentDays">Ijara muddati (kun)</label>
+        <input id="rentDays" type="number" min="1" max="365" value="1" />
+        <button class="primary-button" id="rentCreateBtn" style="margin-top:12px" type="button">Ijara buyurtmasini yaratish</button>
+        <div id="rentPaymentBox" class="hidden">
+          <p class="hint" id="rentPaymentText"></p>
+          <a class="primary-button" id="rentPayLink" href="#" style="display:block;text-align:center;text-decoration:none;margin-top:10px">TON hamyonda to‘lash</a>
+          <label for="rentTx">Tranzaksiya hash yoki tonviewer havolasi</label>
+          <input id="rentTx" type="text" placeholder="TX hash" />
+          <button class="small-button" id="rentSubmitTxBtn" style="width:100%;margin-top:8px" type="button">Tekshiruvga yuborish</button>
+        </div>
+      </div>
+    </dialog>
+
     <script src="/assets/app.js"></script>
   </body>
 </html>

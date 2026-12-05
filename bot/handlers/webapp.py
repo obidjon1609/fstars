@@ -4,6 +4,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import KeyboardButton, Message, PreCheckoutQuery, ReplyKeyboardMarkup, WebAppInfo
 
 from bot.handlers.moderation import submit_receipt_to_admins
+from bot.keyboards.reply import admin_menu_keyboard
 from config import Config
 from database.repositories import OrderRepository
 from services.text_service import TextService
@@ -19,10 +20,14 @@ def _webapp_keyboard(url: str, label: str) -> ReplyKeyboardMarkup:
     )
 
 
+def _webapp_url(config: Config) -> str:
+    return f"{config.webapp_url.strip().rstrip('/')}/app"
+
+
 @router.message(Command("shop", "app"))
 async def open_shop_app(message: Message, config: Config) -> None:
-    if not config.webapp_url:
-        await message.answer("WebApp hali sozlanmagan. WEBAPP_URL qo'shing.")
+    if not config.webapp_url.startswith("https://"):
+        await message.answer("WebApp hali sozlanmagan. HTTPS WEBAPP_URL qo'shing.")
         return
     await message.answer(
         "FStars do'konini oching — katalog, balans va buyurtmalar bir joyda.",
@@ -35,6 +40,11 @@ async def open_admin_app(message: Message, config: Config) -> None:
     if not message.from_user or message.from_user.id not in config.admin_ids:
         await message.answer("Bu bo'lim faqat adminlar uchun.")
         return
+    await message.answer(
+        "⚡ Admin panel — kerakli boshqaruv bo‘limini tanlang:",
+        reply_markup=admin_menu_keyboard(),
+    )
+    return
     if not config.webapp_url:
         await message.answer("WebApp hali sozlanmagan.")
         return

@@ -19,6 +19,8 @@
     fragCols: [],
     fragCounts: {},
     activeTonUid: null,
+    activeRentId: null,
+    activeRentNftId: null,
   };
 
   const $ = (id) => document.getElementById(id);
@@ -134,7 +136,6 @@
     try {
       state.me = (await api("/api/me")).user;
       renderMe();
-      if (state.me?.is_admin) $("adminTab").classList.remove("hidden");
     } catch (e) { toast(`Profil: ${e.message}`); }
   }
 
@@ -173,6 +174,36 @@
       ? state.fragItems.map((item) => `<article class="product"><div>${item.image_url ? `<img src="${esc(item.image_url)}" alt="${esc(item.title)}" style="width:100%;aspect-ratio:1/1;object-fit:cover;border-radius:10px;margin-bottom:8px"/>` : `<div class="product-icon">${item.category === "numbers" ? "📱" : item.category === "usernames" ? "👤" : "💠"}</div>`}<h3>${esc(item.title)}</h3><p class="muted">${esc(item.subtitle)}</p><p class="price">${esc(item.price_label)}</p></div>${item.category === "rent" ? `<button data-rent="${esc(item.id)}">Ijaraga olish</button>` : `<a class="small-button" style="display:block;text-align:center;text-decoration:none" href="${esc(item.url)}" target="_blank" rel="noopener">Fragment’da ochish</a>`}</article>`).join("")
       : `<div class="order"><p class="muted">Fragment NFTlar topilmadi.</p></div>`;
     $("fragCatalog").querySelectorAll("[data-rent]").forEach((b) => (b.onclick = () => { if (tg) tg.sendData(JSON.stringify({ action: "rent", id: b.dataset.rent })); }));
+  }
+
+  function openRentDialog(item) {
+    if (!item || !item.id.startsWith("rent:")) return;
+    state.activeRentNftId = Number(item.id.split(":")[1]);
+    state.activeRentId = null;
+    $("rentTitle").textContent = item.title;
+    $("rentPaymentBox").classList.add("hidden");
+    $("rentTx").value = "";
+    $("rentDialog").showModal();
+  }
+
+  async function createRental() {
+    try {
+      const data = await api("/api/rentals", { method: "POST", body: JSON.stringify({ nft_id: state.activeRentNftId, days: Number($("rentDays").value || 1) }) });
+      state.activeRentId = data.rental.id;
+      $("rentPaymentText").textContent = `${data.payment.amount_ton} TON — comment: ${data.payment.comment}`;
+      $("rentPayLink").href = data.payment.url;
+      $("rentPaymentBox").classList.remove("hidden");
+      toast("Ijara buyurtmasi yaratildi. To‘lovni amalga oshiring.");
+    } catch (e) { toast(e.message); }
+  }
+
+  async function submitRentalPayment() {
+    if (!state.activeRentId) return toast("Avval ijara buyurtmasini yarating");
+    try {
+      await api(`/api/rentals/${state.activeRentId}/payment`, { method: "POST", body: JSON.stringify({ tx: $("rentTx").value.trim() }) });
+      $("rentDialog").close();
+      toast("To‘lov admin tekshiruviga yuborildi");
+    } catch (e) { toast(e.message); }
   }
 
   async function loadFragment() {
@@ -267,6 +298,16 @@
   };
 
   $("closeTonDialog").onclick = () => $("tonDialog").close();
+  $("closeRentDialog").onclick = () => $("rentDialog").close();
+  $("rentCreateBtn").onclick = createRental;
+  $("rentSubmitTxBtn").onclick = submitRentalPayment;
+  document.addEventListener("click", (event) => {
+    const button = event.target.closest?.("[data-rent]");
+    if (!button) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    openRentDialog(state.fragItems.find((item) => item.id === button.dataset.rent));
+  }, true);
   $("tonVerifyBtn").onclick = async () => {
     if (!state.activeTonUid) return;
     try {

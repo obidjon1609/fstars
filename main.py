@@ -9,7 +9,7 @@ from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import FSInputFile, MenuButtonWebApp, WebAppInfo
+from aiogram.types import BotCommand, FSInputFile, MenuButtonWebApp, WebAppInfo
 from bot.handlers import get_main_router
 from bot.keyboards.inline import rent_removal_keyboard
 from bot.ui.custom_emojis import ce
@@ -134,6 +134,15 @@ async def main() -> None:
     bot = Bot(
         token=config.bot_token,
         default=DefaultBotProperties(parse_mode=ParseMode.HTML),
+    )
+    await bot.set_my_commands(
+        [
+            BotCommand(command="start", description="Botni ishga tushirish"),
+            BotCommand(command="shop", description="FStars WebApp do‘koni"),
+            BotCommand(command="app", description="FStars Mini App"),
+            BotCommand(command="orders", description="Buyurtmalarim"),
+            BotCommand(command="help", description="Yordam"),
+        ]
     )
     web_runner = None
     web_runner = await start_server(

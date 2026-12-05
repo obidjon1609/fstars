@@ -23,7 +23,7 @@ from database.repositories import (
 from services.fragment_service import FragmentItem, FragmentService
 from services.order_service import OrderService
 from services.referral_service import ReferralService
-from services.rent_utils import format_ton
+from services.rent_utils import format_ton, is_valid_tx_reference
 from services.text_service import TextService
 from services.ton_service import (
     TonService,
@@ -113,7 +113,7 @@ def create_app(
         return resp
 
     async def fragment_page_handler(_request: web.Request) -> web.Response:
-        return web.FileResponse(WEBAPP_DIR / "index.html")
+        return await index_handler(_request)
 
     async def health_handler(_request: web.Request) -> web.Response:
         return web.json_response({"ok": True})
@@ -510,6 +510,68 @@ def create_app(
         cols = await frag.get_collections()
         return web.json_response({"ok": True, "collections": cols})
 
+    async def create_rental_handler(request: web.Request) -> web.Response:
+        tg_user = _auth_user(request)
+        if not tg_user or rent_repo is None:
+            return web.json_response({"ok": False, "error": "Ijara mavjud emas"}, status=401)
+        body = await request.json()
+        try:
+            nft_id = int(body.get("nft_id", 0))
+            days = int(body.get("days", 1))
+        except (TypeError, ValueError):
+            return web.json_response({"ok": False, "error": "NFT yoki muddat noto'g'ri"}, status=400)
+        if not 1 <= days <= 365:
+            return web.json_response({"ok": False, "error": "Muddat 1–365 kun bo'lishi kerak"}, status=400)
+        wallet = (
+            text_service.get_setting("rent_ton_wallet")
+            or text_service.get_setting("ton_wallet")
+            or ""
+        ).strip()
+        nft = await rent_repo.get_nft(nft_id)
+        if not nft or not int(nft["is_active"]):
+            return web.json_response({"ok": False, "error": "NFT hozir mavjud emas"}, status=404)
+        amount_nano = int(nft["daily_price_nano"]) * days
+        rental = await rent_repo.create_rental(
+            rental_uid=OrderService.generate_order_uid(),
+            user_id=int(tg_user["id"]),
+            nft_id=nft_id,
+            duration_days=days,
+            amount_nano=amount_nano,
+            wallet_address=wallet,
+        )
+        if not rental:
+            return web.json_response({"ok": False, "error": "NFT band yoki sizda yakunlanmagan ijara bor"}, status=409)
+        comment = str(rental["rental_uid"])
+        return web.json_response({
+            "ok": True,
+            "rental": rental,
+            "payment": {
+                "wallet": wallet,
+                "comment": comment,
+                "amount_ton": format_ton(amount_nano),
+                "url": build_ton_transfer_link(wallet, amount_nano, comment),
+            },
+        })
+
+    async def submit_rental_payment_handler(request: web.Request) -> web.Response:
+        tg_user = _auth_user(request)
+        if not tg_user or rent_repo is None:
+            return web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+        body = await request.json()
+        tx = str(body.get("tx", "")).strip()
+        if not is_valid_tx_reference(tx):
+            return web.json_response({"ok": False, "error": "TON tranzaksiya havolasi yoki hash noto'g'ri"}, status=400)
+        try:
+            rental_id = int(request.match_info["id"])
+        except ValueError:
+            return web.json_response({"ok": False, "error": "Ijara topilmadi"}, status=404)
+        rental = await rent_repo.get_rental(rental_id)
+        if not rental or int(rental["user_id"]) != int(tg_user["id"]):
+            return web.json_response({"ok": False, "error": "Ijara topilmadi"}, status=404)
+        if not await rent_repo.submit_payment_tx(rental_id, int(tg_user["id"]), tx):
+            return web.json_response({"ok": False, "error": "Ijara holati o'zgargan yoki tranzaksiya ishlatilgan"}, status=409)
+        return web.json_response({"ok": True, "status": "awaiting_review"})
+
     app.router.add_get("/", index_handler)
     app.router.add_get("/app", index_handler)
     app.router.add_get("/webapp", fragment_page_handler)
@@ -531,6 +593,8 @@ def create_app(
     app.router.add_post("/api/admin/settings", admin_settings_handler)
     app.router.add_get("/api/fragment/nfts", fragment_nfts_handler)
     app.router.add_get("/api/fragment/collections", fragment_collections_handler)
+    app.router.add_post("/api/rentals", create_rental_handler)
+    app.router.add_post("/api/rentals/{id}/payment", submit_rental_payment_handler)
     if STATIC_DIR.exists():
         app.router.add_static("/assets", STATIC_DIR)
     return app
