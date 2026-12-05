@@ -182,6 +182,31 @@ def admin_hub_keyboard() -> InlineKeyboardMarkup:
     )
 
 
+def webapp_inline_keyboard(webapp_url: str) -> InlineKeyboardMarkup:
+    clean = webapp_url.rstrip("/")
+    app_url = f"{clean}/app" if not clean.endswith("/app") else clean
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                _build_inline_button(
+                    text="Web-Ilovani ochish (FStars)",
+                    web_app=WebAppInfo(url=app_url),
+                    style="primary",
+                    icon_custom_emoji_id=ce_id("rocket"),
+                )
+            ],
+            [
+                _build_inline_button(
+                    text="Fragment NFT Katalog",
+                    callback_data="fragment_catalog:all",
+                    style="success",
+                    icon_custom_emoji_id=ce_id("diamond"),
+                )
+            ],
+        ]
+    )
+
+
 def moderation_keyboard(order_uid: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[

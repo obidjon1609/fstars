@@ -37,8 +37,13 @@ def load_config() -> Config:
         webapp_port = int(os.getenv("PORT", os.getenv("WEBAPP_PORT", "8080")))
     except ValueError:
         webapp_port = 8080
-    webapp_url = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
-    ton_api_url = os.getenv("TON_API_URL", "https://tonapi.io/v2").strip().rstrip("/")
+    webapp_url = os.getenv("WEBAPP_URL", "").strip().strip('"').strip("'").rstrip("/")
+    if webapp_url and not webapp_url.startswith(("http://", "https://")):
+        webapp_url = f"https://{webapp_url}"
+    ton_api_url = (
+        os.getenv("TON_API_URL", "https://tonapi.io/v2").strip().rstrip("/")
+        or "https://tonapi.io/v2"
+    )
     ton_api_key = os.getenv("TON_API_KEY", "").strip()
     return Config(
         bot_token=bot_token,

@@ -1,8 +1,9 @@
 from aiogram import Router
-from aiogram.filters import CommandStart
+from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.types import Message
 from bot.filters import DynamicButtonFilter
+from bot.keyboards.inline import webapp_inline_keyboard
 from bot.keyboards.reply import admin_menu_keyboard, main_menu_keyboard
 from bot.ui.custom_emojis import EFFECT_CELEBRATION, ce
 from bot.ui.rich_views import build_welcome_rich_message, send_rich_or_fallback
@@ -19,6 +20,7 @@ router = Router()
 async def handle_start(
     message: Message,
     state: FSMContext,
+    config: Config,
     user_repo: UserRepository,
     text_service: TextService,
 ) -> None:
@@ -54,6 +56,28 @@ async def handle_start(
         fallback_html=welcome,
         reply_markup=main_menu_keyboard(text_service),
         message_effect_id=EFFECT_CELEBRATION,
+    )
+    if config.webapp_url.startswith("https://"):
+        await safe_answer(
+            message,
+            f"{ce('rocket')} <b>Yangi FStars Web-Ilova tayyor!</b>\n"
+            "Do‘kon, Fragment NFTlar, SMM xizmatlar, Stars va TON to‘lovlari bitta ilovada:",
+            reply_markup=webapp_inline_keyboard(config.webapp_url),
+        )
+
+
+@router.message(Command("app"))
+async def handle_open_webapp(message: Message, config: Config) -> None:
+    if not config.webapp_url.startswith("https://"):
+        await safe_answer(
+            message,
+            f"{ce('warning')} <code>WEBAPP_URL</code> sozlanmagan (HTTPS manzil kerak).",
+        )
+        return
+    await safe_answer(
+        message,
+        f"{ce('rocket')} <b>FStars Web-Ilova</b>\n\nQuyidagi tugma orqali yangi Mini App’ni oching:",
+        reply_markup=webapp_inline_keyboard(config.webapp_url),
     )
 
 

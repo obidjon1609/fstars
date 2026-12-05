@@ -106,8 +106,11 @@ def create_app(
     async def index_handler(_request: web.Request) -> web.Response:
         target = STATIC_DIR / "index.html"
         if target.exists():
-            return web.FileResponse(target)
-        return web.FileResponse(WEBAPP_DIR / "index.html")
+            resp = web.FileResponse(target)
+        else:
+            resp = web.FileResponse(WEBAPP_DIR / "index.html")
+        resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+        return resp
 
     async def fragment_page_handler(_request: web.Request) -> web.Response:
         return web.FileResponse(WEBAPP_DIR / "index.html")
@@ -508,6 +511,7 @@ def create_app(
         return web.json_response({"ok": True, "collections": cols})
 
     app.router.add_get("/", index_handler)
+    app.router.add_get("/app", index_handler)
     app.router.add_get("/webapp", fragment_page_handler)
     app.router.add_get("/fragment", fragment_page_handler)
     app.router.add_get("/api/health", health_handler)

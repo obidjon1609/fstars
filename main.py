@@ -126,7 +126,10 @@ async def main() -> None:
     )
     pricing_service = PricingService(gifter_service, text_service)
     fragment_service = FragmentService()
-    ton_service = TonService()
+    ton_service = TonService(
+        ton_api_url=config.ton_api_url,
+        ton_api_key=config.ton_api_key,
+    )
 
     bot = Bot(
         token=config.bot_token,
@@ -150,11 +153,11 @@ async def main() -> None:
         ),
         config,
     )
-    if config.webapp_url:
+    if config.webapp_url.startswith("https://"):
         try:
             await bot.set_chat_menu_button(
                 menu_button=MenuButtonWebApp(
-                    text="Shop", web_app=WebAppInfo(url=config.webapp_url)
+                    text="Web-Ilova", web_app=WebAppInfo(url=f"{config.webapp_url}/app")
                 )
             )
         except Exception as exc:
