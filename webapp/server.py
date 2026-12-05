@@ -25,6 +25,12 @@ from services.order_service import OrderService
 from services.referral_service import ReferralService
 from services.rent_utils import format_ton
 from services.text_service import TextService
+from services.ton_service import (
+    TonService,
+    build_ton_transfer_link,
+    uzs_to_nano_ton,
+    uzs_to_stars,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -84,9 +90,11 @@ def create_app(
     referral_service: ReferralService,
     fragment_service: FragmentService | None = None,
     rent_repo: NftRentRepository | None = None,
+    ton_service: TonService | None = None,
 ) -> web.Application:
     app = web.Application(middlewares=[cors_middleware])
     frag = fragment_service or FragmentService()
+    ton = ton_service or TonService()
 
     def _auth_user(request: web.Request) -> dict[str, Any] | None:
         init_data = request.headers.get("X-Telegram-Init-Data", "")
@@ -129,8 +137,25 @@ def create_app(
         )
 
     async def catalog_handler(_request: web.Request) -> web.Response:
-        products = await product_repo.get_active_catalog()
-        return web.json_response({"ok": True, "products": products})
+        products: list[dict[str, Any]] = []
+        for cat in ("gift", "premium", "stars", "smm"):
+            products.extend(await product_repo.get_by_category(cat, active_only=True))
+        return web.json_response(
+            {
+                "ok": True,
+                "products": products,
+                "settings": {
+                    "post_star_price_uzs": text_service.get_int_setting("post_star_price_uzs", 250),
+                    "min_post_stars": text_service.get_int_setting("min_post_stars", 1),
+                    "stars_uzs_rate": text_service.get_int_setting("stars_uzs_rate", 250),
+                    "ton_uzs_rate": text_service.get_int_setting("ton_uzs_rate", 35000),
+                    "card_number": text_service.get_setting("card_number"),
+                    "card_holder": text_service.get_setting("card_holder"),
+                    "ton_wallet": text_service.get_setting("ton_wallet")
+                    or text_service.get_setting("rent_ton_wallet"),
+                },
+            }
+        )
 
     async def orders_list_handler(request: web.Request) -> web.Response:
         tg_user = _auth_user(request)
@@ -143,67 +168,156 @@ def create_app(
         tg_user = _auth_user(request)
         if not tg_user:
             return web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+        uid = int(tg_user["id"])
         body = await request.json()
-        product_id = int(body.get("product_id", 0))
-        target = str(body.get("target", "")).strip()
-        product = await product_repo.get_by_id(product_id)
-        if not product or not int(product["is_active"]):
-            return web.json_response({"ok": False, "error": "Mahsulot topilmadi"}, status=404)
-        if not target:
-            return web.json_response({"ok": False, "error": "Manzilni kiriting"}, status=400)
-        order_uid = OrderService.generate_order_uid()
-        payment_method = str(body.get("payment_method", "p2p_card")).strip()
-        if payment_method not in {"p2p_card", "telegram_stars", "ton"}:
+        order_type = str(body.get("order_type") or "").strip()
+        payment_method = str(body.get("payment_method") or "p2p_card").strip()
+        if payment_method == "telegram_stars":
+            payment_method = "stars"
+        if payment_method not in {"p2p_card", "balance", "stars", "ton"}:
             return web.json_response({"ok": False, "error": "To'lov usuli noto'g'ri"}, status=400)
+
+        quantity = 1
+        target = str(body.get("target", "")).strip()
+        if order_type == "post_stars":
+            quantity = int(body.get("quantity", 0))
+            min_stars = text_service.get_int_setting("min_post_stars", 1)
+            if quantity < min_stars or quantity > 1_000_000:
+                return web.json_response({"ok": False, "error": "Stars miqdori noto‘g‘ri"}, status=400)
+            if not target.startswith("http"):
+                return web.json_response({"ok": False, "error": "Post havolasi noto‘g‘ri"}, status=400)
+            amount_uzs = quantity * text_service.get_int_setting("post_star_price_uzs", 250)
+        elif order_type == "topup":
+            amount_uzs = int(body.get("amount_uzs", 0))
+            if amount_uzs < 1000 or amount_uzs > 1_000_000_000:
+                return web.json_response({"ok": False, "error": "Minimal summa 1 000 so‘m"}, status=400)
+            target = "balance"
+            if payment_method == "balance":
+                payment_method = "p2p_card"
+        else:
+            product_id = int(body.get("product_id", 0))
+            product = await product_repo.get_by_id(product_id)
+            if not product or not int(product["is_active"]):
+                return web.json_response({"ok": False, "error": "Mahsulot topilmadi"}, status=404)
+            if not target:
+                return web.json_response({"ok": False, "error": "Manzilni kiriting"}, status=400)
+            order_type = str(product["category"])
+            amount_uzs = int(product["price_uzs"])
+
+        order_uid = OrderService.generate_order_uid()
         order = await order_repo.create_order(
             order_uid=order_uid,
-            user_id=int(tg_user["id"]),
-            order_type=str(product["category"]),
+            user_id=uid,
+            order_type=order_type,
             target=target,
-            quantity=1,
-            amount_uzs=int(product["price_uzs"]),
+            quantity=quantity,
+            amount_uzs=amount_uzs,
             payment_method=payment_method,
             status="pending",
         )
-        payment: dict[str, Any] = {
-            "method": payment_method,
-            "card_number": text_service.get_setting("card_number"),
-            "card_holder": text_service.get_setting("card_holder"),
-        }
-        if payment_method == "telegram_stars":
-            stars_rate = max(1, text_service.get_int_setting("stars_uzs_rate", 250))
-            stars_amount = max(1, round(int(product["price_uzs"]) / stars_rate))
-            try:
-                invoice = await bot.send_invoice(
-                    chat_id=int(tg_user["id"]),
-                    title=str(product["title"])[:32],
-                    description=f"FStars buyurtma {order_uid}"[:255],
-                    payload=f"fstars:{order_uid}",
-                    currency="XTR",
-                    prices=[LabeledPrice(label=str(product["title"])[:32], amount=stars_amount)],
+
+        if payment_method == "balance":
+            paid = await user_repo.pay_order_from_balance(order_uid, uid, amount_uzs)
+            if not paid:
+                await order_repo.update_status(order_uid, "cancelled")
+                return web.json_response(
+                    {"ok": False, "error": "Balansingizda mablag‘ yetarli emas"}, status=400
                 )
-                payment.update({"stars": stars_amount, "invoice_message_id": invoice.message_id})
-            except Exception as exc:
-                logger.exception("Could not send Telegram Stars invoice")
-                await order_repo.update_status(order_uid, "payment_error")
-                return web.json_response({"ok": False, "error": "Stars invoice yuborilmadi"}, status=502)
-        elif payment_method == "ton":
-            rate = max(1, text_service.get_int_setting("ton_uzs_rate", 35000))
-            amount_ton = int(product["price_uzs"]) / rate
-            payment.update({
-                "wallet": text_service.get_setting("ton_wallet"),
-                "amount_ton": round(amount_ton, 6),
-                "memo": order_uid,
-                "network": "TON",
-                "auto_verify": text_service.get_setting("ton_auto_verify", "1") == "1",
-            })
+            if order_type == "post_stars":
+                await order_service.execute_post_stars_order(bot, order)
+            order = await order_repo.get_by_uid(order_uid) or order
+            return web.json_response({"ok": True, "order": order, "paid": True})
+
+        if payment_method == "stars":
+            rate = text_service.get_int_setting("stars_uzs_rate", 250)
+            stars_amount = uzs_to_stars(amount_uzs, rate)
+            invoice_link = await bot.create_invoice_link(
+                title=f"Buyurtma {order_uid}",
+                description=f"{order_type} | {amount_uzs:,} so‘m",
+                payload=f"order:{order_uid}",
+                provider_token="",
+                currency="XTR",
+                prices=[LabeledPrice(label="Telegram Stars", amount=stars_amount)],
+            )
+            return web.json_response(
+                {"ok": True, "order": order, "stars_amount": stars_amount, "invoice_link": invoice_link}
+            )
+
+        if payment_method == "ton":
+            wallet = (
+                text_service.get_setting("ton_wallet")
+                or text_service.get_setting("rent_ton_wallet")
+                or ""
+            ).strip()
+            if not wallet:
+                return web.json_response({"ok": False, "error": "TON hamyon sozlanmagan"}, status=400)
+            ton_rate = text_service.get_int_setting("ton_uzs_rate", 35000)
+            amount_nano = uzs_to_nano_ton(amount_uzs, ton_rate)
+            ton_url = build_ton_transfer_link(wallet, amount_nano, order_uid)
+            return web.json_response(
+                {
+                    "ok": True,
+                    "order": order,
+                    "ton": {
+                        "wallet": wallet,
+                        "amount_nano": amount_nano,
+                        "amount_ton": format_ton(amount_nano),
+                        "comment": order_uid,
+                        "url": ton_url,
+                    },
+                }
+            )
+
         return web.json_response(
             {
                 "ok": True,
                 "order": order,
-                "payment": payment,
+                "payment": {
+                    "method": "p2p_card",
+                    "card_number": text_service.get_setting("card_number"),
+                    "card_holder": text_service.get_setting("card_holder"),
+                },
             }
         )
+
+    async def verify_ton_order_handler(request: web.Request) -> web.Response:
+        tg_user = _auth_user(request)
+        if not tg_user:
+            return web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+        uid = int(tg_user["id"])
+        order_uid = request.match_info["uid"]
+        order = await order_repo.get_by_uid(order_uid)
+        if not order or int(order["user_id"]) != uid:
+            return web.json_response({"ok": False, "error": "Buyurtma topilmadi"}, status=404)
+        if order["status"] != "pending":
+            return web.json_response({"ok": True, "paid": True, "order": order})
+        wallet = (
+            text_service.get_setting("ton_wallet")
+            or text_service.get_setting("rent_ton_wallet")
+            or ""
+        ).strip()
+        if not wallet:
+            return web.json_response({"ok": False, "error": "TON hamyon sozlanmagan"}, status=400)
+        ton_rate = text_service.get_int_setting("ton_uzs_rate", 35000)
+        amount_nano = uzs_to_nano_ton(int(order["amount_uzs"]), ton_rate)
+        tx_hash = await ton.find_matching_payment(wallet, amount_nano, order_uid)
+        if not tx_hash:
+            return web.json_response(
+                {"ok": False, "error": "Tranzaksiya hali tarmoqda ko‘rinmadi"}
+            )
+        new_status = "completed" if order["order_type"] == "topup" else "processing"
+        ok = await order_repo.mark_paid_external(order_uid, "ton", tx_hash, new_status=new_status)
+        if not ok:
+            return web.json_response({"ok": False, "error": "Tranzaksiya allaqachon ishlatilgan"}, status=409)
+        if order["order_type"] == "topup":
+            await user_repo.credit_balance(uid, float(order["amount_uzs"]))
+            await referral_service.award_bonus_for_order(bot, uid, int(order["amount_uzs"]))
+        else:
+            await user_repo.add_total_spent(uid, float(order["amount_uzs"]))
+            if order["order_type"] == "post_stars":
+                await order_service.execute_post_stars_order(bot, order)
+        updated = await order_repo.get_by_uid(order_uid) or order
+        return web.json_response({"ok": True, "paid": True, "order": updated})
 
     async def cancel_order_handler(request: web.Request) -> web.Response:
         tg_user = _auth_user(request)
@@ -401,6 +515,7 @@ def create_app(
     app.router.add_get("/api/catalog", catalog_handler)
     app.router.add_get("/api/orders", orders_list_handler)
     app.router.add_post("/api/orders", create_order_handler)
+    app.router.add_post("/api/orders/{uid}/verify-ton", verify_ton_order_handler)
     app.router.add_post("/api/orders/{uid}/cancel", cancel_order_handler)
     app.router.add_post("/api/orders/{uid}/ton-verify", ton_verify_handler)
     app.router.add_get("/api/admin/overview", admin_overview_handler)

@@ -15,6 +15,7 @@ from config import Config
 from database.repositories import OrderRepository, UserRepository
 from services.order_service import OrderService
 from services.text_service import TextService
+from services.ton_service import uzs_to_stars
 
 
 router = Router()
@@ -141,11 +142,24 @@ async def process_post_stars_amount(
         card_number=card_number,
         card_holder=card_holder,
     )
+    stars_amount = uzs_to_stars(
+        amount_uzs, text_service.get_int_setting("stars_uzs_rate", 250)
+    )
+    show_ton_btn = bool(
+        text_service.get_setting("ton_wallet")
+        or text_service.get_setting("rent_ton_wallet")
+    )
     await send_rich_or_fallback(
         message,
         rich_inv,
         fallback_html=invoice,
-        reply_markup=payment_keyboard(order_uid, card_number, show_balance_btn),
+        reply_markup=payment_keyboard(
+            order_uid,
+            card_number,
+            show_balance_btn,
+            stars_amount=stars_amount,
+            show_ton_btn=show_ton_btn,
+        ),
     )
 
 

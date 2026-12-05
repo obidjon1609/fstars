@@ -10,6 +10,7 @@ from bot.handlers import get_main_router
 from bot.keyboards.inline import (
     admin_cms_item_keyboard,
     admin_cms_list_keyboard,
+    admin_hub_keyboard,
     admin_pricing_menu_keyboard,
     admin_product_item_keyboard,
     admin_products_manage_keyboard,
@@ -28,6 +29,7 @@ from bot.keyboards.inline import (
     rent_payment_keyboard,
     rent_payment_review_keyboard,
     rent_removal_keyboard,
+    ton_payment_keyboard,
 )
 from bot.keyboards.reply import (
     admin_menu_keyboard,
@@ -80,6 +82,7 @@ from services.rent_utils import (
     parse_ton_amount,
 )
 from services.text_service import TextService
+from services.ton_service import build_ton_transfer_link, uzs_to_nano_ton, uzs_to_stars
 
 
 class FakeGifterService:
@@ -456,6 +459,13 @@ class BugfixAndUiTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(len(usernames), 1)
                 self.assertEqual(usernames[0].title, "@fstars")
                 self.assertEqual(usernames[0].price_ton, 1500.0)
+
+                self.assertEqual(uzs_to_stars(2500, 250), 10)
+                self.assertGreater(uzs_to_nano_ton(35000, 35000), 0)
+                self.assertIn("ton://transfer/", build_ton_transfer_link("0:" + "a" * 64, 1000000, "ORD-1"))
+                self.assertTrue(admin_hub_keyboard().inline_keyboard)
+                self.assertTrue(ton_payment_keyboard("ORD-1", "ton://transfer/x").inline_keyboard)
+                self.assertTrue(payment_keyboard("ORD-1", "8600", True, stars_amount=10, show_ton_btn=True).inline_keyboard)
             finally:
                 await db.close()
 

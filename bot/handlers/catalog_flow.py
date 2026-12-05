@@ -1,5 +1,6 @@
 import re
 from aiogram import Bot, F, Router
+from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.types import Message
 from bot.filters import DynamicButtonFilter
@@ -19,6 +20,7 @@ from database.db import LEGACY_DEFAULT_BOT_TEXTS
 from database.repositories import OrderRepository, ProductRepository, UserRepository
 from services.order_service import OrderService
 from services.text_service import TextService
+from services.ton_service import uzs_to_stars
 
 
 router = Router()
@@ -71,6 +73,18 @@ async def open_premium_catalog(
 ) -> None:
     await _open_catalog(
         message, state, "premium", "catalog_choose_premium", product_repo, text_service
+    )
+
+
+@router.message(Command("smm"))
+async def open_smm_catalog(
+    message: Message,
+    state: FSMContext,
+    product_repo: ProductRepository,
+    text_service: TextService,
+) -> None:
+    await _open_catalog(
+        message, state, "smm", "catalog_choose_stars", product_repo, text_service
     )
 
 
@@ -190,11 +204,24 @@ async def process_target_input(
         card_number=card_number,
         card_holder=card_holder,
     )
+    stars_amount = uzs_to_stars(
+        amount_uzs, text_service.get_int_setting("stars_uzs_rate", 250)
+    )
+    show_ton_btn = bool(
+        text_service.get_setting("ton_wallet")
+        or text_service.get_setting("rent_ton_wallet")
+    )
     await send_rich_or_fallback(
         message,
         rich_inv,
         fallback_html=invoice,
-        reply_markup=payment_keyboard(order_uid, card_number, show_balance_btn),
+        reply_markup=payment_keyboard(
+            order_uid,
+            card_number,
+            show_balance_btn,
+            stars_amount=stars_amount,
+            show_ton_btn=show_ton_btn,
+        ),
     )
 
 

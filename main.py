@@ -32,6 +32,7 @@ from services import (
     PricingService,
     ReferralService,
     TextService,
+    TonService,
 )
 from webapp.server import create_app, start_server, stop_server
 
@@ -125,6 +126,7 @@ async def main() -> None:
     )
     pricing_service = PricingService(gifter_service, text_service)
     fragment_service = FragmentService()
+    ton_service = TonService()
 
     bot = Bot(
         token=config.bot_token,
@@ -144,6 +146,7 @@ async def main() -> None:
             referral_service=referral_service,
             fragment_service=fragment_service,
             rent_repo=rent_repo,
+            ton_service=ton_service,
         ),
         config,
     )
@@ -172,6 +175,7 @@ async def main() -> None:
             "text_service": text_service,
             "gifter_service": gifter_service,
             "fragment_service": fragment_service,
+            "ton_service": ton_service,
             "referral_service": referral_service,
             "order_service": order_service,
             "pricing_service": pricing_service,
@@ -195,6 +199,7 @@ async def main() -> None:
         )
         await order_service.close()
         await fragment_service.close()
+        await ton_service.close()
         await gifter_service.close()
         await stop_server(web_runner)
         await db.close()

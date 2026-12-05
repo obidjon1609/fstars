@@ -31,7 +31,11 @@ def _build_inline_button(
 
 
 def payment_keyboard(
-    order_uid: str, card_number: str, show_balance_btn: bool
+    order_uid: str,
+    card_number: str,
+    show_balance_btn: bool,
+    stars_amount: int = 0,
+    show_ton_btn: bool = False,
 ) -> InlineKeyboardMarkup:
     clean_card = card_number.replace(" ", "")
     rows: list[list[InlineKeyboardButton]] = [
@@ -44,6 +48,27 @@ def payment_keyboard(
             )
         ]
     ]
+    pay_row: list[InlineKeyboardButton] = []
+    if stars_amount > 0:
+        pay_row.append(
+            _build_inline_button(
+                text=f"Stars ({stars_amount} ⭐)",
+                callback_data=f"pay_stars:{order_uid}",
+                style="primary",
+                icon_custom_emoji_id=ce_id("star"),
+            )
+        )
+    if show_ton_btn:
+        pay_row.append(
+            _build_inline_button(
+                text="TON (Gram)",
+                callback_data=f"pay_ton:{order_uid}",
+                style="primary",
+                icon_custom_emoji_id=ce_id("diamond"),
+            )
+        )
+    if pay_row:
+        rows.append(pay_row)
     if show_balance_btn:
         rows.append(
             [
@@ -66,6 +91,95 @@ def payment_keyboard(
         ]
     )
     return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def ton_payment_keyboard(order_uid: str, ton_url: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                _build_inline_button(
+                    text="TON Hamyonda to‘lash",
+                    url=ton_url,
+                    style="primary",
+                    icon_custom_emoji_id=ce_id("diamond"),
+                )
+            ],
+            [
+                _build_inline_button(
+                    text="To‘lovni avto-tekshirish",
+                    callback_data=f"verify_ton:{order_uid}",
+                    style="success",
+                    icon_custom_emoji_id=ce_id("refresh"),
+                )
+            ],
+            [
+                _build_inline_button(
+                    text="Orqaga",
+                    callback_data=f"back_invoice:{order_uid}",
+                    icon_custom_emoji_id=ce_id("home"),
+                ),
+                _build_inline_button(
+                    text="Bekor qilish",
+                    callback_data=f"cancel_order:{order_uid}",
+                    style="danger",
+                    icon_custom_emoji_id=ce_id("cross"),
+                ),
+            ],
+        ]
+    )
+
+
+def admin_hub_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                _build_inline_button(
+                    text="CMS (Matn/Tugma)",
+                    callback_data="adm_nav:cms",
+                    style="primary",
+                    icon_custom_emoji_id=ce_id("memo"),
+                ),
+                _build_inline_button(
+                    text="Tarif & Mahsulotlar",
+                    callback_data="adm_nav:pricing",
+                    style="primary",
+                    icon_custom_emoji_id=ce_id("money"),
+                ),
+            ],
+            [
+                _build_inline_button(
+                    text="Referal",
+                    callback_data="adm_nav:referral",
+                    icon_custom_emoji_id=ce_id("handshake"),
+                ),
+                _build_inline_button(
+                    text="To‘lov & Sozlamalar",
+                    callback_data="adm_nav:settings",
+                    icon_custom_emoji_id=ce_id("card"),
+                ),
+            ],
+            [
+                _build_inline_button(
+                    text="Statistika & Backup",
+                    callback_data="adm_nav:stats",
+                    icon_custom_emoji_id=ce_id("chart"),
+                ),
+                _build_inline_button(
+                    text="NFT Ijara Admin",
+                    callback_data="rentadmin_back",
+                    icon_custom_emoji_id=ce_id("diamond"),
+                ),
+            ],
+            [
+                _build_inline_button(
+                    text="Jonli Admin Vidjet",
+                    callback_data="open_widget:admin_stats",
+                    style="success",
+                    icon_custom_emoji_id=ce_id("laptop"),
+                )
+            ],
+        ]
+    )
 
 
 def moderation_keyboard(order_uid: str) -> InlineKeyboardMarkup:
@@ -144,6 +258,15 @@ def admin_cms_list_keyboard(texts: list[dict[str, Any]]) -> InlineKeyboardMarkup
                 )
             ]
         )
+    rows.append(
+        [
+            _build_inline_button(
+                text="Admin Panel",
+                callback_data="adm_nav:hub",
+                icon_custom_emoji_id=ce_id("home"),
+            )
+        ]
+    )
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -217,9 +340,21 @@ def admin_pricing_menu_keyboard(
             ],
             [
                 _build_inline_button(
-                    text="Hisobga Stars boshqaruvi",
+                    text="Hisobga Stars",
                     callback_data="prod_cat:stars",
                     icon_custom_emoji_id=ce_id("stars"),
+                ),
+                _build_inline_button(
+                    text="SMM xizmatlar",
+                    callback_data="prod_cat:smm",
+                    icon_custom_emoji_id=ce_id("chart_up"),
+                ),
+            ],
+            [
+                _build_inline_button(
+                    text="Admin Panel",
+                    callback_data="adm_nav:hub",
+                    icon_custom_emoji_id=ce_id("home"),
                 )
             ],
         ]
@@ -333,6 +468,13 @@ def admin_referral_keyboard(
                     icon_custom_emoji_id=ce_id("edit"),
                 )
             ],
+            [
+                _build_inline_button(
+                    text="Admin Panel",
+                    callback_data="adm_nav:hub",
+                    icon_custom_emoji_id=ce_id("home"),
+                )
+            ],
         ]
     )
 
@@ -375,6 +517,31 @@ def admin_settings_keyboard() -> InlineKeyboardMarkup:
                     callback_data="set_edit:rent_ton_wallet",
                     style="primary",
                     icon_custom_emoji_id=ce_id("diamond"),
+                ),
+                _build_inline_button(
+                    text="Asosiy TON hamyon",
+                    callback_data="set_edit:ton_wallet",
+                    style="primary",
+                    icon_custom_emoji_id=ce_id("coin"),
+                ),
+            ],
+            [
+                _build_inline_button(
+                    text="Stars kursi (UZS)",
+                    callback_data="set_edit:stars_uzs_rate",
+                    icon_custom_emoji_id=ce_id("star"),
+                ),
+                _build_inline_button(
+                    text="TON kursi (UZS)",
+                    callback_data="set_edit:ton_uzs_rate",
+                    icon_custom_emoji_id=ce_id("chart_up"),
+                ),
+            ],
+            [
+                _build_inline_button(
+                    text="Admin Panel",
+                    callback_data="adm_nav:hub",
+                    icon_custom_emoji_id=ce_id("home"),
                 )
             ],
         ]
@@ -397,7 +564,14 @@ def admin_stats_keyboard() -> InlineKeyboardMarkup:
                     style="success",
                     icon_custom_emoji_id=ce_id("chart"),
                 ),
-            ]
+            ],
+            [
+                _build_inline_button(
+                    text="Admin Panel",
+                    callback_data="adm_nav:hub",
+                    icon_custom_emoji_id=ce_id("home"),
+                )
+            ],
         ]
     )
 
@@ -514,6 +688,13 @@ def rent_admin_menu_keyboard() -> InlineKeyboardMarkup:
                     callback_data="rentadmin_sync_api",
                     icon_custom_emoji_id=ce_id("refresh"),
                 ),
+            ],
+            [
+                _build_inline_button(
+                    text="Admin Panel",
+                    callback_data="adm_nav:hub",
+                    icon_custom_emoji_id=ce_id("home"),
+                )
             ],
         ]
     )

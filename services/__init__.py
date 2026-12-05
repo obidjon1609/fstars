@@ -11,6 +11,7 @@ from services.rent_utils import (
     parse_ton_amount,
 )
 from services.text_service import TextService
+from services.ton_service import TonService
 
 __all__ = [
     "TextService",
@@ -19,6 +20,7 @@ __all__ = [
     "OrderService",
     "PricingService",
     "ReferralService",
+    "TonService",
     "format_ton",
     "is_valid_tc_link",
     "is_valid_ton_address",

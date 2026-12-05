@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>FStars Shop</title>
+    <title>FStars Flow</title>
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <link rel="stylesheet" href="/assets/styles.css" />
   </head>
@@ -11,31 +11,60 @@
     <main class="shell">
       <header class="topbar">
         <div>
-          <p class="eyebrow">FSTARS SHOP</p>
+          <p class="eyebrow">FSTARS FLOW · MINI APP</p>
           <h1 id="greeting">Salom!</h1>
         </div>
-        <button class="avatar" id="profileButton" aria-label="Profil">👤</button>
+        <button class="avatar" id="profileButton" aria-label="Profil">✨</button>
       </header>
 
       <section class="balance-card">
         <div>
-          <span class="muted">Balansingiz</span>
+          <span class="muted">Ichki balansingiz</span>
           <strong id="balance">0 so'm</strong>
         </div>
-        <button class="small-button" data-view="orders">Buyurtmalar</button>
+        <div class="balance-actions">
+          <button class="small-button accent" data-view="topup">+ To‘ldirish</button>
+          <button class="small-button" data-view="orders">Buyurtmalar</button>
+        </div>
       </section>
 
       <nav class="tabs" aria-label="Bo'limlar">
-        <button class="tab active" data-view="shop">Do'kon</button>
-        <button class="tab" data-view="fragment">Fragment NFT</button>
-        <button class="tab" data-view="orders">Buyurtmalar</button>
-        <button class="tab hidden" id="adminTab" data-view="admin">Admin</button>
+        <button class="tab active" data-view="shop">🛍 Do‘kon</button>
+        <button class="tab" data-view="fragment">💎 Fragment NFT</button>
+        <button class="tab" data-view="topup">💳 To‘ldirish</button>
+        <button class="tab" data-view="orders">📦 Buyurtmalar</button>
+        <button class="tab hidden" id="adminTab" data-view="admin">🛠 Admin</button>
       </nav>
 
       <section id="shopView" class="view">
-        <div class="section-heading">
+        <div class="post-stars-card">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">TEZKOR XIZMAT</p>
+              <h2>⭐ Postga Stars yuborish</h2>
+            </div>
+            <span class="pill-rate" id="postStarRate">250 so'm / ⭐</span>
+          </div>
+          <div class="ps-grid">
+            <input id="psLink" type="url" placeholder="https://t.me/kanal/123" />
+            <input id="psQty" type="number" min="1" max="1000000" value="50" placeholder="Stars soni" />
+          </div>
+          <div class="chips" id="psPresets">
+            <button type="button" class="chip" data-ps="10">10 ⭐</button>
+            <button type="button" class="chip active" data-ps="50">50 ⭐</button>
+            <button type="button" class="chip" data-ps="100">100 ⭐</button>
+            <button type="button" class="chip" data-ps="250">250 ⭐</button>
+            <button type="button" class="chip" data-ps="500">500 ⭐</button>
+          </div>
+          <div class="ps-footer">
+            <strong id="psTotal">12 500 so'm</strong>
+            <button class="primary-button compact" id="psSubmitBtn" type="button">Buyurtma berish</button>
+          </div>
+        </div>
+
+        <div class="section-heading" style="margin-top: 16px;">
           <div>
-            <p class="eyebrow">KATALOG</p>
+            <p class="eyebrow">KATALOG · GIFT · PREMIUM · SMM</p>
             <h2>Xizmatni tanlang</h2>
           </div>
           <button class="icon-button" id="refreshCatalog" title="Yangilash">↻</button>
@@ -47,7 +76,7 @@
       <section id="fragmentView" class="view hidden">
         <div class="section-heading">
           <div>
-            <p class="eyebrow">FRAGMENT.COM</p>
+            <p class="eyebrow">FRAGMENT.COM · LIVE</p>
             <h2>Sotuvdagi NFTlar</h2>
           </div>
           <button class="icon-button" id="refreshFragment" title="Yangilash">↻</button>
@@ -63,6 +92,32 @@
         <div id="fragCategories" class="chips"></div>
         <div id="fragCollections" class="chips hidden"></div>
         <div id="fragCatalog" class="product-grid"></div>
+      </section>
+
+      <section id="topupView" class="view hidden">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">BALANS</p>
+            <h2>Hisobni to‘ldirish</h2>
+          </div>
+        </div>
+        <div class="post-stars-card">
+          <label for="topupAmount">Summa (so‘m)</label>
+          <input id="topupAmount" type="number" min="1000" step="1000" value="25000" />
+          <div class="chips" style="margin-top: 10px;">
+            <button type="button" class="chip" data-topup="10000">10 000</button>
+            <button type="button" class="chip active" data-topup="25000">25 000</button>
+            <button type="button" class="chip" data-topup="50000">50 000</button>
+            <button type="button" class="chip" data-topup="100000">100 000</button>
+          </div>
+          <label style="margin-top: 12px;">To‘lov usuli</label>
+          <div class="pay-methods" id="topupMethods">
+            <button type="button" class="pay-chip active" data-pm="stars">⭐ Telegram Stars</button>
+            <button type="button" class="pay-chip" data-pm="ton">💎 TON (Gram)</button>
+            <button type="button" class="pay-chip" data-pm="p2p_card">💳 Karta (P2P)</button>
+          </div>
+          <button class="primary-button" id="topupSubmitBtn" style="margin-top: 14px;" type="button">To‘lovga o‘tish</button>
+        </div>
       </section>
 
       <section id="ordersView" class="view hidden">
@@ -96,10 +151,6 @@
           <button class="small-button" id="loadAdminOrders">Yuklash</button>
         </div>
         <div id="adminOrders" class="stack"></div>
-        <div class="admin-control-grid">
-          <article class="stat"><p class="eyebrow">CATALOG CONTROL</p><h3>Mahsulotlar</h3><div id="adminProducts" class="stack"></div></article>
-          <article class="stat"><p class="eyebrow">PAYMENT CONTROL</p><h3>To'lov sozlamalari</h3><div id="adminSettings" class="stack"></div></article>
-        </div>
       </section>
 
       <div id="loading" class="loading">Yuklanmoqda...</div>
@@ -112,18 +163,30 @@
         <p class="eyebrow">BUYURTMA</p>
         <h2 id="checkoutTitle">Mahsulot</h2>
         <p class="price" id="checkoutPrice">0 so'm</p>
-        <label for="target">Qabul qiluvchi username yoki ID</label>
+        <label for="target" id="targetLabel">Qabul qiluvchi (@username yoki havola)</label>
         <input id="target" name="target" placeholder="@username" autocomplete="off" required />
-        <label for="paymentMethod">To'lov usuli</label>
-        <select id="paymentMethod">
-          <option value="p2p_card">💳 Karta — chek bilan</option>
-          <option value="telegram_stars">⭐ Telegram Stars — avtomatik invoice</option>
-          <option value="ton">💎 TON — wallet va memo bilan</option>
-        </select>
-        <div id="paymentHint" class="payment-hint">To'lovdan keyin chekni botga yuboring.</div>
-        <p class="hint">O'zingizga olish uchun Telegram username’ingizni kiriting.</p>
-        <button class="primary-button" id="checkoutButton" value="default">Buyurtma yaratish</button>
+        <label style="margin-top: 10px;">To‘lov usuli</label>
+        <div class="pay-methods" id="checkoutMethods">
+          <button type="button" class="pay-chip active" data-pm="balance">💰 Balans</button>
+          <button type="button" class="pay-chip" data-pm="stars">⭐ Stars</button>
+          <button type="button" class="pay-chip" data-pm="ton">💎 TON</button>
+          <button type="button" class="pay-chip" data-pm="p2p_card">💳 Karta</button>
+        </div>
+        <button class="primary-button" id="checkoutButton" style="margin-top: 14px;" value="default">Tasdiqlash</button>
       </form>
+    </dialog>
+
+    <dialog id="tonDialog">
+      <div class="dialog-card">
+        <button class="dialog-close" id="closeTonDialog" aria-label="Yopish">×</button>
+        <p class="eyebrow">TON AVTOTO‘LOV</p>
+        <h2 id="tonOrderUid">ORD-...</h2>
+        <p class="price" id="tonAmount">0 TON</p>
+        <p class="hint">Izoh (Comment): <code id="tonComment"></code></p>
+        <p class="hint" style="word-break: break-all;">Hamyon: <code id="tonWallet"></code></p>
+        <a class="primary-button" id="tonPayLink" href="#" style="display:block;text-align:center;text-decoration:none;margin-top:12px;">💎 Hamyonda to‘lash</a>
+        <button class="small-button" id="tonVerifyBtn" style="width:100%;margin-top:8px;padding:11px;">🔄 To‘lovni tekshirish</button>
+      </div>
     </dialog>
 
     <script src="/assets/app.js"></script>

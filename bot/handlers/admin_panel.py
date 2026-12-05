@@ -12,6 +12,7 @@ from bot.filters import IsAdminFilter
 from bot.keyboards.inline import (
     admin_cms_item_keyboard,
     admin_cms_list_keyboard,
+    admin_hub_keyboard,
     admin_pricing_menu_keyboard,
     admin_product_item_keyboard,
     admin_products_manage_keyboard,
@@ -51,7 +52,17 @@ from services.text_service import TextService
 router = Router()
 
 ALLOWED_SETTING_KEYS = frozenset(
-    {"card_number", "card_holder", "support_username", "min_post_stars", "rent_ton_wallet"}
+    {
+        "card_number",
+        "card_holder",
+        "support_username",
+        "min_post_stars",
+        "rent_ton_wallet",
+        "ton_wallet",
+        "ton_uzs_rate",
+        "stars_uzs_rate",
+        "ton_auto_verify",
+    }
 )
 
 
@@ -87,14 +98,75 @@ def _pricing_menu_keyboard(text_service: TextService) -> InlineKeyboardMarkup:
     )
 
 
-@router.message(Command("admin"), IsAdminFilter())
+@router.message(Command("ad"), IsAdminFilter())
 async def open_admin_panel(message: Message, state: FSMContext) -> None:
     await state.clear()
     await safe_answer(
         message,
         f"{ce('laptop')} <b>Admin boshqaruv paneli</b>\n\nKerakli bo‘limni tanlang:",
-        reply_markup=admin_menu_keyboard(),
+        reply_markup=admin_hub_keyboard(),
     )
+
+
+@router.callback_query(F.data.startswith("adm_nav:"), IsAdminFilter())
+async def admin_hub_nav_cb(
+    callback: CallbackQuery,
+    text_service: TextService,
+    gifter_service: GifterService,
+    user_repo: UserRepository,
+    order_repo: OrderRepository,
+) -> None:
+    target = callback.data.split(":", 1)[1]
+    if target == "hub":
+        await safe_edit_text(
+            callback.message,
+            f"{ce('laptop')} <b>Admin boshqaruv paneli</b>\n\nKerakli bo‘limni tanlang:",
+            reply_markup=admin_hub_keyboard(),
+        )
+    elif target == "cms":
+        texts = text_service.get_all_texts()
+        await safe_edit_text(
+            callback.message,
+            f"{ce('memo')} <b>Matn va tugmalar (CMS)</b>\n\nTahrirlash uchun elementni tanlang:",
+            reply_markup=admin_cms_list_keyboard(texts),
+        )
+    elif target == "pricing":
+        price_info = await gifter_service.get_price_info()
+        await safe_edit_text(
+            callback.message,
+            _pricing_menu_text(text_service, price_info),
+            reply_markup=_pricing_menu_keyboard(text_service),
+        )
+    elif target == "referral":
+        await safe_edit_text(
+            callback.message,
+            _format_referral_status(text_service),
+            reply_markup=admin_referral_keyboard(
+                text_service.get_setting("ref_enabled", "1"),
+                text_service.get_setting("ref_bonus_type", "purchase"),
+                text_service.get_setting("ref_bonus_amount", "5"),
+            ),
+        )
+    elif target == "settings":
+        await safe_edit_text(
+            callback.message,
+            await _settings_text(text_service, gifter_service),
+            reply_markup=admin_settings_keyboard(),
+        )
+    elif target == "stats":
+        total_users = await user_repo.count_users()
+        stats = await order_repo.get_stats()
+        await safe_edit_text(
+            callback.message,
+            f"{ce('chart')} <b>Bot statistikasi</b>\n\n"
+            f"{ce('users')} Jami foydalanuvchilar: <b>{total_users:,}</b>\n"
+            f"{ce('bag')} Jami buyurtmalar: <b>{stats['total_orders']:,}</b>\n"
+            f"{ce('money')} Jami tushum: <b>{stats['total_revenue']:,} so‘m</b>\n\n"
+            f"{ce('calendar')} Bugungi buyurtmalar: <b>{stats['today_orders']:,}</b>\n"
+            f"{ce('chart_up')} Bugungi tushum: <b>{stats['today_revenue']:,} so‘m</b>",
+            reply_markup=admin_stats_keyboard(),
+        )
+    await callback.answer()
 
 
 @router.message(
@@ -698,6 +770,34 @@ async def ref_save_amount(
     )
 
 
+async def _settings_text(
+    text_service: TextService, gifter_service: GifterService
+) -> str:
+    bal_resp = await gifter_service.get_balance()
+    if bal_resp.get("ok"):
+        res = bal_resp.get("result") or {}
+        bal_val = html.escape(str(res.get("balance", 0)))
+        curr_val = html.escape(str(res.get("currency", "")))
+        aff_val = html.escape(str(res.get("affordable_stars", 0)))
+        api_bal = f"{bal_val} {curr_val} (≈ {aff_val} ⭐)"
+    else:
+        api_bal = "Olishda xatolik"
+
+    ton_wallet = text_service.get_setting("ton_wallet") or text_service.get_setting("rent_ton_wallet") or "O‘rnatilmagan"
+    return (
+        f"{ce('card')} <b>Karta va tizim sozlamalari</b>\n\n"
+        f"{ce('card')} Karta: <code>{html.escape(text_service.get_setting('card_number'))}</code>\n"
+        f"{ce('user')} Karta egasi: <b>{html.escape(text_service.get_setting('card_holder'))}</b>\n"
+        f"{ce('speech')} Support: {html.escape(text_service.get_setting('support_username'))}\n"
+        f"{ce('star')} Min Post Stars: <b>{html.escape(text_service.get_setting('min_post_stars'))}</b>\n"
+        f"{ce('star')} 1 ⭐ (Stars to‘lov): <b>{html.escape(text_service.get_setting('stars_uzs_rate', '250'))} so‘m</b>\n"
+        f"{ce('coin')} 1 TON kursi: <b>{html.escape(text_service.get_setting('ton_uzs_rate', '35000'))} so‘m</b>\n\n"
+        f"{ce('diamond')} Ijara TON hamyoni: <code>{html.escape(text_service.get_setting('rent_ton_wallet') or 'O‘rnatilmagan')}</code>\n"
+        f"{ce('diamond')} Asosiy TON hamyoni: <code>{html.escape(ton_wallet)}</code>\n\n"
+        f"{ce('laptop')} <b>Gifterbot API balansi:</b> {api_bal}"
+    )
+
+
 @router.message(
     F.text.in_({ADMIN_BTN_SETTINGS, "💳 Karta va sozlamalar"}),
     IsAdminFilter(),
@@ -709,25 +809,9 @@ async def open_settings_admin(
     gifter_service: GifterService,
 ) -> None:
     await state.clear()
-    bal_resp = await gifter_service.get_balance()
-    if bal_resp.get("ok"):
-        res = bal_resp.get("result") or {}
-        bal_val = html.escape(str(res.get("balance", 0)))
-        curr_val = html.escape(str(res.get("currency", "")))
-        aff_val = html.escape(str(res.get("affordable_stars", 0)))
-        api_bal = f"{bal_val} {curr_val} (≈ {aff_val} ⭐)"
-    else:
-        api_bal = "Olishda xatolik"
-
     await safe_answer(
         message,
-        f"{ce('card')} <b>Karta va tizim sozlamalari</b>\n\n"
-        f"{ce('card')} Karta: <code>{html.escape(text_service.get_setting('card_number'))}</code>\n"
-        f"{ce('user')} Karta egasi: <b>{html.escape(text_service.get_setting('card_holder'))}</b>\n"
-        f"{ce('speech')} Support: {html.escape(text_service.get_setting('support_username'))}\n"
-        f"{ce('star')} Min Post Stars: <b>{html.escape(text_service.get_setting('min_post_stars'))}</b>\n\n"
-        f"{ce('diamond')} Ijara TON hamyoni: <code>{html.escape(text_service.get_setting('rent_ton_wallet') or 'O‘rnatilmagan')}</code>\n\n"
-        f"{ce('laptop')} <b>Gifterbot API balansi:</b> {api_bal}",
+        await _settings_text(text_service, gifter_service),
         reply_markup=admin_settings_keyboard(),
     )
 
@@ -769,8 +853,11 @@ async def set_save_value(
     if key == "min_post_stars" and (not val.isdigit() or not 1 <= int(val) <= 100_000):
         await safe_answer(message, f"{ce('warning')} Kamida 1, ko‘pi bilan 100 000 bo‘lishi kerak.")
         return
-    if key == "rent_ton_wallet" and not is_valid_ton_address(val):
+    if key in {"rent_ton_wallet", "ton_wallet"} and not is_valid_ton_address(val):
         await safe_answer(message, f"{ce('warning')} To‘g‘ri TON wallet manzilini kiriting.")
+        return
+    if key in {"stars_uzs_rate", "ton_uzs_rate"} and (not val.isdigit() or int(val) < 1):
+        await safe_answer(message, f"{ce('warning')} Musbat butun son kiriting.")
         return
     if not val:
         await safe_answer(message, f"{ce('warning')} Qiymat bo‘sh bo‘lmasligi kerak.")
