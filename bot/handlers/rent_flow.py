@@ -284,7 +284,7 @@ async def open_nft_rent(
     await safe_answer(
         message,
         intro,
-        reply_markup=nft_rent_catalog_keyboard(display_items, config.webapp_url),
+        reply_markup=nft_rent_catalog_keyboard(display_items),
     )
 
 
@@ -322,7 +322,7 @@ async def cmd_fragment_catalog(
     await safe_answer(
         message,
         text,
-        reply_markup=fragment_catalog_keyboard(config.webapp_url),
+        reply_markup=fragment_catalog_keyboard(),
         disable_web_page_preview=True,
     )
 
@@ -339,7 +339,7 @@ async def cb_fragment_catalog(
         await safe_edit_text(
             callback.message,
             text,
-            reply_markup=fragment_catalog_keyboard(config.webapp_url),
+            reply_markup=fragment_catalog_keyboard(),
             disable_web_page_preview=True,
         )
     await callback.answer()

@@ -13,9 +13,6 @@ class Config:
     gifter_api_url: str
     gifter_api_key: str
     db_path: str
-    webapp_host: str = "0.0.0.0"
-    webapp_port: int = 8080
-    webapp_url: str = ""
     ton_api_url: str = "https://tonapi.io/v2"
     ton_api_key: str = ""
 
@@ -32,14 +29,6 @@ def load_config() -> Config:
     gifter_api_url = os.getenv("GIFTER_API_URL", "").strip().rstrip("/")
     gifter_api_key = os.getenv("GIFTER_API_KEY", "").strip()
     db_path = os.getenv("DB_PATH", "database/bot.db").strip()
-    webapp_host = os.getenv("WEBAPP_HOST", "0.0.0.0").strip() or "0.0.0.0"
-    try:
-        webapp_port = int(os.getenv("PORT", os.getenv("WEBAPP_PORT", "8080")))
-    except ValueError:
-        webapp_port = 8080
-    webapp_url = os.getenv("WEBAPP_URL", "").strip().strip('"').strip("'").rstrip("/")
-    if webapp_url and not webapp_url.startswith(("http://", "https://")):
-        webapp_url = f"https://{webapp_url}"
     ton_api_url = (
         os.getenv("TON_API_URL", "https://tonapi.io/v2").strip().rstrip("/")
         or "https://tonapi.io/v2"
@@ -52,9 +41,6 @@ def load_config() -> Config:
         gifter_api_url=gifter_api_url,
         gifter_api_key=gifter_api_key,
         db_path=db_path,
-        webapp_host=webapp_host,
-        webapp_port=webapp_port,
-        webapp_url=webapp_url,
         ton_api_url=ton_api_url,
         ton_api_key=ton_api_key,
     )

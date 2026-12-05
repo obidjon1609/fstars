@@ -1,6 +1,6 @@
 from typing import Any
 from urllib.parse import quote
-from aiogram.types import CopyTextButton, InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
+from aiogram.types import CopyTextButton, InlineKeyboardButton, InlineKeyboardMarkup
 from bot.ui.custom_emojis import ce_id, product_emoji_key
 
 
@@ -9,7 +9,6 @@ def _build_inline_button(
     callback_data: str | None = None,
     url: str | None = None,
     copy_text: CopyTextButton | None = None,
-    web_app: WebAppInfo | None = None,
     style: str | None = None,
     icon_custom_emoji_id: str | None = None,
 ) -> InlineKeyboardButton:
@@ -20,8 +19,6 @@ def _build_inline_button(
         kwargs["url"] = url
     if copy_text is not None:
         kwargs["copy_text"] = copy_text
-    if web_app is not None:
-        kwargs["web_app"] = web_app
     fields = InlineKeyboardButton.model_fields
     if style and "style" in fields:
         kwargs["style"] = style
@@ -190,7 +187,6 @@ def webapp_inline_keyboard(webapp_url: str) -> InlineKeyboardMarkup:
             [
                 _build_inline_button(
                     text="Web-Ilovani ochish (FStars)",
-                    web_app=WebAppInfo(url=app_url),
                     style="primary",
                     icon_custom_emoji_id=ce_id("rocket"),
                 )
@@ -621,7 +617,6 @@ def nft_rent_catalog_keyboard(
             [
                 _build_inline_button(
                     text="Fragment NFT Katalog (WebApp)",
-                    web_app=WebAppInfo(url=webapp_url),
                     style="success",
                     icon_custom_emoji_id=ce_id("rocket"),
                 )
@@ -676,7 +671,6 @@ def fragment_catalog_keyboard(webapp_url: str = "") -> InlineKeyboardMarkup:
             [
                 _build_inline_button(
                     text="WebApp Katalogini ochish",
-                    web_app=WebAppInfo(url=webapp_url),
                     style="success",
                     icon_custom_emoji_id=ce_id("rocket"),
                 )
