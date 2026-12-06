@@ -2121,9 +2121,153 @@
     }
   }
 
-  @media (max-width: 560px) {
+  @media (max-width: 760px), (pointer: coarse) and (hover: none) {
+    .app-shell {
+      padding-block-end: calc(88px + env(safe-area-inset-bottom, 0px));
+    }
+
+    .top-bar {
+      gap: 8px;
+      padding-inline: max(14px, env(safe-area-inset-left, 0px));
+    }
+
+    .balance-chip {
+      gap: 5px;
+      padding-inline-start: 9px;
+    }
+
+    .balance-chip-amount {
+      max-inline-size: 112px;
+      overflow: hidden;
+      font-size: 0.76rem;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
     .main-content {
+      inline-size: 100%;
+      max-inline-size: 720px;
       padding-inline: 14px;
+      padding-block-end: 28px;
+    }
+
+    .view-panel {
+      min-inline-size: 0;
+    }
+
+    .hero-card {
+      grid-template-columns: minmax(0, 1fr);
+      min-block-size: 0;
+      gap: 18px;
+      padding: 22px 18px;
+      border-radius: 24px;
+    }
+
+    .hero-card-body {
+      min-inline-size: 0;
+    }
+
+    .hero-title {
+      font-size: clamp(1.55rem, 6vw, 2rem);
+    }
+
+    .hero-stats-strip {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .hero-stat:first-child {
+      grid-column: 1 / -1;
+    }
+
+    .hero-actions {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .hero-actions .btn {
+      min-inline-size: 0;
+      padding-inline: 10px;
+      font-size: 0.82rem;
+    }
+
+    .products-grid,
+    .orders-list {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .orders-list {
+      display: grid;
+    }
+
+    .catalog-toolbar {
+      align-items: stretch;
+    }
+
+    .catalog-toolbar .search-box {
+      max-inline-size: none;
+      flex-basis: 100%;
+    }
+
+    .calc-grid,
+    .cabinet-split {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .calc-summary {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .calc-summary .btn {
+      inline-size: 100%;
+    }
+
+    #view-rent .section-banner {
+      align-items: stretch;
+      flex-direction: column;
+    }
+
+    #view-rent .segmented-control {
+      display: grid;
+      inline-size: 100%;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    #view-rent .seg-btn {
+      min-inline-size: 0;
+      padding-inline: 8px;
+      font-size: 0.76rem;
+      white-space: nowrap;
+    }
+
+    .fragment-filters-row {
+      align-items: stretch;
+      flex-direction: column;
+    }
+
+    .fragment-filters-row .search-box,
+    .fragment-filters-row .select-input {
+      inline-size: 100%;
+      max-inline-size: none;
+    }
+
+    #orders-filter-chips,
+    #admin-order-filters {
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      padding-block-end: 6px;
+      scrollbar-width: none;
+    }
+
+    #orders-filter-chips .filter-chip,
+    #admin-order-filters .filter-chip {
+      flex: 0 0 auto;
+    }
+
+    #orders-filter-chips::-webkit-scrollbar,
+    #admin-order-filters::-webkit-scrollbar {
+      display: none;
     }
 
     #view-admin {
@@ -2168,38 +2312,9 @@
       inline-size: 100%;
     }
 
-    .hero-card {
-      min-block-size: 0;
-      gap: 20px;
-      padding: 24px 20px;
-      border-radius: 24px;
-    }
-
-    .hero-stats-strip {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-
-    .hero-stat:first-child {
-      grid-column: 1 / -1;
-    }
-
-    .hero-actions .btn {
-      flex: 1 1 150px;
-    }
-
     .category-rail {
       margin-inline: -14px;
       padding-inline: 14px;
-    }
-
-    .catalog-toolbar {
-      align-items: stretch;
-    }
-
-    .catalog-toolbar .search-box {
-      max-inline-size: none;
-      flex-basis: 100%;
     }
 
     .bottom-nav {
@@ -2217,6 +2332,30 @@
     .nav-ico {
       inline-size: 19px;
       block-size: 19px;
+    }
+
+    dialog.modal-dialog {
+      inset-block-start: auto;
+      inset-inline: 0;
+      inset-block-end: 0;
+      inline-size: 100%;
+      max-block-size: min(90dvh, 760px);
+      margin: 0;
+      border-radius: 26px 26px 0 0;
+    }
+  }
+
+  @media (max-width: 380px) {
+    .hero-actions {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .hero-actions .btn {
+      min-block-size: 44px;
+    }
+
+    .balance-chip-amount {
+      max-inline-size: 92px;
     }
   }
 
