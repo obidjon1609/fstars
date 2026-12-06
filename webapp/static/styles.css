@@ -2121,7 +2121,7 @@
     }
   }
 
-  @media (max-width: 760px), (pointer: coarse) and (hover: none) {
+  @media (max-width: 760px), (max-device-width: 1024px), (pointer: coarse) and (hover: none) {
     .app-shell {
       padding-block-end: calc(88px + env(safe-area-inset-bottom, 0px));
     }
