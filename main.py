@@ -9,7 +9,7 @@ from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import BotCommand, FSInputFile
+from aiogram.types import BotCommand, FSInputFile, MenuButtonWebApp, WebAppInfo
 from bot.handlers import get_main_router
 from bot.keyboards.inline import rent_removal_keyboard
 from bot.ui.custom_emojis import ce
@@ -34,6 +34,7 @@ from services import (
     TextService,
     TonService,
 )
+from webapp.server import create_app, start_server, stop_server
 
 
 def setup_logging() -> None:
@@ -143,6 +144,42 @@ async def main() -> None:
             BotCommand(command="help", description="Yordam"),
         ]
     )
+    web_runner = await start_server(
+        create_app(
+            config=config,
+            db=db,
+            user_repo=user_repo,
+            product_repo=product_repo,
+            order_repo=order_repo,
+            audit_repo=audit_repo,
+            text_service=text_service,
+            gifter_service=gifter_service,
+            bot=bot,
+            order_service=order_service,
+            referral_service=referral_service,
+            fragment_service=fragment_service,
+            rent_repo=rent_repo,
+            ton_service=ton_service,
+        ),
+        config,
+    )
+    if config.webapp_url.startswith("https://"):
+        try:
+            app_url = (
+                config.webapp_url
+                if config.webapp_url.endswith("/app")
+                else f"{config.webapp_url.rstrip('/')}/app"
+            )
+            await bot.set_chat_menu_button(
+                menu_button=MenuButtonWebApp(
+                    text="FStars App",
+                    web_app=WebAppInfo(url=app_url),
+                )
+            )
+        except Exception as exc:
+            logging.getLogger(__name__).warning(
+                "Could not set Mini App menu button: %s", exc
+            )
     dp = Dispatcher(storage=MemoryStorage())
     dp.include_router(get_main_router())
     dp.workflow_data.update(
@@ -185,6 +222,7 @@ async def main() -> None:
         await fragment_service.close()
         await ton_service.close()
         await gifter_service.close()
+        await stop_server(web_runner)
         await db.close()
         await bot.session.close()
 

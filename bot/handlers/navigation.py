@@ -4,6 +4,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import Message
 
 from bot.filters import DynamicButtonFilter
+from bot.keyboards.inline import webapp_inline_keyboard
 from bot.keyboards.reply import admin_menu_keyboard, main_menu_keyboard
 from bot.ui.custom_emojis import EFFECT_CELEBRATION, ce
 from bot.ui.rich_views import build_welcome_rich_message, send_rich_or_fallback
@@ -16,10 +17,20 @@ router = Router()
 
 
 @router.message(Command("shop", "app"))
-async def handle_removed_webapp(message: Message) -> None:
+async def handle_open_webapp(message: Message, config: Config) -> None:
+    if not config.webapp_url.startswith("https://"):
+        await safe_answer(
+            message,
+            f"{ce('warning')} <code>WEBAPP_URL</code> sozlanmagan (HTTPS manzil kerak).\n"
+            "Railway/server muhitida <code>WEBAPP_URL=https://your-domain</code> kiriting.",
+        )
+        return
     await safe_answer(
         message,
-        f"{ce('warning')} WebApp o‘chirildi. NFT katalogi va ijara bot tugmalari orqali ishlaydi.",
+        f"{ce('rocket')} <b>FStars Ultimate WebApp</b>\n\n"
+        f"{ce('star')} Stars • {ce('diamond')} Premium • {ce('chart_up')} SMM • {ce('gift')} Gift & NFT Rent\n"
+        "Quyidagi tugma orqali Mini App’ni oching:",
+        reply_markup=webapp_inline_keyboard(config.webapp_url),
     )
 
 
@@ -58,6 +69,13 @@ async def handle_start(
         reply_markup=main_menu_keyboard(text_service),
         message_effect_id=EFFECT_CELEBRATION,
     )
+    if config.webapp_url.startswith("https://"):
+        await safe_answer(
+            message,
+            f"{ce('rocket')} <b>FStars Mini App tayyor!</b>\n"
+            "Stars, Premium, SMM va NFT ijarasini zamonaviy ilova orqali boshqaring:",
+            reply_markup=webapp_inline_keyboard(config.webapp_url),
+        )
 
 
 @router.message(DynamicButtonFilter("btn_cancel"))

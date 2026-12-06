@@ -1,6 +1,11 @@
 from typing import Any
 from urllib.parse import quote
-from aiogram.types import CopyTextButton, InlineKeyboardButton, InlineKeyboardMarkup
+from aiogram.types import (
+    CopyTextButton,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    WebAppInfo,
+)
 from bot.ui.custom_emojis import ce_id, product_emoji_key
 
 
@@ -8,6 +13,7 @@ def _build_inline_button(
     text: str,
     callback_data: str | None = None,
     url: str | None = None,
+    web_app: WebAppInfo | None = None,
     copy_text: CopyTextButton | None = None,
     style: str | None = None,
     icon_custom_emoji_id: str | None = None,
@@ -17,6 +23,8 @@ def _build_inline_button(
         kwargs["callback_data"] = callback_data
     if url is not None:
         kwargs["url"] = url
+    if web_app is not None:
+        kwargs["web_app"] = web_app
     if copy_text is not None:
         kwargs["copy_text"] = copy_text
     fields = InlineKeyboardButton.model_fields
@@ -186,7 +194,8 @@ def webapp_inline_keyboard(webapp_url: str) -> InlineKeyboardMarkup:
         inline_keyboard=[
             [
                 _build_inline_button(
-                    text="Web-Ilovani ochish (FStars)",
+                    text="FStars WebApp (Do‘konni ochish)",
+                    web_app=WebAppInfo(url=app_url),
                     style="primary",
                     icon_custom_emoji_id=ce_id("rocket"),
                 )

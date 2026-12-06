@@ -1,0 +1,402 @@
+from datetime import datetime, timezone
+import hashlib
+import hmac
+import json
+from pathlib import Path
+import tempfile
+import time
+import unittest
+from urllib.parse import urlencode
+
+from aiohttp import FormData
+from aiohttp.test_utils import TestClient, TestServer
+
+from config import Config
+from database import (
+    AuditRepository,
+    DatabaseManager,
+    NftRentRepository,
+    OrderRepository,
+    ProductRepository,
+    SettingsRepository,
+    TextRepository,
+    UserRepository,
+)
+from services.fragment_service import FragmentItem
+from services.order_service import OrderService
+from services.referral_service import ReferralService
+from services.text_service import TextService
+from webapp.auth import AuthError, verify_telegram_init_data
+from webapp.server import create_app
+from webapp.timezone_theme import resolve_timezone_theme
+
+
+BOT_TOKEN = "123456:TEST_BOT_TOKEN_FOR_WEBAPP"
+
+
+def build_init_data(
+    user_id: int = 1001,
+    username: str = "uz_user",
+    first_name: str = "Azizbek",
+    auth_date: int | None = None,
+    bot_token: str = BOT_TOKEN,
+) -> str:
+    ts = int(time.time()) if auth_date is None else int(auth_date)
+    user_json = json.dumps(
+        {
+            "id": user_id,
+            "first_name": first_name,
+            "username": username,
+            "language_code": "uz",
+            "is_premium": True,
+        },
+        separators=(",", ":"),
+    )
+    fields = {
+        "auth_date": str(ts),
+        "query_id": "AAHdF6IQAAAAAN0XohDhrOrc",
+        "user": user_json,
+    }
+    data_check_string = "\n".join(f"{k}={fields[k]}" for k in sorted(fields))
+    secret_key = hmac.new(
+        b"WebAppData", bot_token.encode("utf-8"), hashlib.sha256
+    ).digest()
+    sig = hmac.new(
+        secret_key, data_check_string.encode("utf-8"), hashlib.sha256
+    ).hexdigest()
+    fields["hash"] = sig
+    return urlencode(fields)
+
+
+class FakeMsg:
+    def __init__(self, msg_id: int = 55, file_id: str = "tg_fid_1", unique_id: str = "tg_uid_1") -> None:
+        self.message_id = msg_id
+        self.photo = [type("P", (), {"file_id": file_id, "file_unique_id": unique_id})()]
+        self.document = type("D", (), {"file_id": file_id, "file_unique_id": unique_id})()
+
+
+class FakeBot:
+    def __init__(self) -> None:
+        self.sent_messages: list[dict] = []
+        self.invoice_links: list[dict] = []
+
+    async def get_me(self):
+        return type("Me", (), {"username": "fstars_uz_bot"})()
+
+    async def send_message(self, chat_id: int, text: str, **kwargs):
+        self.sent_messages.append({"chat_id": chat_id, "text": text, **kwargs})
+        return FakeMsg()
+
+    async def send_photo(self, chat_id: int, photo, caption: str = "", **kwargs):
+        self.sent_messages.append({"chat_id": chat_id, "caption": caption, "kind": "photo"})
+        return FakeMsg()
+
+    async def send_document(self, chat_id: int, document, caption: str = "", **kwargs):
+        self.sent_messages.append({"chat_id": chat_id, "caption": caption, "kind": "document"})
+        return FakeMsg()
+
+    async def create_invoice_link(self, **kwargs) -> str:
+        self.invoice_links.append(kwargs)
+        return "https://t.me/$test_invoice_link"
+
+
+class FakeGifterService:
+    async def create_post_stars_order(self, link: str, stars: int, client_ref: str) -> dict:
+        return {"ok": True, "result": {"id": 999, "status": "done"}}
+
+    async def get_price_info(self) -> dict:
+        return {"ok": True, "result": {"price_per_star": "200", "currency": "UZS"}}
+
+
+class FakeFragmentService:
+    async def query_items(self, **kwargs) -> dict:
+        item = FragmentItem(
+            id="gift:plushpepe-1",
+            category="gifts",
+            title="Plush Pepe #1",
+            subtitle="Gift • plushpepe",
+            price_ton=120.0,
+            price_label="120 TON",
+            url="https://fragment.com/gift/plushpepe-1",
+        )
+        return {
+            "ok": True,
+            "total": 1,
+            "counts": {"all": 1, "gifts": 1, "usernames": 0, "numbers": 0, "rent": 0},
+            "collections": [],
+            "items": [item.__dict__],
+        }
+
+
+class FakeTonService:
+    def __init__(self) -> None:
+        self.match_tx: str | None = "tx_hash_" + "a" * 56
+
+    async def find_matching_payment(
+        self, wallet: str, expected_nano: int, expected_comment: str, max_age_seconds: int = 86400
+    ) -> str | None:
+        return self.match_tx
+
+
+class AuthAndTimezoneTests(unittest.TestCase):
+    def test_init_data_verification(self) -> None:
+        init_data = build_init_data(user_id=777, username="samarkand")
+        user = verify_telegram_init_data(init_data, BOT_TOKEN)
+        self.assertEqual(user.user_id, 777)
+        self.assertEqual(user.username, "samarkand")
+
+        tampered = init_data.replace("samarkand", "attacker")
+        with self.assertRaises(AuthError):
+            verify_telegram_init_data(tampered, BOT_TOKEN)
+
+        expired = build_init_data(auth_date=int(time.time()) - 200_000)
+        with self.assertRaises(AuthError):
+            verify_telegram_init_data(expired, BOT_TOKEN, max_age_seconds=86400)
+
+    def test_uzbekistan_seasonal_themes(self) -> None:
+        winter = resolve_timezone_theme("Asia/Tashkent", datetime(2026, 12, 6, 10, 0, tzinfo=timezone.utc))
+        self.assertEqual(winter["season"], "winter")
+        self.assertEqual(winter["season_label"], "Qish")
+        self.assertEqual(winter["day_phase"], "day")  # 15:00 Tashkent
+
+        spring = resolve_timezone_theme("Asia/Tashkent", datetime(2026, 3, 21, 3, 0, tzinfo=timezone.utc))
+        self.assertEqual(spring["season"], "spring")
+        self.assertEqual(spring["day_phase"], "dawn")  # 08:00 Tashkent
+
+        summer = resolve_timezone_theme("Asia/Tashkent", datetime(2026, 7, 15, 13, 0, tzinfo=timezone.utc))
+        self.assertEqual(summer["season"], "summer")
+        self.assertEqual(summer["day_phase"], "dusk")  # 18:00 Tashkent
+
+        autumn = resolve_timezone_theme("Asia/Tashkent", datetime(2026, 10, 10, 20, 0, tzinfo=timezone.utc))
+        self.assertEqual(autumn["season"], "autumn")
+        self.assertEqual(autumn["day_phase"], "night")  # 01:00 Tashkent
+
+
+class WebAppApiTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        db_path = str(Path(self._tmp.name) / "webapp_test.db")
+        self.db = DatabaseManager(db_path)
+        await self.db.connect()
+
+        self.user_repo = UserRepository(self.db)
+        self.product_repo = ProductRepository(self.db)
+        self.order_repo = OrderRepository(self.db)
+        self.audit_repo = AuditRepository(self.db)
+        self.rent_repo = NftRentRepository(self.db)
+        self.text_repo = TextRepository(self.db)
+        self.settings_repo = SettingsRepository(self.db)
+        self.text_service = TextService(self.text_repo, self.settings_repo)
+        await self.text_service.refresh()
+        await self.text_service.set_setting("ton_wallet", "0:" + "b" * 64)
+        await self.text_service.set_setting("rent_ton_wallet", "0:" + "c" * 64)
+
+        self.config = Config(
+            bot_token=BOT_TOKEN,
+            admin_ids=(9001,),
+            primary_admin_id=9001,
+            gifter_api_url="https://gifter.example",
+            gifter_api_key="key",
+            db_path=db_path,
+            webapp_url="https://fstars.example",
+        )
+        self.bot = FakeBot()
+        self.gifter = FakeGifterService()
+        self.referral_service = ReferralService(
+            self.user_repo, self.order_repo, self.text_service
+        )
+        self.order_service = OrderService(
+            self.config,
+            self.order_repo,
+            self.user_repo,
+            self.gifter,
+            self.referral_service,
+        )
+        self.fragment_service = FakeFragmentService()
+        self.ton_service = FakeTonService()
+
+        app = create_app(
+            config=self.config,
+            db=self.db,
+            user_repo=self.user_repo,
+            product_repo=self.product_repo,
+            order_repo=self.order_repo,
+            audit_repo=self.audit_repo,
+            text_service=self.text_service,
+            gifter_service=self.gifter,
+            bot=self.bot,
+            order_service=self.order_service,
+            referral_service=self.referral_service,
+            fragment_service=self.fragment_service,
+            rent_repo=self.rent_repo,
+            ton_service=self.ton_service,
+        )
+        self.client = TestClient(TestServer(app))
+        await self.client.start_server()
+
+    async def asyncTearDown(self) -> None:
+        await self.client.close()
+        await self.order_service.close()
+        await self.db.close()
+        self._tmp.cleanup()
+
+    def _headers(self, user_id: int = 1001) -> dict[str, str]:
+        return {"X-Telegram-Init-Data": build_init_data(user_id=user_id)}
+
+    async def test_health_static_bootstrap_and_catalog(self) -> None:
+        health = await self.client.get("/health")
+        self.assertEqual(health.status, 200)
+        h_json = await health.json()
+        self.assertTrue(h_json["ok"])
+        self.assertEqual(h_json["db"], "ok")
+
+        page = await self.client.get("/app")
+        self.assertEqual(page.status, 200)
+        html_body = await page.text()
+        self.assertIn("FStars", html_body)
+
+        unauth = await self.client.get("/api/bootstrap")
+        self.assertEqual(unauth.status, 401)
+
+        boot = await self.client.get("/api/bootstrap?tz=Asia/Tashkent", headers=self._headers())
+        self.assertEqual(boot.status, 200)
+        b_json = await boot.json()
+        self.assertTrue(b_json["ok"])
+        self.assertEqual(b_json["user"]["user_id"], 1001)
+        self.assertEqual(b_json["theme"]["timezone"], "Asia/Tashkent")
+
+        cat = await self.client.get("/api/catalog", headers=self._headers())
+        c_json = await cat.json()
+        self.assertGreater(c_json["counts"]["stars"], 0)
+        self.assertGreater(c_json["counts"]["premium"], 0)
+        self.assertGreater(c_json["counts"]["smm"], 0)
+
+        frag = await self.client.get("/api/fragment?category=gifts", headers=self._headers())
+        f_json = await frag.json()
+        self.assertEqual(f_json["total"], 1)
+
+    async def test_orders_balance_stars_ton_and_receipt_upload(self) -> None:
+        await self.user_repo.get_or_create(1001, "uz_user", "Azizbek")
+        await self.user_repo.credit_balance(1001, 100_000)
+
+        # 1. Post stars paid from balance (server computes price, ignoring client amount_uzs)
+        resp = await self.client.post(
+            "/api/orders",
+            headers=self._headers(),
+            json={
+                "order_type": "post_stars",
+                "link": "https://t.me/fstars_channel/42",
+                "quantity": 10,
+                "amount_uzs": 1,  # tampered amount must be ignored
+                "payment_method": "balance",
+            },
+        )
+        self.assertEqual(resp.status, 200)
+        data = await resp.json()
+        self.assertEqual(data["order"]["amount_uzs"], 2500)
+        self.assertEqual(data["order"]["status"], "completed")
+        self.assertEqual(data["balance"], 97500)
+
+        # 2. SMM order with channel link via Telegram Stars invoice
+        smm_products = await self.product_repo.get_by_category("smm")
+        smm_resp = await self.client.post(
+            "/api/orders",
+            headers=self._headers(),
+            json={
+                "order_type": "smm",
+                "product_id": smm_products[0]["id"],
+                "target": "https://t.me/my_uz_channel",
+                "payment_method": "telegram_stars",
+            },
+        )
+        self.assertEqual(smm_resp.status, 200)
+        smm_data = await smm_resp.json()
+        self.assertEqual(smm_data["payment"]["method"], "telegram_stars")
+        self.assertTrue(smm_data["payment"]["invoice_link"].startswith("https://t.me/"))
+
+        # 3. Topup via TON + auto-verify
+        topup_resp = await self.client.post(
+            "/api/orders",
+            headers=self._headers(),
+            json={
+                "order_type": "topup",
+                "amount_uzs": 35000,
+                "payment_method": "ton",
+            },
+        )
+        self.assertEqual(topup_resp.status, 200)
+        topup_uid = (await topup_resp.json())["order"]["order_uid"]
+        verify = await self.client.post(
+            f"/api/orders/{topup_uid}/verify-ton",
+            headers=self._headers(),
+        )
+        self.assertEqual(verify.status, 200)
+        v_json = await verify.json()
+        self.assertTrue(v_json["verified"])
+        self.assertEqual(v_json["order"]["status"], "completed")
+        self.assertEqual(v_json["balance"], 97500 + 35000)
+
+        # 4. Card P2P order + valid PNG receipt upload
+        prem_products = await self.product_repo.get_by_category("premium")
+        prem_resp = await self.client.post(
+            "/api/orders",
+            headers=self._headers(),
+            json={
+                "order_type": "premium",
+                "product_id": prem_products[0]["id"],
+                "target": "self",
+                "payment_method": "p2p_card",
+            },
+        )
+        self.assertEqual(prem_resp.status, 200)
+        prem_uid = (await prem_resp.json())["order"]["order_uid"]
+
+        png_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+        form = FormData()
+        form.add_field("receipt", png_bytes, filename="chek.png", content_type="image/png")
+        rec_resp = await self.client.post(
+            f"/api/orders/{prem_uid}/receipt",
+            headers=self._headers(),
+            data=form,
+        )
+        self.assertEqual(rec_resp.status, 200)
+        rec_json = await rec_resp.json()
+        self.assertTrue(rec_json["order"]["has_receipt"])
+
+    async def test_nft_rental_lifecycle_via_api(self) -> None:
+        nft_id = await self.rent_repo.create_nft(
+            "Snowflake Gem #7", "0:" + "d" * 64, 500_000_000
+        )
+        create = await self.client.post(
+            "/api/rentals",
+            headers=self._headers(),
+            json={"nft_id": nft_id, "duration_days": 5},
+        )
+        self.assertEqual(create.status, 200)
+        rental = (await create.json())["rental"]
+        self.assertEqual(rental["amount_ton"], "2.5")
+        rental_id = rental["id"]
+
+        verify = await self.client.post(
+            f"/api/rentals/{rental_id}/verify-ton",
+            headers=self._headers(),
+        )
+        self.assertEqual(verify.status, 200)
+        v_json = await verify.json()
+        self.assertTrue(v_json["verified"])
+        self.assertEqual(v_json["rental"]["status"], "awaiting_review")
+
+        # Simulate admin approving payment in bot
+        self.assertTrue(await self.rent_repo.approve_payment(rental_id))
+
+        tc_resp = await self.client.post(
+            f"/api/rentals/{rental_id}/account-link",
+            headers=self._headers(),
+            json={"account_link": "tc://account?token=abc"},
+        )
+        self.assertEqual(tc_resp.status, 200)
+        self.assertEqual((await tc_resp.json())["rental"]["status"], "install_pending")
+
+
+if __name__ == "__main__":
+    unittest.main()

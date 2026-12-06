@@ -345,6 +345,10 @@ class DatabaseManager:
             await conn.execute(
                 "ALTER TABLE orders ADD COLUMN payment_tx TEXT NULL"
             )
+        if "item_title" not in order_cols:
+            await conn.execute(
+                "ALTER TABLE orders ADD COLUMN item_title TEXT NULL"
+            )
         await conn.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_payment_tx ON orders(payment_tx) WHERE payment_tx IS NOT NULL"
         )

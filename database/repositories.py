@@ -227,6 +227,14 @@ class ProductRepository:
         rows = await cursor.fetchall()
         return [dict(r) for r in rows]
 
+    async def get_all(self) -> list[dict[str, Any]]:
+        conn = self.db.get_connection()
+        cursor = await conn.execute(
+            "SELECT * FROM products ORDER BY category ASC, price_uzs ASC, id ASC"
+        )
+        rows = await cursor.fetchall()
+        return [dict(r) for r in rows]
+
     async def get_by_id(self, product_id: int) -> dict[str, Any] | None:
         conn = self.db.get_connection()
         cursor = await conn.execute("SELECT * FROM products WHERE id = ?", (product_id,))
@@ -284,14 +292,15 @@ class OrderRepository:
         status: str,
         receipt_file_id: str | None = None,
         receipt_unique_id: str | None = None,
+        item_title: str | None = None,
     ) -> dict[str, Any]:
         conn = self.db.get_connection()
         await conn.execute(
             """
             INSERT INTO orders (
                 order_uid, user_id, order_type, target, quantity,
-                amount_uzs, payment_method, receipt_file_id, receipt_unique_id, status
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                amount_uzs, payment_method, receipt_file_id, receipt_unique_id, status, item_title
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 order_uid,
@@ -304,6 +313,7 @@ class OrderRepository:
                 receipt_file_id,
                 receipt_unique_id,
                 status,
+                item_title,
             ),
         )
         await conn.commit()
@@ -623,6 +633,16 @@ class NftRentRepository:
             )
         return [dict(row) for row in await cursor.fetchall()]
 
+    async def get_reserved_nft_ids(self) -> set[int]:
+        conn = self.db.get_connection()
+        statuses = (*self.PENDING_STATUSES, "active")
+        placeholders = ",".join("?" for _ in statuses)
+        cursor = await conn.execute(
+            f"SELECT DISTINCT nft_id FROM nft_rentals WHERE status IN ({placeholders})",
+            statuses,
+        )
+        return {int(row["nft_id"]) for row in await cursor.fetchall()}
+
     async def get_nft(self, nft_id: int) -> dict[str, Any] | None:
         conn = self.db.get_connection()
         cursor = await conn.execute(
@@ -727,6 +747,22 @@ class NftRentRepository:
         )
         row = await cursor.fetchone()
         return int(row["cnt"]) if row else 0
+
+    async def get_user_rentals(
+        self, user_id: int, limit: int = 20
+    ) -> list[dict[str, Any]]:
+        conn = self.db.get_connection()
+        cursor = await conn.execute(
+            """
+            SELECT r.*, n.title AS nft_title, n.nft_address, n.daily_price_nano
+            FROM nft_rentals AS r
+            JOIN rental_nfts AS n ON n.id = r.nft_id
+            WHERE r.user_id = ?
+            ORDER BY r.id DESC LIMIT ?
+            """,
+            (user_id, limit),
+        )
+        return [dict(row) for row in await cursor.fetchall()]
 
     async def create_rental(
         self,
