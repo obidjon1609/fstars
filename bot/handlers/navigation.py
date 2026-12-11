@@ -132,13 +132,6 @@ async def handle_start(
         reply_markup=main_menu_keyboard(text_service),
         message_effect_id=EFFECT_CELEBRATION,
     )
-    if config.webapp_url.startswith("https://"):
-        await safe_answer(
-            message,
-            f"{ce('rocket')} <b>FStars Mini App tayyor!</b>\n"
-            "Stars, Premium, SMM va NFT xizmatlarini zamonaviy ilova orqali boshqaring:",
-            reply_markup=webapp_inline_keyboard(config.webapp_url),
-        )
 
 
 async def _dispatch_deep_link(
