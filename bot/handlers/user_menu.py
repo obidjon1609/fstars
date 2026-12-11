@@ -1,5 +1,6 @@
 import html
 from aiogram import Bot, F, Router
+from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 from bot.filters import DynamicButtonFilter
@@ -8,6 +9,7 @@ from bot.keyboards.reply import main_menu_keyboard
 from bot.ui.custom_emojis import EFFECT_CELEBRATION, ce
 from bot.ui.rich_views import (
     build_cabinet_rich_message,
+    build_loyalty_rich_message,
     build_orders_rich_message,
     build_top_rich_message,
     send_rich_or_fallback,
@@ -58,6 +60,7 @@ async def handle_cabinet(
     )
 
 
+@router.message(Command("orders"))
 @router.message(DynamicButtonFilter("btn_orders"))
 async def handle_orders(
     message: Message,
@@ -65,14 +68,6 @@ async def handle_orders(
     text_service: TextService,
 ) -> None:
     orders = await order_repo.get_user_orders(message.from_user.id, limit=15)
-    if not orders:
-        await safe_answer(
-            message,
-            f"{ce('bag')} Sizda hozircha buyurtmalar mavjud emas.",
-            reply_markup=main_menu_keyboard(text_service),
-        )
-        return
-
     status_labels = {
         "pending": f"{ce('hourglass')} Kutilmoqda",
         "processing": f"{ce('bolt')} Jarayonda",
@@ -83,7 +78,11 @@ async def handle_orders(
         "review": f"{ce('search')} Tekshiruvda",
         "cancelled": f"{ce('cross')} Bekor qilindi",
     }
-    lines = [f"{ce('bag')} <b>Oxirgi buyurtmalaringiz:</b>\n"]
+    lines = (
+        [f"{ce('bag')} Sizda hozircha buyurtmalar mavjud emas."]
+        if not orders
+        else [f"{ce('bag')} <b>Oxirgi buyurtmalaringiz:</b>\n"]
+    )
     for order in orders:
         st = status_labels.get(order["status"], html.escape(str(order["status"])))
         lines.append(
@@ -98,6 +97,53 @@ async def handle_orders(
         fallback_html="\n".join(lines),
         reply_markup=main_menu_keyboard(text_service),
     )
+
+
+async def _show_loyalty(
+    message: Message,
+    user_id: int,
+    user_repo: UserRepository,
+    text_service: TextService,
+) -> None:
+    user = await user_repo.get_by_id(user_id)
+    if not user:
+        await safe_answer(message, "Kabinet ma’lumotlari topilmadi.")
+        return
+    thresholds = {
+        "silver": text_service.get_int_setting("loyalty_silver_threshold", 100_000),
+        "gold": text_service.get_int_setting("loyalty_gold_threshold", 500_000),
+        "platinum": text_service.get_int_setting("loyalty_platinum_threshold", 2_000_000),
+    }
+    rich_msg = build_loyalty_rich_message(float(user.get("total_spent", 0)), thresholds)
+    await send_rich_or_fallback(
+        message,
+        rich_msg,
+        fallback_html=(
+            f"{ce('trophy')} <b>Sodiqlik darajasi</b>\n\n"
+            f"Jami xaridlar: <b>{float(user.get('total_spent', 0)):,.0f} so‘m</b>"
+        ),
+        reply_markup=main_menu_keyboard(text_service),
+    )
+
+
+@router.message(Command("loyalty"))
+async def handle_loyalty_command(
+    message: Message, user_repo: UserRepository, text_service: TextService
+) -> None:
+    await _show_loyalty(message, message.from_user.id, user_repo, text_service)
+
+
+@router.callback_query(F.data == "open_loyalty")
+async def handle_loyalty_callback(
+    callback: CallbackQuery, user_repo: UserRepository, text_service: TextService
+) -> None:
+    if callback.message:
+        await callback.answer()
+        await _show_loyalty(
+            callback.message, callback.from_user.id, user_repo, text_service
+        )
+    else:
+        await callback.answer()
 
 
 @router.message(DynamicButtonFilter("btn_top"))

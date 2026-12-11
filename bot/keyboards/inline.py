@@ -197,6 +197,18 @@ def admin_hub_keyboard() -> InlineKeyboardMarkup:
             ],
             [
                 _build_inline_button(
+                    text="Promokodlar",
+                    callback_data="adm_nav:promos",
+                    icon_custom_emoji_id=ce_id("gift"),
+                ),
+                _build_inline_button(
+                    text="Sodiqlik darajalari",
+                    callback_data="adm_nav:loyalty",
+                    icon_custom_emoji_id=ce_id("trophy"),
+                ),
+            ],
+            [
+                _build_inline_button(
                     text="Jonli Admin Vidjet",
                     callback_data="open_widget:admin_stats",
                     style="success",
@@ -263,6 +275,27 @@ def manual_fulfillment_keyboard(order_uid: str) -> InlineKeyboardMarkup:
                     style="success",
                     icon_custom_emoji_id=ce_id("target"),
                 )
+            ]
+        ]
+    )
+
+
+def support_ticket_keyboard(ticket_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                _build_inline_button(
+                    text="Javob yozish",
+                    callback_data=f"support_reply:{ticket_id}",
+                    style="primary",
+                    icon_custom_emoji_id=ce_id("write"),
+                ),
+                _build_inline_button(
+                    text="Yopish",
+                    callback_data=f"support_close:{ticket_id}",
+                    style="success",
+                    icon_custom_emoji_id=ce_id("check"),
+                ),
             ]
         ]
     )
@@ -589,7 +622,7 @@ def admin_settings_keyboard() -> InlineKeyboardMarkup:
             ],
             [
                 _build_inline_button(
-                    text="Majburiy kanal linki",
+                    text="Majburiy kanallar",
                     callback_data="set_edit:required_channel_link",
                     style="primary",
                     icon_custom_emoji_id=ce_id("megaphone"),
@@ -604,6 +637,76 @@ def admin_settings_keyboard() -> InlineKeyboardMarkup:
             [
                 _build_inline_button(
                     text="Admin Panel",
+                    callback_data="adm_nav:hub",
+                    icon_custom_emoji_id=ce_id("home"),
+                )
+            ],
+        ]
+    )
+
+
+def promo_admin_keyboard(
+    promos: list[dict[str, Any]] | None = None,
+) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = [
+        [
+            _build_inline_button(
+                text="Yangi promokod",
+                callback_data="promo_admin:new",
+                style="primary",
+                icon_custom_emoji_id=ce_id("plus"),
+            )
+        ]
+    ]
+    for promo in promos or []:
+        code = str(promo["code"])
+        state = "ON" if promo["is_active"] else "OFF"
+        rows.append(
+            [
+                _build_inline_button(
+                    text=f"{code} · {int(promo['used_count'])}/{int(promo['max_uses'])} · {state}",
+                    callback_data=f"promo_admin:toggle:{code}",
+                    icon_custom_emoji_id=ce_id("refresh"),
+                )
+            ]
+        )
+    rows.append(
+        [
+            _build_inline_button(
+                text="Admin panel",
+                callback_data="adm_nav:hub",
+                icon_custom_emoji_id=ce_id("home"),
+            )
+        ]
+    )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def loyalty_admin_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                _build_inline_button(
+                    text="Kumush chegarasi",
+                    callback_data="set_edit:loyalty_silver_threshold",
+                    icon_custom_emoji_id=ce_id("silver"),
+                ),
+                _build_inline_button(
+                    text="Oltin chegarasi",
+                    callback_data="set_edit:loyalty_gold_threshold",
+                    icon_custom_emoji_id=ce_id("gold"),
+                ),
+            ],
+            [
+                _build_inline_button(
+                    text="Platina chegarasi",
+                    callback_data="set_edit:loyalty_platinum_threshold",
+                    icon_custom_emoji_id=ce_id("diamond"),
+                )
+            ],
+            [
+                _build_inline_button(
+                    text="Admin panel",
                     callback_data="adm_nav:hub",
                     icon_custom_emoji_id=ce_id("home"),
                 )

@@ -1,4 +1,5 @@
 import html
+import json
 import logging
 import re
 import time
@@ -126,6 +127,9 @@ async def fetch_channel_title(bot: Bot, channel_ref: str | int) -> str:
 
 
 def get_required_channel(config: Config, text_service: Any = None) -> str:
+    channels = get_required_channels(config, text_service)
+    if channels:
+        return str(channels[0]["ref"])
     if text_service is not None:
         value = str(text_service.get_setting("required_channel", "") or "").strip()
         if value:
@@ -137,7 +141,63 @@ def get_required_channel(config: Config, text_service: Any = None) -> str:
     return (config.required_channel or "").strip()
 
 
+def get_required_channels(
+    config: Config, text_service: Any = None
+) -> list[dict[str, str]]:
+    if text_service is not None:
+        raw_channels = str(text_service.get_setting("required_channels", "") or "").strip()
+        if raw_channels:
+            try:
+                configured = json.loads(raw_channels)
+            except json.JSONDecodeError:
+                logger.warning("Ignoring invalid required_channels setting")
+                configured = []
+            if isinstance(configured, list):
+                channels: list[dict[str, str]] = []
+                for item in configured:
+                    if not isinstance(item, dict):
+                        continue
+                    ref = normalize_channel_ref(str(item.get("ref", "")))
+                    if ref is None:
+                        continue
+                    link = str(item.get("link", "") or "").strip()
+                    if not link and isinstance(ref, str) and ref.startswith("@"):
+                        link = f"https://t.me/{ref.lstrip('@')}"
+                    channels.append(
+                        {
+                            "ref": str(ref),
+                            "link": link,
+                            "title": str(item.get("title", "") or str(ref)),
+                        }
+                    )
+                if channels:
+                    return channels
+
+    channel = ""
+    link = ""
+    title = ""
+    if text_service is not None:
+        channel = str(text_service.get_setting("required_channel", "") or "").strip()
+        link = str(text_service.get_setting("required_channel_link", "") or "").strip()
+        title = str(text_service.get_setting("required_channel_title", "") or "").strip()
+    if not channel:
+        channel = (config.required_channel or "").strip()
+    if not link:
+        link = (config.required_channel_link or "").strip()
+    ref = normalize_channel_ref(channel) if channel else channel_ref_from_link(link)
+    if ref is None:
+        return []
+    if not link and isinstance(ref, str) and ref.startswith("@"):
+        link = f"https://t.me/{ref.lstrip('@')}"
+    if link.startswith("@"):
+        link = f"https://t.me/{link.lstrip('@')}"
+    return [{"ref": str(ref), "link": link, "title": title or str(ref)}]
+
+
 def get_required_channel_link(config: Config, text_service: Any = None) -> str:
+    channels = get_required_channels(config, text_service)
+    if channels:
+        return channels[0]["link"]
     if text_service is not None:
         value = str(text_service.get_setting("required_channel_link", "") or "").strip()
         if value:
@@ -147,24 +207,26 @@ def get_required_channel_link(config: Config, text_service: Any = None) -> str:
 
 def channel_join_url(config: Config, text_service: Any = None) -> str | None:
     link = get_required_channel_link(config, text_service)
-    if link:
-        if link.startswith("@"):
-            return f"https://t.me/{link.lstrip('@')}"
-        return link
-    channel = get_required_channel(config, text_service)
-    if isinstance(channel, str) and channel.startswith("@"):
-        return f"https://t.me/{channel.lstrip('@')}"
-    return None
+    return link or None
 
 
 def channel_join_keyboard(config: Config, text_service: Any = None) -> InlineKeyboardMarkup:
-    url = channel_join_url(config, text_service)
     buttons: list[list[InlineKeyboardButton]] = []
-    if url:
+    channels = get_required_channels(config, text_service)
+    for index, channel in enumerate(channels, start=1):
+        url = channel["link"]
+        if not url:
+            continue
+        title = channel["title"]
+        text = (
+            f"📢 {title} kanaliga a'zo bo'lish"
+            if len(channels) == 1
+            else f"📢 {index}-kanalga a'zo bo'lish"
+        )
         buttons.append(
             [
                 InlineKeyboardButton(
-                    text="📢 Kanalga a'zo bo'lish",
+                    text=text[:64],
                     url=url,
                 )
             ]
@@ -181,12 +243,8 @@ def channel_join_keyboard(config: Config, text_service: Any = None) -> InlineKey
 
 
 def join_prompt_text(config: Config, text_service: Any = None) -> str:
-    channel_label = ""
-    if text_service is not None:
-        channel_label = (
-            str(text_service.get_setting("required_channel_title", "") or "").strip()
-            or str(text_service.get_setting("required_channel", "") or "").strip()
-        )
+    channels = get_required_channels(config, text_service)
+    channel_label = ", ".join(channel["title"] for channel in channels)
     channel_line = (
         f"{ce('megaphone')} Kanal: <b>{html.escape(channel_label)}</b>\n\n"
         if channel_label
@@ -227,9 +285,8 @@ class RequiredChannelMiddleware(BaseMiddleware):
     async def __call__(self, handler, event: Message | CallbackQuery, data: dict[str, Any]):
         config: Config | None = data.get("config")
         text_service = data.get("text_service")
-        channel_raw = get_required_channel(config, text_service) if config else ""
-        channel_ref = normalize_channel_ref(channel_raw) if channel_raw else None
-        if config is None or channel_ref is None:
+        channels = get_required_channels(config, text_service) if config else []
+        if config is None or not channels:
             return await handler(event, data)
 
         user = getattr(event, "from_user", None)
@@ -247,7 +304,14 @@ class RequiredChannelMiddleware(BaseMiddleware):
         if bot is None:
             return await handler(event, data)
 
-        member = await is_channel_member(bot, channel_ref, user.id)
+        member = True
+        for channel in channels:
+            channel_ref = normalize_channel_ref(channel["ref"])
+            if channel_ref is None or not await is_channel_member(
+                bot, channel_ref, user.id
+            ):
+                member = False
+                break
         if member:
             return await handler(event, data)
 

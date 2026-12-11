@@ -216,6 +216,189 @@ def build_welcome_rich_message(
     return InputRichMessage(blocks=blocks)
 
 
+def build_help_rich_message() -> InputRichMessage:
+    return InputRichMessage(
+        blocks=[
+            InputRichBlockSectionHeading(
+                size=2,
+                text=[rich_ce("question"), " ", RichTextBold(text="FStars yordam markazi")],
+            ),
+            InputRichBlockParagraph(
+                text=[
+                    "Kerakli xizmatni menyudan tanlang. Buyurtma holatini ",
+                    RichTextCode(text="/orders"),
+                    " orqali kuzatishingiz, promo kodni ",
+                    RichTextCode(text="/promo"),
+                    " orqali faollashtirishingiz mumkin. Sodiqlik darajangiz: ",
+                    RichTextCode(text="/loyalty"),
+                    ".",
+                ]
+            ),
+            InputRichBlockTable(
+                is_bordered=True,
+                is_striped=True,
+                is_compact=True,
+                cells=[
+                    [
+                        _cell("Bo‘lim", is_header=True),
+                        _cell("Qisqa yo‘riqnoma", is_header=True),
+                    ],
+                    [
+                        _cell([rich_ce("gift"), " Xarid"]),
+                        _cell("Mahsulotni tanlang, qabul qiluvchini kiriting va to‘lovni bajaring."),
+                    ],
+                    [
+                        _cell([rich_ce("card"), " To‘lov"]),
+                        _cell("Karta cheki, Telegram Stars, TON yoki mavjud balansdan foydalaning."),
+                    ],
+                    [
+                        _cell([rich_ce("speech"), " Yordam"]),
+                        _cell("Tugma orqali operatorga murojaat yuboring."),
+                    ],
+                ],
+            ),
+            InputRichBlockButtons(
+                align="center",
+                buttons=[
+                    RichMessageButton(
+                        text=[rich_ce("bag"), " Buyurtmalarim"],
+                        callback_data="open_widget:orders",
+                        style="primary",
+                    ),
+                    RichMessageButton(
+                        text=[rich_ce("speech"), " Operatorga yozish"],
+                        callback_data="support:new",
+                        style="success",
+                    ),
+                    RichMessageButton(
+                        text=[rich_ce("gift"), " Promokod"],
+                        callback_data="promo:enter",
+                    ),
+                ],
+            ),
+            InputRichBlockFooter(text=[rich_ce("sparkle"), " Yordam kerak bo‘lsa, tugmani bosing"]),
+        ]
+    )
+
+
+def build_loyalty_rich_message(
+    total_spent: float, thresholds: dict[str, int]
+) -> InputRichMessage:
+    tiers = [
+        ("Bronza", 0, "bronze"),
+        ("Kumush", thresholds["silver"], "silver"),
+        ("Oltin", thresholds["gold"], "gold"),
+        ("Platina", thresholds["platinum"], "diamond"),
+    ]
+    current_index = max(
+        index for index, (_, threshold, _) in enumerate(tiers) if total_spent >= threshold
+    )
+    current_name, current_threshold, current_icon = tiers[current_index]
+    next_tier = tiers[current_index + 1] if current_index + 1 < len(tiers) else None
+    if next_tier:
+        next_name, next_threshold, _ = next_tier
+        progress = max(
+            0,
+            min(
+                100,
+                int(
+                    (total_spent - current_threshold)
+                    / max(1, next_threshold - current_threshold)
+                    * 100
+                ),
+            ),
+        )
+        next_text = f"{next_name} darajasigacha yana {max(0, next_threshold - int(total_spent)):,} so‘m"
+    else:
+        progress = 100
+        next_text = "Eng yuqori darajaga yetdingiz"
+
+    return InputRichMessage(
+        blocks=[
+            InputRichBlockSectionHeading(
+                size=2,
+                text=[rich_ce(current_icon), " ", RichTextBold(text=f"{current_name} darajasi")],
+            ),
+            InputRichBlockTable(
+                is_bordered=True,
+                is_striped=True,
+                is_compact=True,
+                cells=[
+                    [_cell("Jami xaridlar", is_header=True), _cell(f"{total_spent:,.0f} so‘m")],
+                    [_cell("Keyingi bosqich", is_header=True), _cell(next_text)],
+                    [_cell("Taraqqiyot", is_header=True), _cell(f"{progress}%")],
+                ],
+            ),
+            InputRichBlockParagraph(
+                text=["Darajangiz xaridlaringiz jami qiymatiga qarab yangilanadi."]
+            ),
+            InputRichBlockFooter(text=[rich_ce("trophy"), " Xaridlar bilan keyingi darajaga chiqing"]),
+        ]
+    )
+
+
+def build_support_ticket_rich_message(
+    ticket_id: int, user_id: int, body: str
+) -> InputRichMessage:
+    return InputRichMessage(
+        blocks=[
+            InputRichBlockSectionHeading(
+                size=2,
+                text=[rich_ce("speech"), " ", RichTextBold(text=f"Yangi murojaat #{ticket_id}")],
+            ),
+            InputRichBlockTable(
+                is_bordered=True,
+                is_striped=True,
+                is_compact=True,
+                cells=[
+                    [_cell("Foydalanuvchi", is_header=True), _cell(RichTextCode(text=str(user_id)))],
+                    [_cell("Holat", is_header=True), _cell([rich_ce("hourglass"), " Ochiq"])],
+                ],
+            ),
+            InputRichBlockParagraph(text=[body]),
+            InputRichBlockButtons(
+                align="center",
+                buttons=[
+                    RichMessageButton(
+                        text=[rich_ce("write"), " Javob yozish"],
+                        callback_data=f"support_reply:{ticket_id}",
+                        style="primary",
+                    ),
+                    RichMessageButton(
+                        text=[rich_ce("check"), " Yopish"],
+                        callback_data=f"support_close:{ticket_id}",
+                        style="success",
+                    ),
+                ],
+            ),
+        ]
+    )
+
+
+def build_promo_redeemed_rich_message(code: str, amount: int) -> InputRichMessage:
+    return InputRichMessage(
+        blocks=[
+            InputRichBlockSectionHeading(
+                size=2,
+                text=[rich_ce("gift"), " ", RichTextBold(text="Promokod faollashtirildi")],
+            ),
+            InputRichBlockTable(
+                is_bordered=True,
+                is_striped=True,
+                is_compact=True,
+                cells=[
+                    [_cell("Kod", is_header=True), _cell(RichTextCode(text=code))],
+                    [
+                        _cell("Balansga qo‘shildi", is_header=True),
+                        _cell(RichTextBold(text=f"{amount:,} so‘m")),
+                    ],
+                ],
+            ),
+            InputRichBlockFooter(text=[rich_ce("sparkle"), " Mablag‘ keyingi xaridlarda ishlatiladi"]),
+        ]
+    )
+
+
 def build_cabinet_rich_message(
     user: dict[str, Any],
     pending_orders: int,
@@ -273,6 +456,14 @@ def build_cabinet_rich_message(
                     callback_data="open_widget:stars_calc",
                     style="success",
                 ),
+                RichMessageButton(
+                    text=[rich_ce("trophy"), " Sodiqlik darajasi"],
+                    callback_data="open_loyalty",
+                ),
+                RichMessageButton(
+                    text=[rich_ce("gift"), " Promokod"],
+                    callback_data="promo:enter",
+                ),
             ],
         ),
         InputRichBlockFooter(
@@ -319,18 +510,42 @@ def build_orders_rich_message(orders: list[dict[str, Any]]) -> InputRichMessage:
                 _cell([rich_ce(ekey), " ", st_label]),
             ]
         )
-    return InputRichMessage(
-        blocks=[
-            InputRichBlockSectionHeading(
-                size=2,
-                text=[rich_ce("bag"), " ", RichTextBold(text="Oxirgi buyurtmalaringiz")],
+    blocks = [
+        InputRichBlockSectionHeading(
+            size=2,
+            text=[rich_ce("bag"), " ", RichTextBold(text="Oxirgi buyurtmalaringiz")],
+        ),
+    ]
+    if not orders:
+        blocks.append(
+            InputRichBlockParagraph(
+                text=["Hozircha buyurtmalar yo‘q. Yangi xizmatni menyudan tanlang."]
+            )
+        )
+    blocks.extend(
+        [
+            InputRichBlockTable(
+                is_bordered=True,
+                is_striped=True,
+                is_compact=True,
+                cells=rows,
             ),
-            InputRichBlockTable(is_bordered=True, is_striped=True, is_compact=True, cells=rows),
             InputRichBlockFooter(
                 text=[rich_ce("memo"), f" Jami ko‘rsatildi: {len(orders)} ta buyurtma"]
             ),
+            InputRichBlockButtons(
+                align="center",
+                buttons=[
+                    RichMessageButton(
+                        text=[rich_ce("refresh"), " Jonli kuzatish"],
+                        callback_data="open_widget:orders",
+                        style="primary",
+                    )
+                ],
+            ),
         ]
     )
+    return InputRichMessage(blocks=blocks)
 
 
 def build_top_rich_message(top_users: list[dict[str, Any]]) -> InputRichMessage:

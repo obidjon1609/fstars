@@ -27,6 +27,10 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "required_channel": "",
     "required_channel_link": "",
     "required_channel_title": "",
+    "required_channels": "",
+    "loyalty_silver_threshold": "100000",
+    "loyalty_gold_threshold": "500000",
+    "loyalty_platinum_threshold": "2000000",
     "logs_channel": "",
     "logs_channel_link": "",
     "logs_channel_title": "",
@@ -331,6 +335,40 @@ class DatabaseManager:
                 username TEXT,
                 joined_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 PRIMARY KEY (contest_id, user_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS support_tickets (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'open',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+
+            CREATE TABLE IF NOT EXISTS support_ticket_messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ticket_id INTEGER NOT NULL,
+                sender_id INTEGER NOT NULL,
+                body TEXT NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+
+            CREATE TABLE IF NOT EXISTS promo_codes (
+                code TEXT PRIMARY KEY,
+                credit_amount INTEGER NOT NULL,
+                max_uses INTEGER NOT NULL,
+                used_count INTEGER NOT NULL DEFAULT 0,
+                expires_at TIMESTAMP NULL,
+                created_by INTEGER NOT NULL,
+                is_active INTEGER NOT NULL DEFAULT 1,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+
+            CREATE TABLE IF NOT EXISTS promo_redemptions (
+                code TEXT NOT NULL,
+                user_id INTEGER NOT NULL,
+                redeemed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (code, user_id)
             );
 
             """

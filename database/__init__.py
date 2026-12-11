@@ -5,6 +5,8 @@ from database.repositories import (
     OrderRepository,
     ProductRepository,
     SettingsRepository,
+    PromotionRepository,
+    SupportTicketRepository,
     TextRepository,
     UserRepository,
 )
@@ -16,6 +18,8 @@ __all__ = [
     "OrderRepository",
     "TextRepository",
     "SettingsRepository",
+    "PromotionRepository",
+    "SupportTicketRepository",
     "AuditRepository",
     "ContestRepository",
 ]

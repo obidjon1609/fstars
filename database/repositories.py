@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -697,3 +698,180 @@ class ContestRepository:
             (winner_id, contest_id),
         )
         await conn.commit()
+
+
+class SupportTicketRepository:
+    def __init__(self, db: DatabaseManager) -> None:
+        self.db = db
+
+    async def create(self, user_id: int, body: str) -> int:
+        conn = self.db.get_connection()
+        await conn.execute("BEGIN IMMEDIATE")
+        try:
+            cursor = await conn.execute(
+                "INSERT INTO support_tickets (user_id) VALUES (?)", (user_id,)
+            )
+            ticket_id = int(cursor.lastrowid)
+            await conn.execute(
+                "INSERT INTO support_ticket_messages (ticket_id, sender_id, body) VALUES (?, ?, ?)",
+                (ticket_id, user_id, body),
+            )
+            await conn.commit()
+            return ticket_id
+        except Exception:
+            await conn.rollback()
+            raise
+
+    async def add_message(
+        self, ticket_id: int, sender_id: int, body: str
+    ) -> bool:
+        conn = self.db.get_connection()
+        await conn.execute("BEGIN IMMEDIATE")
+        try:
+            cursor = await conn.execute(
+                """
+                INSERT INTO support_ticket_messages (ticket_id, sender_id, body)
+                SELECT id, ?, ? FROM support_tickets
+                WHERE id = ? AND status = 'open'
+                """,
+                (sender_id, body, ticket_id),
+            )
+            if cursor.rowcount == 0:
+                await conn.rollback()
+                return False
+            await conn.execute(
+                "UPDATE support_tickets SET updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (ticket_id,),
+            )
+            await conn.commit()
+            return True
+        except Exception:
+            await conn.rollback()
+            raise
+
+    async def get(self, ticket_id: int) -> dict[str, Any] | None:
+        conn = self.db.get_connection()
+        cursor = await conn.execute(
+            """
+            SELECT t.*, u.username, u.full_name
+            FROM support_tickets t LEFT JOIN users u ON u.user_id = t.user_id
+            WHERE t.id = ?
+            """,
+            (ticket_id,),
+        )
+        row = await cursor.fetchone()
+        return dict(row) if row else None
+
+    async def list_messages(self, ticket_id: int) -> list[dict[str, Any]]:
+        conn = self.db.get_connection()
+        cursor = await conn.execute(
+            "SELECT * FROM support_ticket_messages WHERE ticket_id = ? ORDER BY id",
+            (ticket_id,),
+        )
+        return [dict(row) for row in await cursor.fetchall()]
+
+    async def close(self, ticket_id: int) -> bool:
+        conn = self.db.get_connection()
+        cursor = await conn.execute(
+            """
+            UPDATE support_tickets
+            SET status = 'closed', updated_at = CURRENT_TIMESTAMP
+            WHERE id = ? AND status = 'open'
+            """,
+            (ticket_id,),
+        )
+        await conn.commit()
+        return cursor.rowcount > 0
+
+
+class PromotionRepository:
+    def __init__(self, db: DatabaseManager) -> None:
+        self.db = db
+
+    async def create(
+        self,
+        code: str,
+        credit_amount: int,
+        max_uses: int,
+        expires_at: str | None,
+        created_by: int,
+    ) -> bool:
+        conn = self.db.get_connection()
+        try:
+            await conn.execute(
+                """
+                INSERT INTO promo_codes
+                    (code, credit_amount, max_uses, expires_at, created_by)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (code, credit_amount, max_uses, expires_at, created_by),
+            )
+            await conn.commit()
+            return True
+        except sqlite3.IntegrityError:
+            await conn.rollback()
+            return False
+
+    async def redeem(self, code: str, user_id: int) -> tuple[str, int]:
+        conn = self.db.get_connection()
+        await conn.execute("BEGIN IMMEDIATE")
+        try:
+            cursor = await conn.execute(
+                "SELECT * FROM promo_codes WHERE code = ?", (code,)
+            )
+            promo = await cursor.fetchone()
+            if not promo or not promo["is_active"]:
+                await conn.rollback()
+                return "unavailable", 0
+            if promo["expires_at"] and str(promo["expires_at"]) <= datetime.now().strftime(
+                "%Y-%m-%d %H:%M:%S"
+            ):
+                await conn.rollback()
+                return "expired", 0
+            redeemed = await conn.execute(
+                "SELECT 1 FROM promo_redemptions WHERE code = ? AND user_id = ?",
+                (code, user_id),
+            )
+            if await redeemed.fetchone():
+                await conn.rollback()
+                return "already_used", 0
+            if int(promo["used_count"]) >= int(promo["max_uses"]):
+                await conn.rollback()
+                return "exhausted", 0
+
+            await conn.execute(
+                "INSERT INTO promo_redemptions (code, user_id) VALUES (?, ?)",
+                (code, user_id),
+            )
+            await conn.execute(
+                "UPDATE promo_codes SET used_count = used_count + 1 WHERE code = ?",
+                (code,),
+            )
+            balance_cursor = await conn.execute(
+                "UPDATE users SET balance = balance + ? WHERE user_id = ?",
+                (int(promo["credit_amount"]), user_id),
+            )
+            if balance_cursor.rowcount == 0:
+                await conn.rollback()
+                return "user_missing", 0
+            await conn.commit()
+            return "redeemed", int(promo["credit_amount"])
+        except Exception:
+            await conn.rollback()
+            raise
+
+    async def list_recent(self, limit: int = 20) -> list[dict[str, Any]]:
+        conn = self.db.get_connection()
+        cursor = await conn.execute(
+            "SELECT * FROM promo_codes ORDER BY created_at DESC LIMIT ?", (limit,)
+        )
+        return [dict(row) for row in await cursor.fetchall()]
+
+    async def set_active(self, code: str, active: bool) -> bool:
+        conn = self.db.get_connection()
+        cursor = await conn.execute(
+            "UPDATE promo_codes SET is_active = ? WHERE code = ?",
+            (int(active), code),
+        )
+        await conn.commit()
+        return cursor.rowcount > 0

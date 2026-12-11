@@ -16,13 +16,17 @@ from bot.keyboards.reply import (
 )
 from bot.states import PostStarsState, TopupState
 from bot.ui.custom_emojis import EFFECT_CELEBRATION, ce
-from bot.ui.rich_views import build_welcome_rich_message, send_rich_or_fallback
+from bot.ui.rich_views import (
+    build_help_rich_message,
+    build_welcome_rich_message,
+    send_rich_or_fallback,
+)
 from bot.ui.telegram_ui import safe_answer
 from config import Config
 from database.repositories import OrderRepository, ProductRepository, UserRepository
 from services.channel_service import (
     CHECK_CALLBACK,
-    get_required_channel,
+    get_required_channels,
     invalidate_member_cache,
     is_channel_member,
     normalize_channel_ref,
@@ -47,16 +51,21 @@ async def handle_channel_check(
     text_service: TextService,
     dispatcher: Dispatcher,
 ) -> None:
-    channel_raw = get_required_channel(config, text_service)
-    channel_ref = normalize_channel_ref(channel_raw)
-    if channel_ref is None:
+    channels = get_required_channels(config, text_service)
+    if not channels:
         await callback.answer("Kanal sozlanmagan.", show_alert=True)
         return
     invalidate_member_cache(callback.from_user.id)
-    member = await is_channel_member(callback.bot, channel_ref, callback.from_user.id)
-    if not member:
+    unjoined = []
+    for channel in channels:
+        channel_ref = normalize_channel_ref(channel["ref"])
+        if channel_ref is None or not await is_channel_member(
+            callback.bot, channel_ref, callback.from_user.id
+        ):
+            unjoined.append(channel["title"])
+    if unjoined:
         await callback.answer(
-            "Siz hali kanalga a'zo bo'lmagansiz. Oldin kanalga kiring.",
+            f"A'zo bo'lmagan kanallar: {', '.join(unjoined)[:180]}",
             show_alert=True,
         )
         return
@@ -87,6 +96,21 @@ async def handle_open_webapp(message: Message, config: Config) -> None:
         f"{ce('star')} Stars • {ce('diamond')} Premium • {ce('chart_up')} SMM • {ce('gift')} Gift & NFT\n"
         "Quyidagi tugma orqali Mini App’ni oching:",
         reply_markup=webapp_inline_keyboard(config.webapp_url),
+    )
+
+
+@router.message(Command("help"))
+async def handle_help(message: Message, text_service: TextService) -> None:
+    fallback = (
+        f"{ce('question')} <b>FStars yordam markazi</b>\n\n"
+        "Menyu orqali xizmat tanlang. Buyurtmalar: /orders\n"
+        "Promo kod: /promo\nSodiqlik: /loyalty\nQo‘llab-quvvatlash: /support"
+    )
+    await send_rich_or_fallback(
+        message,
+        build_help_rich_message(),
+        fallback_html=fallback,
+        reply_markup=main_menu_keyboard(text_service),
     )
 
 

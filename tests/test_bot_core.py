@@ -1,6 +1,7 @@
 import base64
 import binascii
 from datetime import datetime
+import json
 import os
 import tempfile
 import unittest
@@ -16,9 +17,11 @@ from bot.keyboards.inline import (
     admin_cms_item_keyboard,
     admin_cms_list_keyboard,
     admin_hub_keyboard,
+    loyalty_admin_keyboard,
     admin_pricing_menu_keyboard,
     admin_product_item_keyboard,
     admin_products_manage_keyboard,
+    promo_admin_keyboard,
     admin_referral_keyboard,
     admin_settings_keyboard,
     admin_stats_keyboard,
@@ -29,6 +32,7 @@ from bot.keyboards.inline import (
     moderation_keyboard,
     payment_keyboard,
     referral_keyboard,
+    support_ticket_keyboard,
     ton_payment_keyboard,
 )
 from bot.keyboards.reply import (
@@ -47,14 +51,19 @@ from bot.ui.custom_emojis import (
 from bot.ui.rich_views import (
     build_admin_stats_rich_message,
     build_cabinet_rich_message,
+    build_help_rich_message,
     build_invoice_rich_message,
+    build_loyalty_rich_message,
     build_orders_rich_message,
+    build_promo_redeemed_rich_message,
+    build_support_ticket_rich_message,
     build_top_rich_message,
     build_welcome_rich_message,
 )
 from bot.ui.widgets import (
     _ADMIN_STATS_WIDGET_HTML,
     _CABINET_WIDGET_HTML,
+    _ORDERS_WIDGET_HTML,
     _STARS_CALC_HTML,
     validate_widget_size,
 )
@@ -62,7 +71,9 @@ from config import load_config
 from database import (
     DatabaseManager,
     OrderRepository,
+    PromotionRepository,
     SettingsRepository,
+    SupportTicketRepository,
     TextRepository,
     UserRepository,
 )
@@ -71,6 +82,7 @@ from services.channel_service import (
     channel_join_keyboard,
     channel_join_url,
     defer_user_update,
+    get_required_channels,
     invalidate_member_cache,
     take_deferred_update,
 )
@@ -191,6 +203,51 @@ class RepositoryTests(unittest.IsolatedAsyncioTestCase):
                 await db.close()
 
 
+class EngagementRepositoryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_promo_redemption_is_single_use_and_credits_balance(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db = DatabaseManager(str(Path(temp_dir) / "engagement.sqlite"))
+            await db.connect()
+            users = UserRepository(db)
+            promos = PromotionRepository(db)
+            try:
+                await users.get_or_create(321, None, "Promo User")
+                await users.get_or_create(322, None, "Other User")
+                self.assertTrue(await promos.create("WELCOME", 5000, 1, None, 7))
+
+                self.assertEqual(await promos.redeem("WELCOME", 321), ("redeemed", 5000))
+                self.assertEqual(await promos.redeem("WELCOME", 321), ("already_used", 0))
+                self.assertEqual(await promos.redeem("WELCOME", 322), ("exhausted", 0))
+                self.assertTrue(
+                    await promos.create(
+                        "OLDPROMO", 1000, 5, "2000-01-01 00:00:00", 7
+                    )
+                )
+                self.assertEqual(await promos.redeem("OLDPROMO", 322), ("expired", 0))
+                user = await users.get_by_id(321)
+                self.assertEqual(user["balance"], 5000)
+            finally:
+                await db.close()
+
+    async def test_support_ticket_messages_stop_after_close(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db = DatabaseManager(str(Path(temp_dir) / "support.sqlite"))
+            await db.connect()
+            tickets = SupportTicketRepository(db)
+            try:
+                ticket_id = await tickets.create(654, "To‘lov holati")
+                self.assertTrue(
+                    await tickets.add_message(ticket_id, 7, "Tekshirmoqdaman")
+                )
+                self.assertEqual(len(await tickets.list_messages(ticket_id)), 2)
+                self.assertTrue(await tickets.close(ticket_id))
+                self.assertFalse(
+                    await tickets.add_message(ticket_id, 7, "Yana javob")
+                )
+            finally:
+                await db.close()
+
+
 class TextServiceTests(unittest.TestCase):
     def test_format_arguments_are_escaped_for_html_messages(self) -> None:
         service = TextService(None, None)
@@ -242,6 +299,40 @@ class RequiredChannelTests(unittest.IsolatedAsyncioTestCase):
             keyboard.inline_keyboard[0][0].url, "https://t.me/publicchannel"
         )
 
+    def test_multiple_required_channels_build_separate_join_buttons(self) -> None:
+        config = load_config()
+        settings = FakeTextService(
+            {
+                "required_channels": json.dumps(
+                    [
+                        {
+                            "ref": "@firstchannel",
+                            "link": "https://t.me/firstchannel",
+                            "title": "Birinchi",
+                        },
+                        {
+                            "ref": "-100123456789",
+                            "link": "https://t.me/+invite",
+                            "title": "Ikkinchi",
+                        },
+                    ]
+                )
+            }
+        )
+
+        channels = get_required_channels(config, settings)
+        keyboard = channel_join_keyboard(config, settings)
+
+        self.assertEqual(len(channels), 2)
+        self.assertEqual(len(keyboard.inline_keyboard), 3)
+        self.assertEqual(
+            keyboard.inline_keyboard[0][0].url, "https://t.me/firstchannel"
+        )
+        self.assertEqual(
+            keyboard.inline_keyboard[1][0].url, "https://t.me/+invite"
+        )
+        self.assertEqual(keyboard.inline_keyboard[2][0].callback_data, "chan_check")
+
     async def test_blocked_message_is_saved_for_later(self) -> None:
         user_id = 987654322
         invalidate_member_cache(user_id)
@@ -272,6 +363,49 @@ class RequiredChannelTests(unittest.IsolatedAsyncioTestCase):
 
         handler.assert_not_awaited()
         self.assertIs(take_deferred_update(user_id), update)
+
+    async def test_middleware_requires_membership_in_every_channel(self) -> None:
+        user_id = 987654323
+        invalidate_member_cache(user_id)
+        channels = [
+            {"ref": "@firstchannel", "link": "https://t.me/firstchannel", "title": "Birinchi"},
+            {"ref": "-100123456789", "link": "https://t.me/+invite", "title": "Ikkinchi"},
+        ]
+        message = Message(
+            message_id=2,
+            date=datetime.now(),
+            chat=Chat(id=user_id, type="private"),
+            from_user=User(id=user_id, is_bot=False, first_name="User"),
+            text="/orders",
+        )
+        bot = SimpleNamespace(
+            get_chat_member=AsyncMock(
+                side_effect=[
+                    SimpleNamespace(status="member"),
+                    SimpleNamespace(status="left"),
+                ]
+            )
+        )
+        handler = AsyncMock()
+        data = {
+            "text_service": FakeTextService(
+                {"required_channels": json.dumps(channels)}
+            ),
+            "bot": bot,
+            "event_update": Update(update_id=12347, message=message),
+        }
+        with patch.dict(
+            os.environ,
+            {"REQUIRED_CHANNEL": "", "ADMIN_IDS": ""},
+            clear=False,
+        ):
+            data["config"] = load_config()
+        with patch("services.channel_service.send_join_prompt", new_callable=AsyncMock) as prompt:
+            await RequiredChannelMiddleware()(handler, message, data)
+
+        handler.assert_not_awaited()
+        prompt.assert_awaited_once()
+        self.assertEqual(bot.get_chat_member.await_count, 2)
 
     async def test_confirmed_membership_replays_deferred_update_once(self) -> None:
         user_id = 987654321
@@ -393,6 +527,18 @@ class BugfixAndUiTests(unittest.IsolatedAsyncioTestCase):
                     admin_referral_keyboard("1", "purchase", "5"),
                     admin_settings_keyboard(),
                     admin_stats_keyboard(),
+                    promo_admin_keyboard(
+                        [
+                            {
+                                "code": "TEST",
+                                "used_count": 1,
+                                "max_uses": 2,
+                                "is_active": 1,
+                            }
+                        ]
+                    ),
+                    loyalty_admin_keyboard(),
+                    support_ticket_keyboard(3),
                     admin_apilarim_keyboard({"stars": True, "premium": False, "gifts": True, "rent": True, "nft": False}),
                     apilarim_nft_menu_keyboard(),
                     apilarim_collections_keyboard([{"address": "0:abc", "name": "Cool"}], "rent"),
@@ -413,9 +559,19 @@ class BugfixAndUiTests(unittest.IsolatedAsyncioTestCase):
 
                 self.assertTrue(validate_widget_size(_STARS_CALC_HTML))
                 self.assertTrue(validate_widget_size(_CABINET_WIDGET_HTML))
+                self.assertTrue(validate_widget_size(_ORDERS_WIDGET_HTML))
                 self.assertTrue(validate_widget_size(_ADMIN_STATS_WIDGET_HTML))
 
                 self.assertTrue(build_welcome_rich_message("Ali", "Hi", 250, 1).blocks)
+                self.assertTrue(build_help_rich_message().blocks)
+                self.assertTrue(
+                    build_loyalty_rich_message(
+                        250_000,
+                        {"silver": 100_000, "gold": 500_000, "platinum": 2_000_000},
+                    ).blocks
+                )
+                self.assertTrue(build_support_ticket_rich_message(1, 2, "Yordam").blocks)
+                self.assertTrue(build_promo_redeemed_rich_message("WELCOME", 5000).blocks)
                 self.assertTrue(
                     build_cabinet_rich_message(
                         {"user_id": 1, "balance": 1000, "total_spent": 500, "referrals_count": 2},

@@ -123,6 +123,43 @@ document.getElementById('btn').onclick=()=>{{
 }};
 </script></body></html>"""
 
+_ORDERS_WIDGET_HTML = f"""<!DOCTYPE html><html><head><meta charset="utf-8"><style>{_WIDGET_CSS}
+.or{{display:grid;grid-template-columns:1fr auto;gap:6px;padding:8px 10px;margin-bottom:6px;background:var(--card);border:1px solid var(--bd);border-radius:8px}}
+.nm{{font-size:12px;font-weight:600}}.st{{font-size:11px;color:var(--muted)}}.am{{font-size:12px;font-weight:700;text-align:right}}
+</style></head>
+<body class="light">
+<div class="hd"><span class="tt">📦 Buyurtmalarim</span><span class="bg" id="cnt">0</span></div>
+<div id="list"></div>
+<button class="bt" id="rf">🔄 Holatlarni yangilash</button>
+<div class="nt" id="nt"></div>
+<script>
+const W=window.TelegramWidget;
+const fmt=n=>Math.round(Number(n)||0).toString().replace(/\\B(?=(\\d{{3}})+(?!\\d))/g,' ');
+const labels={{pending:'Kutilmoqda',processing:'Jarayonda',completed:'Bajarildi',partial:'Qisman',rejected:'Rad etildi',api_failed:'Xatolik',review:'Tekshiruvda',cancelled:'Bekor qilindi'}};
+const th=()=>{{document.body.className=(W.colorScheme==='dark'?'dark':'light');}};
+const render=()=>{{
+  let d={{orders:[]}};
+  try{{d=JSON.parse(W.chatData||'{{}}');}}catch(_){{}}
+  const list=document.getElementById('list');list.replaceChildren();
+  const orders=Array.isArray(d.orders)?d.orders:[];
+  document.getElementById('cnt').textContent=orders.length+' ta';
+  if(!orders.length){{const empty=document.createElement('div');empty.className='nt';empty.textContent='Buyurtmalar topilmadi';list.appendChild(empty);return;}}
+  orders.forEach(o=>{{
+    const row=document.createElement('div');row.className='or';
+    const info=document.createElement('div');
+    const name=document.createElement('div');name.className='nm';name.textContent=o.item_title||o.order_type||'Buyurtma';
+    const status=document.createElement('div');status.className='st';status.textContent=(labels[o.status]||o.status||'Holat noma’lum')+' · '+String(o.order_uid||'').slice(-8);
+    const amount=document.createElement('div');amount.className='am';amount.textContent=fmt(o.amount_uzs)+' so‘m';
+    info.append(name,status);row.append(info,amount);list.appendChild(row);
+  }});
+}};
+W.onEvent('themeChanged',th);W.onEvent('chatDataChanged',render);th();render();
+document.getElementById('rf').onclick=()=>{{
+  const nt=document.getElementById('nt');nt.textContent='Yangilanmoqda...';
+  W.request('orders_refresh').then(()=>{{nt.textContent='✅ Yangilandi';}}).catch(e=>{{nt.textContent='Xato: '+(e.code||e);}});
+}};
+</script></body></html>"""
+
 _ADMIN_STATS_WIDGET_HTML = f"""<!DOCTYPE html><html><head><meta charset="utf-8"><style>{_WIDGET_CSS}</style></head>
 <body class="light">
 <div class="hd"><span class="tt">📊 Admin Jonli Panel</span><span class="bg" id="ap">Avtonarx</span></div>
@@ -253,6 +290,36 @@ async def send_cabinet_widget(
         fallback_html=fallback,
         height=245,
         message_effect_id=EFFECT_CELEBRATION,
+    )
+
+
+async def send_orders_widget(
+    message: Message, orders: list[dict[str, Any]]
+) -> Message:
+    payload = {
+        "orders": [
+            {
+                "order_uid": str(order["order_uid"]),
+                "order_type": str(order["order_type"]),
+                "item_title": str(order.get("item_title") or order["order_type"]),
+                "amount_uzs": int(order["amount_uzs"]),
+                "status": str(order["status"]),
+            }
+            for order in orders[:10]
+        ]
+    }
+    fallback = (
+        f"{ce('bag')} <b>Buyurtmalar vidjeti</b>\n\n"
+        f"So‘nggi buyurtmalar: <b>{len(payload['orders'])} ta</b>\n"
+        "To‘liq ro‘yxat uchun /orders buyrug‘idan foydalaning."
+    )
+    return await _send_widget_safe(
+        message,
+        _ORDERS_WIDGET_HTML,
+        payload,
+        caption=f"{ce('bag')} <b>Buyurtmalar jonli vidjeti</b>",
+        fallback_html=fallback,
+        height=330,
     )
 
 

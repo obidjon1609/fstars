@@ -8,10 +8,12 @@ from bot.handlers.moderation import router as moderation_router
 from bot.handlers.navigation import router as navigation_router
 from bot.handlers.payment_handlers import router as payment_router
 from bot.handlers.post_stars_flow import router as post_stars_router
+from bot.handlers.promotions import router as promotions_router
 from bot.handlers.topup_flow import router as topup_router
 from bot.handlers.user_menu import router as user_menu_router
 from bot.handlers.widget_handlers import router as widget_router
 from bot.handlers.receipt_handlers import router as receipt_router
+from bot.handlers.support import router as support_router
 
 
 def get_main_router() -> Router:
@@ -28,6 +30,8 @@ def get_main_router() -> Router:
     root.include_router(apilarim_router)
     root.include_router(user_menu_router)
     root.include_router(contest_router)
+    root.include_router(support_router)
+    root.include_router(promotions_router)
     channel_middleware = RequiredChannelMiddleware()
     root.message.middleware(channel_middleware)
     root.callback_query.middleware(channel_middleware)

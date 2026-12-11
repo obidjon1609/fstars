@@ -13,6 +13,7 @@ from bot.ui.telegram_ui import safe_send_message
 from bot.ui.widgets import (
     send_admin_stats_widget,
     send_cabinet_widget,
+    send_orders_widget,
     send_stars_calculator_widget,
 )
 from config import Config
@@ -63,6 +64,18 @@ async def cb_open_cabinet_widget(
     pending = await order_repo.count_user_pending_orders(callback.from_user.id)
     await callback.answer()
     await send_cabinet_widget(callback.message, user, pending)
+
+
+@router.callback_query(F.data == "open_widget:orders")
+async def cb_open_orders_widget(
+    callback: CallbackQuery, order_repo: OrderRepository
+) -> None:
+    if not callback.message:
+        await callback.answer()
+        return
+    orders = await order_repo.get_user_orders(callback.from_user.id, limit=10)
+    await callback.answer()
+    await send_orders_widget(callback.message, orders)
 
 
 @router.callback_query(F.data == "open_widget:stars_calc")
@@ -127,6 +140,24 @@ async def handle_widget_query(
 ) -> None:
     data = query.data.strip()
     user_id = query.from_user.id
+
+    if data == "orders_refresh":
+        orders = await order_repo.get_user_orders(user_id, limit=10)
+        payload = {
+            "orders": [
+                {
+                    "order_uid": str(order["order_uid"]),
+                    "order_type": str(order["order_type"]),
+                    "item_title": str(order.get("item_title") or order["order_type"]),
+                    "amount_uzs": int(order["amount_uzs"]),
+                    "status": str(order["status"]),
+                }
+                for order in orders
+            ]
+        }
+        await query.answer(json.dumps({"ok": True}))
+        await _update_widget_chat_data(bot, query, payload)
+        return
 
     if data == "stars_refresh":
         user = await user_repo.get_by_id(user_id)

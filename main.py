@@ -17,8 +17,10 @@ from database import (
     ContestRepository,
     DatabaseManager,
     OrderRepository,
+    PromotionRepository,
     ProductRepository,
     SettingsRepository,
+    SupportTicketRepository,
     TextRepository,
     UserRepository,
 )
@@ -102,6 +104,8 @@ async def main() -> None:
     settings_repo = SettingsRepository(db)
     audit_repo = AuditRepository(db)
     contest_repo = ContestRepository(db)
+    promotion_repo = PromotionRepository(db)
+    support_ticket_repo = SupportTicketRepository(db)
 
     text_service = TextService(text_repo, settings_repo)
     await text_service.refresh()
@@ -144,6 +148,9 @@ async def main() -> None:
             BotCommand(command="app", description="FStars Mini App"),
             BotCommand(command="orders", description="Buyurtmalarim"),
             BotCommand(command="help", description="Yordam"),
+            BotCommand(command="support", description="Qo‘llab-quvvatlash"),
+            BotCommand(command="promo", description="Promo kod"),
+            BotCommand(command="loyalty", description="Sodiqlik darajasi"),
         ]
     )
     web_runner = await start_server(
@@ -194,6 +201,8 @@ async def main() -> None:
             "settings_repo": settings_repo,
             "audit_repo": audit_repo,
             "contest_repo": contest_repo,
+            "promotion_repo": promotion_repo,
+            "support_ticket_repo": support_ticket_repo,
             "text_service": text_service,
             "gifter_service": gifter_service,
             "apilarim_service": apilarim_service,

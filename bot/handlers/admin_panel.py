@@ -1,5 +1,7 @@
 import asyncio
 import html
+import json
+import logging
 import os
 import tempfile
 from typing import Any
@@ -21,6 +23,8 @@ from bot.keyboards.inline import (
     admin_referral_keyboard,
     admin_settings_keyboard,
     admin_stats_keyboard,
+    loyalty_admin_keyboard,
+    promo_admin_keyboard,
 )
 from bot.keyboards.reply import (
     ADMIN_BTN_APILARIM,
@@ -42,11 +46,16 @@ from database import DatabaseManager
 from database.repositories import (
     AuditRepository,
     OrderRepository,
+    PromotionRepository,
     ProductRepository,
     UserRepository,
 )
 from services.apilarim_service import ApilarimService
-from services.channel_service import channel_ref_from_link, fetch_channel_title
+from services.channel_service import (
+    channel_ref_from_link,
+    fetch_channel_title,
+    normalize_channel_ref,
+)
 from services.gifter_service import GifterService
 from services.pricing_service import PricingService, sync_star_prices
 from services.rent_utils import is_valid_ton_address
@@ -54,6 +63,7 @@ from services.text_service import TextService
 
 
 router = Router()
+logger = logging.getLogger(__name__)
 
 ALLOWED_SETTING_KEYS = frozenset(
     {
@@ -73,6 +83,9 @@ ALLOWED_SETTING_KEYS = frozenset(
         "apilarim_nft_enabled",
         "required_channel_link",
         "logs_channel_link",
+        "loyalty_silver_threshold",
+        "loyalty_gold_threshold",
+        "loyalty_platinum_threshold",
     }
 )
 
@@ -80,6 +93,46 @@ CHANNEL_LINK_SETTINGS: dict[str, tuple[str, str]] = {
     "required_channel_link": ("required_channel", "required_channel_title"),
     "logs_channel_link": ("logs_channel", "logs_channel_title"),
 }
+
+
+def _parse_required_channels(raw: str) -> list[dict[str, str]]:
+    channels: list[dict[str, str]] = []
+    for line in raw.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        if "|" in line:
+            raw_ref, raw_link = (part.strip() for part in line.split("|", 1))
+            channel_ref = normalize_channel_ref(raw_ref)
+            link = raw_link
+            if channel_ref is None or not link.startswith(
+                ("https://t.me/", "http://t.me/", "https://telegram.me/", "http://telegram.me/")
+            ):
+                raise ValueError("ID bilan birga to‘g‘ri Telegram havolasini kiriting.")
+        else:
+            if line.startswith("-") or line.isdigit():
+                raise ValueError(
+                    "Kanal IDsi bilan birga taklif havolasini "
+                    "-100... | https://t.me/+... ko‘rinishida kiriting."
+                )
+            channel_ref = channel_ref_from_link(line)
+            if channel_ref is None:
+                raise ValueError(
+                    "Kanalni aniqlab bo‘lmadi. Yopiq kanal uchun ID | havola formatidan foydalaning."
+                )
+            link = line
+            if link.startswith("@"):
+                link = f"https://t.me/{link.lstrip('@')}"
+            elif link.startswith(("t.me/", "telegram.me/")):
+                link = f"https://{link}"
+            elif not link.startswith(("https://", "http://")):
+                link = f"https://t.me/{str(channel_ref).lstrip('@')}"
+        if not any(item["ref"] == str(channel_ref) for item in channels):
+            channels.append({"ref": str(channel_ref), "link": link})
+    if not channels:
+        raise ValueError("Kamida bitta kanal kiriting.")
+    return channels
+
 
 APILARIM_ADMIN_SERVICES: tuple[tuple[str, str, str], ...] = (
     ("stars", "apilarim_stars_enabled", "Stars yuborish"),
@@ -175,6 +228,7 @@ async def admin_hub_nav_cb(
     user_repo: UserRepository,
     order_repo: OrderRepository,
     apilarim_service: ApilarimService,
+    promotion_repo: PromotionRepository,
 ) -> None:
     target = callback.data.split(":", 1)[1]
     if target == "hub":
@@ -246,6 +300,26 @@ async def admin_hub_nav_cb(
             f"{ce('trophy')} <b>Konkurs boshqaruvi</b>\n\n"
             "Konkurs e'lon qiling, ishtirokchilarni kuzating va g'olibni tanlang.",
             reply_markup=admin_contest_keyboard(),
+        )
+    elif target == "promos":
+        promos = await promotion_repo.list_recent()
+        await safe_edit_text(
+            callback.message,
+            f"{ce('gift')} <b>Promokodlar</b>\n\n"
+            "Kod foydalanuvchi balansiga belgilangan bonusni qo‘shadi. "
+            "Kod ustiga bosib uni yoqing yoki o‘chiring.",
+            reply_markup=promo_admin_keyboard(promos),
+        )
+    elif target == "loyalty":
+        await safe_edit_text(
+            callback.message,
+            f"{ce('trophy')} <b>Sodiqlik darajalari</b>\n\n"
+            f"🥉 Bronza: 0 so‘mdan\n"
+            f"🥈 Kumush: {text_service.get_int_setting('loyalty_silver_threshold', 100000):,} so‘m\n"
+            f"🥇 Oltin: {text_service.get_int_setting('loyalty_gold_threshold', 500000):,} so‘m\n"
+            f"💎 Platina: {text_service.get_int_setting('loyalty_platinum_threshold', 2000000):,} so‘m\n\n"
+            "Daraja foydalanuvchining jami xaridiga qarab belgilanadi.",
+            reply_markup=loyalty_admin_keyboard(),
         )
     elif target == "user_menu":
         await state.clear()
@@ -924,6 +998,20 @@ async def _settings_text(
         or text_service.get_setting("required_channel")
         or "O‘rnatilmagan"
     )
+    try:
+        configured_channels = json.loads(
+            text_service.get_setting("required_channels", "") or "[]"
+        )
+    except json.JSONDecodeError:
+        configured_channels = []
+    if isinstance(configured_channels, list) and len(configured_channels) > 1:
+        req_channel += f" (+{len(configured_channels) - 1} ta kanal)"
+    loyalty_thresholds = (
+        f"🥉 / 🥈 / 🥇 / 💎: "
+        f"0 / {text_service.get_int_setting('loyalty_silver_threshold', 100000):,} / "
+        f"{text_service.get_int_setting('loyalty_gold_threshold', 500000):,} / "
+        f"{text_service.get_int_setting('loyalty_platinum_threshold', 2000000):,} so‘m"
+    )
     logs_channel = (
         text_service.get_setting("logs_channel_title")
         or text_service.get_setting("logs_channel")
@@ -932,6 +1020,7 @@ async def _settings_text(
     return (
         f"{ce('card')} <b>Karta va tizim sozlamalari</b>\n\n"
         f"{ce('megaphone')} Majburiy kanal: <b>{html.escape(req_channel)}</b>\n"
+        f"{ce('trophy')} Sodiqlik: <b>{loyalty_thresholds}</b>\n"
         f"{ce('memo')} Loglar kanali: <b>{html.escape(logs_channel)}</b>\n\n"
         f"{ce('card')} Karta: <code>{html.escape(text_service.get_setting('card_number'))}</code>\n"
         f"{ce('user')} Karta egasi: <b>{html.escape(text_service.get_setting('card_holder'))}</b>\n"
@@ -973,10 +1062,21 @@ async def set_edit_cb(
         return
     await state.update_data(setting_key=key)
     await state.set_state(AdminState.settings_waiting_value)
-    if key in CHANNEL_LINK_SETTINGS:
+    if key == "required_channel_link":
+        prompt = (
+            f"{ce('megaphone')} Har bir majburiy kanalni alohida qatorda kiriting:\n"
+            "<code>@kanal</code> yoki <code>https://t.me/kanal</code>\n"
+            "Yopiq kanal: <code>-1001234567890 | https://t.me/+taklif</code>"
+        )
+    elif key in CHANNEL_LINK_SETTINGS:
         prompt = (
             f"{ce('megaphone')} Kanal linkini kiriting "
             "(https://t.me/... yoki @username):"
+        )
+    elif key.startswith("loyalty_"):
+        prompt = (
+            f"{ce('trophy')} Yangi jami xarid chegarasini so‘mda kiriting. "
+            "Darajalar tartibi Kumush < Oltin < Platina bo‘lishi shart:"
         )
     else:
         prompt = (
@@ -1006,7 +1106,14 @@ async def set_save_value(
         return
     val = message.text.strip()
     channel_ref = None
-    if key in CHANNEL_LINK_SETTINGS:
+    required_channels: list[dict[str, str]] | None = None
+    if key == "required_channel_link":
+        try:
+            required_channels = _parse_required_channels(val)
+        except ValueError as exc:
+            await safe_answer(message, f"{ce('warning')} {html.escape(str(exc))}")
+            return
+    elif key in CHANNEL_LINK_SETTINGS:
         if val:
             channel_ref = channel_ref_from_link(val)
             if channel_ref is None:
@@ -1022,20 +1129,98 @@ async def set_save_value(
     if key == "min_post_stars" and (not val.isdigit() or not 1 <= int(val) <= 100_000):
         await safe_answer(message, f"{ce('warning')} Kamida 1, ko‘pi bilan 100 000 bo‘lishi kerak.")
         return
+    if key.startswith("loyalty_"):
+        if not val.isdigit() or int(val) < 1:
+            await safe_answer(message, f"{ce('warning')} Musbat butun son kiriting.")
+            return
+        thresholds = {
+            "loyalty_silver_threshold": text_service.get_int_setting(
+                "loyalty_silver_threshold", 100_000
+            ),
+            "loyalty_gold_threshold": text_service.get_int_setting(
+                "loyalty_gold_threshold", 500_000
+            ),
+            "loyalty_platinum_threshold": text_service.get_int_setting(
+                "loyalty_platinum_threshold", 2_000_000
+            ),
+        }
+        thresholds[key] = int(val)
+        if not (
+            thresholds["loyalty_silver_threshold"]
+            < thresholds["loyalty_gold_threshold"]
+            < thresholds["loyalty_platinum_threshold"]
+        ):
+            await safe_answer(
+                message,
+                f"{ce('warning')} Chegaralar Kumush < Oltin < Platina tartibida bo‘lishi kerak.",
+            )
+            return
     if key in {"rent_ton_wallet", "ton_wallet"} and not is_valid_ton_address(val):
         await safe_answer(message, f"{ce('warning')} To‘g‘ri TON wallet manzilini kiriting.")
         return
     if key in {"stars_uzs_rate", "ton_uzs_rate"} and (not val.isdigit() or int(val) < 1):
         await safe_answer(message, f"{ce('warning')} Musbat butun son kiriting.")
         return
+    if key == "required_channel_link" and required_channels:
+        for channel in required_channels:
+            channel_ref_value = normalize_channel_ref(channel["ref"])
+            try:
+                bot_member = (
+                    await bot.get_chat_member(channel_ref_value, bot.id)
+                    if channel_ref_value is not None
+                    else None
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Could not verify bot permissions in required channel %s: %s",
+                    channel["ref"],
+                    exc,
+                )
+                await safe_answer(
+                    message,
+                    f"{ce('warning')} Bot kanalga kira olmayapti: "
+                    f"<code>{html.escape(channel['ref'])}</code>.",
+                )
+                return
+            bot_status = str(getattr(bot_member, "status", "")).lower()
+            if bot_status not in {"creator", "administrator"}:
+                await safe_answer(
+                    message,
+                    f"{ce('warning')} Botni "
+                    f"<code>{html.escape(channel['ref'])}</code> kanalida admin qiling.",
+                )
+                return
+            channel_title = (
+                await fetch_channel_title(bot, channel_ref_value)
+                if channel_ref_value is not None
+                else ""
+            )
+            if not channel_title:
+                await safe_answer(
+                    message,
+                    f"{ce('warning')} <code>{html.escape(channel['ref'])}</code> "
+                    "kanaliga botni admin qilib, kanal ma’lumotlarini tekshiring.",
+                )
+                return
+            channel["title"] = channel_title
     old_star_rate = (
         text_service.get_int_setting("stars_uzs_rate", 250)
         if key == "stars_uzs_rate"
         else 0
     )
     await text_service.set_setting(key, val)
-    channel_keys = CHANNEL_LINK_SETTINGS.get(key)
-    if channel_keys:
+    if key == "required_channel_link" and required_channels:
+        await text_service.set_setting(
+            "required_channels",
+            json.dumps(required_channels, ensure_ascii=False),
+        )
+        await text_service.set_setting("required_channel", required_channels[0]["ref"])
+        await text_service.set_setting("required_channel_link", required_channels[0]["link"])
+        await text_service.set_setting(
+            "required_channel_title", required_channels[0]["title"]
+        )
+    elif key in CHANNEL_LINK_SETTINGS:
+        channel_keys = CHANNEL_LINK_SETTINGS[key]
         channel_key, title_key = channel_keys
         channel_title = ""
         if channel_ref is not None:
@@ -1049,7 +1234,14 @@ async def set_save_value(
         synced_products = await sync_star_prices(
             text_service, product_repo, old_star_rate
         )
-    await audit_repo.log(message.from_user.id, f"update_setting:{key}", val)
+    audit_details = (
+        f"count={len(required_channels)}"
+        if key == "required_channel_link" and required_channels
+        else val
+    )
+    await audit_repo.log(
+        message.from_user.id, f"update_setting:{key}", audit_details
+    )
     await state.clear()
     extra = ""
     if key == "stars_uzs_rate":
