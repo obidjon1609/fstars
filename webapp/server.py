@@ -261,11 +261,13 @@ async def _fulfill_paid_order(
         f"{ce('money')} Summa: <b>{amount_uzs:,} so‘m</b>"
     )
     kb = manual_fulfillment_keyboard(order_uid)
-    for aid in _admin_ids(config):
-        try:
-            await safe_send_message(bot, aid, fulfillment_text, reply_markup=kb)
-        except Exception:
-            pass
+    await asyncio.gather(
+        *(
+            safe_send_message(bot, aid, fulfillment_text, reply_markup=kb)
+            for aid in _admin_ids(config)
+        ),
+        return_exceptions=True,
+    )
     return (await order_repo.get_by_uid(order_uid)) or order
 
 
@@ -330,13 +332,15 @@ async def handle_bootstrap(request: web.Request) -> web.Response:
     text_service: TextService = request.app["text_service"]
     config: Config = request.app["config"]
 
-    user, _ = await user_repo.get_or_create(
-        user_id=auth_user.user_id,
-        username=auth_user.username,
-        full_name=auth_user.full_name,
+    (user, _), pending_orders, bot_username = await asyncio.gather(
+        user_repo.get_or_create(
+            user_id=auth_user.user_id,
+            username=auth_user.username,
+            full_name=auth_user.full_name,
+        ),
+        order_repo.count_user_pending_orders(auth_user.user_id),
+        _get_bot_username(request.app),
     )
-    pending_orders = await order_repo.count_user_pending_orders(auth_user.user_id)
-    bot_username = await _get_bot_username(request.app)
 
     ton_wallet = _get_ton_wallet(text_service)
     rent_wallet = text_service.get_setting("rent_ton_wallet").strip()
@@ -597,13 +601,12 @@ async def handle_create_order(request: web.Request) -> web.Response:
         status="pending",
         item_title=item_title,
     )
-    await log_order_created(
-        request.app["bot"], request.app["config"], order, auth_user, text_service
-    )
-
     if payment_method == "balance":
-        paid = await user_repo.pay_order_from_balance(
-            order_uid, auth_user.user_id, amount_uzs
+        paid, _ = await asyncio.gather(
+            user_repo.pay_order_from_balance(order_uid, auth_user.user_id, amount_uzs),
+            log_order_created(
+                request.app["bot"], request.app["config"], order, auth_user, text_service
+            ),
         )
         if not paid:
             await order_repo.cancel_pending_order(order_uid, auth_user.user_id)
@@ -623,7 +626,12 @@ async def handle_create_order(request: web.Request) -> web.Response:
             }
         )
 
-    payment_info = await _build_payment_payload(request.app, order, payment_method)
+    _, payment_info = await asyncio.gather(
+        log_order_created(
+            request.app["bot"], request.app["config"], order, auth_user, text_service
+        ),
+        _build_payment_payload(request.app, order, payment_method),
+    )
     return web.json_response(
         {
             "ok": True,
@@ -737,6 +745,53 @@ async def handle_verify_order_ton(request: web.Request) -> web.Response:
     )
 
 
+async def _send_receipt_to_admin(
+    bot: Bot,
+    admin_id: int,
+    *,
+    is_photo: bool,
+    file_bytes: bytes,
+    filename: str,
+    caption: str,
+    kb: InlineKeyboardMarkup,
+) -> tuple[int, str | None, str | None] | None:
+    async def _send(
+        cap: str, markup: InlineKeyboardMarkup
+    ) -> tuple[int, str | None, str | None]:
+        input_file = BufferedInputFile(file_bytes, filename=filename)
+        if is_photo:
+            sent = await bot.send_photo(
+                admin_id, photo=input_file, caption=cap, reply_markup=markup
+            )
+            return (
+                sent.message_id,
+                sent.photo[-1].file_id if sent.photo else None,
+                sent.photo[-1].file_unique_id if sent.photo else None,
+            )
+        sent = await bot.send_document(
+            admin_id, document=input_file, caption=cap, reply_markup=markup
+        )
+        return (
+            sent.message_id,
+            sent.document.file_id if sent.document else None,
+            sent.document.file_unique_id if sent.document else None,
+        )
+
+    try:
+        return await _send(caption, kb)
+    except Exception as exc:
+        if "emoji" in str(exc).lower() or "premium" in str(exc).lower():
+            try:
+                return await _send(
+                    strip_custom_emojis_html(caption),
+                    strip_keyboard_custom_emojis(kb),
+                )
+            except Exception:
+                pass
+        logger.warning("Failed to send WebApp receipt to admin %s: %s", admin_id, exc)
+        return None
+
+
 async def handle_upload_receipt(request: web.Request) -> web.Response:
     auth_user = _authenticate(request)
     _enforce_rate_limit(request, auth_user.user_id, "upload_receipt")
@@ -828,53 +883,29 @@ async def handle_upload_receipt(request: web.Request) -> web.Response:
     tg_file_id: str | None = None
     tg_unique_id: str | None = None
 
-    for admin_id in admins:
-        try:
-            input_file = BufferedInputFile(file_bytes, filename=f"{order_uid}.{ext}")
-            if is_photo:
-                sent = await bot.send_photo(
-                    admin_id, photo=input_file, caption=caption, reply_markup=kb
-                )
-                tg_file_id = sent.photo[-1].file_id if sent.photo else tg_file_id
-                tg_unique_id = (
-                    sent.photo[-1].file_unique_id if sent.photo else tg_unique_id
-                )
-            else:
-                sent = await bot.send_document(
-                    admin_id, document=input_file, caption=caption, reply_markup=kb
-                )
-                tg_file_id = sent.document.file_id if sent.document else tg_file_id
-                tg_unique_id = (
-                    sent.document.file_unique_id if sent.document else tg_unique_id
-                )
-            admin_messages[str(admin_id)] = sent.message_id
-        except Exception as exc:
-            if "emoji" in str(exc).lower() or "premium" in str(exc).lower():
-                try:
-                    clean_cap = strip_custom_emojis_html(caption)
-                    clean_kb = strip_keyboard_custom_emojis(kb)
-                    input_file = BufferedInputFile(file_bytes, filename=f"{order_uid}.{ext}")
-                    if is_photo:
-                        sent = await bot.send_photo(
-                            admin_id, photo=input_file, caption=clean_cap, reply_markup=clean_kb
-                        )
-                        tg_file_id = sent.photo[-1].file_id if sent.photo else tg_file_id
-                        tg_unique_id = (
-                            sent.photo[-1].file_unique_id if sent.photo else tg_unique_id
-                        )
-                    else:
-                        sent = await bot.send_document(
-                            admin_id, document=input_file, caption=clean_cap, reply_markup=clean_kb
-                        )
-                        tg_file_id = sent.document.file_id if sent.document else tg_file_id
-                        tg_unique_id = (
-                            sent.document.file_unique_id if sent.document else tg_unique_id
-                        )
-                    admin_messages[str(admin_id)] = sent.message_id
-                    continue
-                except Exception:
-                    pass
-            logger.warning("Failed to send WebApp receipt to admin %s: %s", admin_id, exc)
+    send_results = await asyncio.gather(
+        *(
+            _send_receipt_to_admin(
+                bot,
+                admin_id,
+                is_photo=is_photo,
+                file_bytes=file_bytes,
+                filename=f"{order_uid}.{ext}",
+                caption=caption,
+                kb=kb,
+            )
+            for admin_id in admins
+        )
+    )
+    for admin_id, sent in zip(admins, send_results):
+        if sent is None:
+            continue
+        message_id, file_id, unique_id = sent
+        admin_messages[str(admin_id)] = message_id
+        if file_id:
+            tg_file_id = file_id
+        if unique_id:
+            tg_unique_id = unique_id
 
     unique_token = tg_unique_id or digest
     file_ref = tg_file_id or digest
@@ -976,10 +1007,12 @@ async def handle_admin_overview(request: web.Request) -> web.Response:
     user_repo: UserRepository = request.app["user_repo"]
     product_repo: ProductRepository = request.app["product_repo"]
 
-    counts = await order_repo.get_status_counts()
-    stats = await order_repo.get_stats()
-    users_count = await user_repo.count_users()
-    products = await product_repo.get_all()
+    counts, stats, users_count, products = await asyncio.gather(
+        order_repo.get_status_counts(),
+        order_repo.get_stats(),
+        user_repo.count_users(),
+        product_repo.get_all(),
+    )
 
     return web.json_response(
         {
@@ -1418,10 +1451,13 @@ async def handle_admin_settings_set(request: web.Request) -> web.Response:
     text_service: TextService = request.app["text_service"]
     audit_repo: AuditRepository = request.app["audit_repo"]
     updated: dict[str, str] = {}
-    for key, raw in values.items():
-        clean = _validate_admin_setting(str(key), raw)
-        await text_service.set_setting(str(key), clean)
-        updated[str(key)] = clean
+    try:
+        for key, raw in values.items():
+            clean = _validate_admin_setting(str(key), raw)
+            await text_service.settings_repo.set_value(str(key), clean)
+            updated[str(key)] = clean
+    finally:
+        await text_service.refresh()
     await audit_repo.log(
         admin_user.user_id,
         "webapp_update_settings",
@@ -1655,16 +1691,18 @@ async def handle_v2_bootstrap(request: web.Request) -> web.Response:
     user_repo: UserRepository = request.app["user_repo"]
     text_service: TextService = request.app["text_service"]
 
-    user, _ = await user_repo.get_or_create(
-        user_id=auth_user.user_id,
-        username=auth_user.username,
-        full_name=auth_user.full_name,
-    )
-
-    pricing_resp, balance_resp, status_resp = await asyncio.gather(
-        apilarim.get_pricing(),
-        apilarim.get_balance(),
-        apilarim.get_services_status(),
+    (user, _), pricing_resp, balance_resp, status_resp, bot_status = (
+        await asyncio.gather(
+            user_repo.get_or_create(
+                user_id=auth_user.user_id,
+                username=auth_user.username,
+                full_name=auth_user.full_name,
+            ),
+            apilarim.get_pricing(),
+            apilarim.get_balance(),
+            apilarim.get_services_status(),
+            _v2_bot_status(request.app),
+        )
     )
     pricing_data = _apply_bot_pricing(_pricing_payload(pricing_resp), text_service)
 
@@ -1695,7 +1733,7 @@ async def handle_v2_bootstrap(request: web.Request) -> web.Response:
             "pricing": pricing_data,
             "services": services,
             "theme": theme,
-            "bot": await _v2_bot_status(request.app),
+            "bot": bot_status,
         }
     )
 
@@ -2203,11 +2241,14 @@ async def handle_v2_orders(request: web.Request) -> web.Response:
         limit = min(100, max(1, int(request.query.get("limit") or 40)))
     except (TypeError, ValueError):
         limit = 40
+    order_repo: OrderRepository = request.app["order_repo"]
+    text_service: TextService = request.app["text_service"]
     apilarim = _apilarim(request)
-    orders_resp, rent_my_resp, nft_my_resp = await asyncio.gather(
+    orders_resp, rent_my_resp, nft_my_resp, local_orders = await asyncio.gather(
         apilarim.get_orders(limit),
         apilarim.get_my_rentals(),
         apilarim.get_my_nfts(""),
+        order_repo.get_user_orders(auth_user.user_id, limit=20),
     )
     orders: list[Any] = []
     if orders_resp.get("ok"):
@@ -2225,9 +2266,6 @@ async def handle_v2_orders(request: web.Request) -> web.Response:
         if isinstance(result, dict) and isinstance(result.get("items"), list):
             nfts = result["items"]
 
-    order_repo: OrderRepository = request.app["order_repo"]
-    text_service: TextService = request.app["text_service"]
-    local_orders = await order_repo.get_user_orders(auth_user.user_id, limit=20)
     return web.json_response(
         {
             "ok": True,
