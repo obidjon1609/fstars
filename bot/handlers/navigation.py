@@ -6,11 +6,11 @@ from aiogram.types import CallbackQuery, Message
 from bot.filters import DynamicButtonFilter
 from bot.handlers.catalog_flow import _open_catalog
 from bot.keyboards.inline import (
+    admin_hub_keyboard,
     apilarim_nft_menu_keyboard,
     webapp_inline_keyboard,
 )
 from bot.keyboards.reply import (
-    admin_menu_keyboard,
     cancel_keyboard,
     main_menu_keyboard,
 )
@@ -205,5 +205,5 @@ async def handle_cancel(
     await safe_answer(
         message,
         f"{ce('cross')} Amal bekor qilindi.",
-        reply_markup=admin_menu_keyboard() if is_admin_state else main_menu_keyboard(text_service),
+        reply_markup=admin_hub_keyboard() if is_admin_state else main_menu_keyboard(text_service),
     )

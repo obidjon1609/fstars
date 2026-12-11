@@ -12,8 +12,9 @@ from bot.keyboards.inline import (
     admin_contest_detail_keyboard,
     admin_contest_keyboard,
     admin_contests_list_keyboard,
+    admin_hub_keyboard,
 )
-from bot.keyboards.reply import ADMIN_BTN_CONTEST, admin_menu_keyboard, cancel_keyboard
+from bot.keyboards.reply import ADMIN_BTN_CONTEST, cancel_keyboard
 from bot.states import AdminState
 from bot.ui.custom_emojis import ce
 from bot.ui.telegram_ui import safe_answer, safe_edit_text, safe_send_message
@@ -210,7 +211,7 @@ async def contest_got_prize(
             f"{ce('alert')} <b>Konkurs #{contest_id} yaratildi, lekin kanalga post yuborib bo'lmadi.</b>\n\n"
             f"Sabab: <code>{html.escape(str(exc)[:200])}</code>\n"
             "Bot kanalda admin ekanligini va kanal nomini to'g'riligini tekshiring.",
-            reply_markup=admin_menu_keyboard(),
+            reply_markup=admin_hub_keyboard(),
         )
         return
     await audit_repo.log(message.from_user.id, "contest_create", f"#{contest_id} {channel}")
@@ -221,7 +222,7 @@ async def contest_got_prize(
         f"{ce('users')} Kanal: <code>{html.escape(channel)}</code>\n"
         f"{ce('trophy')} Sovrin: <b>{html.escape(str(prize) if prize else '—')}</b>\n\n"
         "G'olibni 'Faol konkurslar' orqali tanlang.",
-        reply_markup=admin_menu_keyboard(),
+        reply_markup=admin_hub_keyboard(),
     )
 
 

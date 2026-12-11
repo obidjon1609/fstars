@@ -143,37 +143,57 @@ def admin_hub_keyboard() -> InlineKeyboardMarkup:
                     callback_data="adm_nav:cms",
                     style="primary",
                     icon_custom_emoji_id=ce_id("memo"),
-                ),
+                )
+            ],
+            [
                 _build_inline_button(
                     text="Tarif & Mahsulotlar",
                     callback_data="adm_nav:pricing",
                     style="primary",
                     icon_custom_emoji_id=ce_id("money"),
-                ),
+                )
             ],
             [
                 _build_inline_button(
                     text="Referal",
                     callback_data="adm_nav:referral",
                     icon_custom_emoji_id=ce_id("handshake"),
-                ),
+                )
+            ],
+            [
                 _build_inline_button(
                     text="To‘lov & Sozlamalar",
                     callback_data="adm_nav:settings",
                     icon_custom_emoji_id=ce_id("card"),
-                ),
+                )
             ],
             [
                 _build_inline_button(
                     text="Statistika & Backup",
                     callback_data="adm_nav:stats",
                     icon_custom_emoji_id=ce_id("chart"),
-                ),
+                )
+            ],
+            [
                 _build_inline_button(
                     text="Apilarim API",
                     callback_data="adm_nav:apilarim",
                     icon_custom_emoji_id=ce_id("diamond"),
-                ),
+                )
+            ],
+            [
+                _build_inline_button(
+                    text="Rassilka",
+                    callback_data="adm_nav:broadcast",
+                    icon_custom_emoji_id=ce_id("megaphone"),
+                )
+            ],
+            [
+                _build_inline_button(
+                    text="Konkurs",
+                    callback_data="adm_nav:contest",
+                    icon_custom_emoji_id=ce_id("trophy"),
+                )
             ],
             [
                 _build_inline_button(
@@ -181,6 +201,14 @@ def admin_hub_keyboard() -> InlineKeyboardMarkup:
                     callback_data="open_widget:admin_stats",
                     style="success",
                     icon_custom_emoji_id=ce_id("laptop"),
+                )
+            ],
+            [
+                _build_inline_button(
+                    text="Foydalanuvchi menyusi",
+                    callback_data="adm_nav:user_menu",
+                    style="danger",
+                    icon_custom_emoji_id=ce_id("home"),
                 )
             ],
         ]

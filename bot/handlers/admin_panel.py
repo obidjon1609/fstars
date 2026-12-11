@@ -1,4 +1,4 @@
-import asyncio
+﻿import asyncio
 import html
 import os
 import tempfile
@@ -11,6 +11,7 @@ from aiogram.types import CallbackQuery, FSInputFile, InlineKeyboardMarkup, Mess
 from bot.filters import IsAdminFilter
 from bot.keyboards.inline import (
     admin_apilarim_keyboard,
+    admin_contest_keyboard,
     admin_cms_item_keyboard,
     admin_cms_list_keyboard,
     admin_hub_keyboard,
@@ -30,7 +31,6 @@ from bot.keyboards.reply import (
     ADMIN_BTN_SETTINGS,
     ADMIN_BTN_STATS,
     ADMIN_BTN_USER_MENU,
-    admin_menu_keyboard,
     cancel_keyboard,
     main_menu_keyboard,
 )
@@ -114,12 +114,12 @@ async def _apilarim_admin_text(
     enabled = _apilarim_enabled_map(text_service)
     lines.append("")
     for key, _, label in APILARIM_ADMIN_SERVICES:
-        state_label = f"{ce('check')} YOQILGAN" if enabled[key] else f"{ce('cross')} O‘CHIRILGAN"
+        state_label = f"{ce('check')} YOQILGAN" if enabled[key] else f"{ce('cross')} OвЂCHIRILGAN"
         lines.append(f"{state_label} {label}")
     lines.append("")
     lines.append(
-        f"{ce('money')} Narxlar va TON/Stars kurslari: <b>Tarif va narxlar</b> bo‘limida.\n"
-        f"{ce('sparkle')} Ustama foiz WebApp va bot narxlariga qo‘llaniladi."
+        f"{ce('money')} Narxlar va TON/Stars kurslari: <b>Tarif va narxlar</b> boвЂlimida.\n"
+        f"{ce('sparkle')} Ustama foiz WebApp va bot narxlariga qoвЂllaniladi."
     )
     return "\n".join(lines)
 
@@ -129,19 +129,19 @@ def _pricing_menu_text(
 ) -> str:
     result = price_info.get("result")
     if price_info.get("ok") and isinstance(result, dict):
-        api_price = html.escape(str(result.get("price_per_star", "Noma’lum")))
+        api_price = html.escape(str(result.get("price_per_star", "NomaвЂ™lum")))
         currency = html.escape(str(result.get("currency", "UZS")))
-        api_cost = f"{api_price} {currency} / ⭐"
+        api_cost = f"{api_price} {currency} / в­ђ"
     else:
         api_cost = "Olishda xatolik"
 
     auto_enabled = text_service.get_setting("auto_price_enabled", "1") == "1"
-    auto_label = "yoqilgan" if auto_enabled else "o‘chirilgan"
+    auto_label = "yoqilgan" if auto_enabled else "oвЂchirilgan"
     markup = text_service.get_int_setting("price_markup_percent", 20)
     sell_price = text_service.get_int_setting("post_star_price_uzs", 250)
     return (
         f"{ce('money')} <b>Tarif va narxlar</b>\n\n"
-        f"{ce('star')} Sotuv narxi: <b>{sell_price:,} so‘m / ⭐</b>\n"
+        f"{ce('star')} Sotuv narxi: <b>{sell_price:,} soвЂm / в­ђ</b>\n"
         f"{ce('laptop')} API tannarxi: <b>{api_cost}</b>\n"
         f"{ce('robot')} Avtonarx: <b>{auto_label}</b>\n"
         f"{ce('chart_up')} Ustama: <b>{markup}%</b>\n\n"
@@ -161,7 +161,7 @@ async def open_admin_panel(message: Message, state: FSMContext) -> None:
     await state.clear()
     await safe_answer(
         message,
-        f"{ce('laptop')} <b>Admin boshqaruv paneli</b>\n\nKerakli bo‘limni tanlang:",
+        f"{ce('laptop')} <b>Admin boshqaruv paneli</b>\n\nKerakli boвЂlimni tanlang:",
         reply_markup=admin_hub_keyboard(),
     )
 
@@ -169,6 +169,7 @@ async def open_admin_panel(message: Message, state: FSMContext) -> None:
 @router.callback_query(F.data.startswith("adm_nav:"), IsAdminFilter())
 async def admin_hub_nav_cb(
     callback: CallbackQuery,
+    state: FSMContext,
     text_service: TextService,
     gifter_service: GifterService,
     user_repo: UserRepository,
@@ -179,7 +180,7 @@ async def admin_hub_nav_cb(
     if target == "hub":
         await safe_edit_text(
             callback.message,
-            f"{ce('laptop')} <b>Admin boshqaruv paneli</b>\n\nKerakli bo‘limni tanlang:",
+            f"{ce('laptop')} <b>Admin boshqaruv paneli</b>\n\nKerakli boвЂlimni tanlang:",
             reply_markup=admin_hub_keyboard(),
         )
     elif target == "cms":
@@ -220,9 +221,9 @@ async def admin_hub_nav_cb(
             f"{ce('chart')} <b>Bot statistikasi</b>\n\n"
             f"{ce('users')} Jami foydalanuvchilar: <b>{total_users:,}</b>\n"
             f"{ce('bag')} Jami buyurtmalar: <b>{stats['total_orders']:,}</b>\n"
-            f"{ce('money')} Jami tushum: <b>{stats['total_revenue']:,} so‘m</b>\n\n"
+            f"{ce('money')} Jami tushum: <b>{stats['total_revenue']:,} soвЂm</b>\n\n"
             f"{ce('calendar')} Bugungi buyurtmalar: <b>{stats['today_orders']:,}</b>\n"
-            f"{ce('chart_up')} Bugungi tushum: <b>{stats['today_revenue']:,} so‘m</b>",
+            f"{ce('chart_up')} Bugungi tushum: <b>{stats['today_revenue']:,} soвЂm</b>",
             reply_markup=admin_stats_keyboard(),
         )
     elif target == "apilarim":
@@ -230,6 +231,28 @@ async def admin_hub_nav_cb(
             callback.message,
             await _apilarim_admin_text(text_service, apilarim_service),
             reply_markup=admin_apilarim_keyboard(_apilarim_enabled_map(text_service)),
+        )
+    elif target == "broadcast":
+        await state.set_state(AdminState.broadcast_waiting_message)
+        await safe_answer(
+            callback.message,
+            f"{ce('megaphone')} Barcha foydalanuvchilarga yuboriladigan xabarni (matn, rasm yoki video) yuboring:",
+            reply_markup=cancel_keyboard(text_service),
+        )
+    elif target == "contest":
+        await state.clear()
+        await safe_edit_text(
+            callback.message,
+            f"{ce('trophy')} <b>Konkurs boshqaruvi</b>\n\n"
+            "Konkurs e'lon qiling, ishtirokchilarni kuzating va g'olibni tanlang.",
+            reply_markup=admin_contest_keyboard(),
+        )
+    elif target == "user_menu":
+        await state.clear()
+        await safe_answer(
+            callback.message,
+            f"{ce('home')} Foydalanuvchi menyusiga qaytdingiz.",
+            reply_markup=main_menu_keyboard(text_service),
         )
     await callback.answer()
 
@@ -244,7 +267,7 @@ async def apilarim_toggle_cb(
     service_key = callback.data.split(":", 1)[1]
     setting_key = dict((k, s) for k, s, _ in APILARIM_ADMIN_SERVICES).get(service_key)
     if not setting_key:
-        await callback.answer("Noto‘g‘ri xizmat.", show_alert=True)
+        await callback.answer("NotoвЂgвЂri xizmat.", show_alert=True)
         return
     current = text_service.get_setting(setting_key, "1") == "1"
     new_value = "0" if current else "1"
@@ -259,7 +282,7 @@ async def apilarim_toggle_cb(
             reply_markup=admin_apilarim_keyboard(_apilarim_enabled_map(text_service)),
         )
     await callback.answer(
-        "Xizmat yoqildi." if new_value == "1" else "Xizmat o‘chirildi."
+        "Xizmat yoqildi." if new_value == "1" else "Xizmat oвЂchirildi."
     )
 
 
@@ -282,7 +305,7 @@ async def open_apilarim_admin(
 
 
 @router.message(
-    F.text.in_({ADMIN_BTN_USER_MENU, "🔙 Foydalanuvchi menyusi"}),
+    F.text.in_({ADMIN_BTN_USER_MENU, "рџ”™ Foydalanuvchi menyusi"}),
     IsAdminFilter(),
 )
 async def back_to_user_menu(
@@ -297,7 +320,7 @@ async def back_to_user_menu(
 
 
 @router.message(
-    F.text.in_({ADMIN_BTN_CMS, "📝 Matn va tugmalar (CMS)"}),
+    F.text.in_({ADMIN_BTN_CMS, "рџ“ќ Matn va tugmalar (CMS)"}),
     IsAdminFilter(),
 )
 async def open_cms_list(
@@ -334,7 +357,7 @@ async def cms_view_cb(
     if not entry:
         await callback.answer("Topilmadi.", show_alert=True)
         return
-    emoji_info = html.escape(str(entry.get("custom_emoji_id") or "Yo‘q"))
+    emoji_info = html.escape(str(entry.get("custom_emoji_id") or "YoвЂq"))
     preview = html.escape(entry["value"])
     await safe_edit_text(
         callback.message,
@@ -406,7 +429,7 @@ async def cms_save_value(
             new_value = raw_text.strip()
         if not new_value or len(new_value) > 64:
             await safe_answer(
-                message, f"{ce('warning')} Tugma matni 1–64 belgi bo‘lishi kerak."
+                message, f"{ce('warning')} Tugma matni 1вЂ“64 belgi boвЂlishi kerak."
             )
             return
 
@@ -416,7 +439,7 @@ async def cms_save_value(
     await safe_answer(
         message,
         f"{ce('check')} <code>{html.escape(key)}</code> muvaffaqiyatli yangilandi!",
-        reply_markup=admin_menu_keyboard(),
+        reply_markup=admin_hub_keyboard(),
     )
 
 
@@ -434,7 +457,7 @@ async def cms_reset_cb(
 
 
 @router.message(
-    F.text.in_({ADMIN_BTN_PRICING, "💰 Tarif va narxlar"}),
+    F.text.in_({ADMIN_BTN_PRICING, "рџ’° Tarif va narxlar"}),
     IsAdminFilter(),
 )
 async def open_pricing_menu(
@@ -496,7 +519,7 @@ async def auto_price_markup_cb(
     await state.set_state(AdminState.price_waiting_markup)
     await safe_answer(
         callback.message,
-        f"{ce('chart_up')} API tannarxiga qo‘shiladigan ustamani foizda kiriting (0–500):",
+        f"{ce('chart_up')} API tannarxiga qoвЂshiladigan ustamani foizda kiriting (0вЂ“500):",
         reply_markup=cancel_keyboard(text_service),
     )
     await callback.answer()
@@ -514,7 +537,7 @@ async def save_auto_price_markup(
     raw = message.text.strip()
     if not raw.isdigit() or not 0 <= int(raw) <= 500:
         await safe_answer(
-            message, f"{ce('warning')} Ustama 0 dan 500 gacha butun son bo‘lishi kerak."
+            message, f"{ce('warning')} Ustama 0 dan 500 gacha butun son boвЂlishi kerak."
         )
         return
 
@@ -538,7 +561,7 @@ async def price_edit_post_star_cb(
     await state.set_state(AdminState.price_waiting_post_star)
     await safe_answer(
         callback.message,
-        f"{ce('star')} 1 ta Post Star uchun yangi sotish narxini so‘mda kiriting (masalan: 250):",
+        f"{ce('star')} 1 ta Post Star uchun yangi sotish narxini soвЂmda kiriting (masalan: 250):",
         reply_markup=cancel_keyboard(text_service),
     )
     await callback.answer()
@@ -553,7 +576,7 @@ async def save_post_star_price(
 ) -> None:
     raw = message.text.strip().replace(" ", "")
     if not raw.isdigit() or int(raw) <= 0 or int(raw) > 10_000_000:
-        await safe_answer(message, f"{ce('warning')} Iltimos, 1–10 000 000 oralig‘ida son kiriting.")
+        await safe_answer(message, f"{ce('warning')} Iltimos, 1вЂ“10 000 000 oraligвЂida son kiriting.")
         return
     await text_service.set_setting("post_star_price_uzs", raw)
     await text_service.set_setting("auto_price_enabled", "0")
@@ -561,8 +584,8 @@ async def save_post_star_price(
     await state.clear()
     await safe_answer(
         message,
-        f"{ce('check')} Post Star narxi <b>{int(raw):,} so‘m</b> ga yangilandi. Avtonarx o‘chirildi.",
-        reply_markup=admin_menu_keyboard(),
+        f"{ce('check')} Post Star narxi <b>{int(raw):,} soвЂm</b> ga yangilandi. Avtonarx oвЂchirildi.",
+        reply_markup=admin_hub_keyboard(),
     )
 
 
@@ -596,13 +619,13 @@ async def prod_item_cb(
     status_label = (
         f"{ce('check')} Faol"
         if int(product["is_active"]) == 1
-        else f"{ce('cross')} O‘chirilgan"
+        else f"{ce('cross')} OвЂchirilgan"
     )
     await safe_edit_text(
         callback.message,
         f"{ce('bag')} <b>{html.escape(product['title'])}</b>\n"
-        f"{ce('folder')} Bo‘lim: <b>{html.escape(product['category'])}</b>\n"
-        f"{ce('money')} Narx: <b>{int(product['price_uzs']):,} so‘m</b>\n"
+        f"{ce('folder')} BoвЂlim: <b>{html.escape(product['category'])}</b>\n"
+        f"{ce('money')} Narx: <b>{int(product['price_uzs']):,} soвЂm</b>\n"
         f"{ce('sparkle')} Holat: {status_label}",
         reply_markup=admin_product_item_keyboard(
             product_id, int(product["is_active"]), product["category"]
@@ -629,7 +652,7 @@ async def prod_toggle_cb(
     await audit_repo.log(
         callback.from_user.id, "toggle_product", f"{product_id}:{new_state}"
     )
-    await callback.answer("Holat o‘zgartirildi!")
+    await callback.answer("Holat oвЂzgartirildi!")
     await prod_item_cb(callback, product_repo)
 
 
@@ -656,10 +679,10 @@ async def prod_delete_cb(
     products = await product_repo.get_by_category(category, active_only=False)
     await safe_edit_text(
         callback.message,
-        f"{ce('bag')} <b>{html.escape(category.upper())} mahsulotlari</b>\n\nMahsulot o‘chirildi:",
+        f"{ce('bag')} <b>{html.escape(category.upper())} mahsulotlari</b>\n\nMahsulot oвЂchirildi:",
         reply_markup=admin_products_manage_keyboard(products, category),
     )
-    await callback.answer("O‘chirildi!")
+    await callback.answer("OвЂchirildi!")
 
 
 @router.callback_query(F.data.startswith("prod_edit_price:"), IsAdminFilter())
@@ -674,7 +697,7 @@ async def prod_edit_price_cb(
     await state.set_state(AdminState.product_edit_price)
     await safe_answer(
         callback.message,
-        f"{ce('money')} Yangi narxni so‘mda kiriting:",
+        f"{ce('money')} Yangi narxni soвЂmda kiriting:",
         reply_markup=cancel_keyboard(text_service),
     )
     await callback.answer()
@@ -700,8 +723,8 @@ async def prod_save_new_price(
     await state.clear()
     await safe_answer(
         message,
-        f"{ce('check')} Narx <b>{int(raw):,} so‘m</b> ga yangilandi!",
-        reply_markup=admin_menu_keyboard(),
+        f"{ce('check')} Narx <b>{int(raw):,} soвЂm</b> ga yangilandi!",
+        reply_markup=admin_hub_keyboard(),
     )
 
 
@@ -714,7 +737,7 @@ async def prod_add_cb(
     await state.set_state(AdminState.product_add_title)
     await safe_answer(
         callback.message,
-        f"{ce('plus')} <b>{html.escape(category)}</b> bo‘limiga yangi mahsulot nomini kiriting:",
+        f"{ce('plus')} <b>{html.escape(category)}</b> boвЂlimiga yangi mahsulot nomini kiriting:",
         reply_markup=cancel_keyboard(text_service),
     )
     await callback.answer()
@@ -724,11 +747,11 @@ async def prod_add_cb(
 async def prod_add_title(message: Message, state: FSMContext) -> None:
     title = message.text.strip()
     if not title or len(title) > 64:
-        await safe_answer(message, f"{ce('warning')} Mahsulot nomi 1–64 belgi bo‘lishi kerak.")
+        await safe_answer(message, f"{ce('warning')} Mahsulot nomi 1вЂ“64 belgi boвЂlishi kerak.")
         return
     await state.update_data(add_title=title)
     await state.set_state(AdminState.product_add_price)
-    await safe_answer(message, f"{ce('money')} Mahsulot narxini so‘mda kiriting:")
+    await safe_answer(message, f"{ce('money')} Mahsulot narxini soвЂmda kiriting:")
 
 
 @router.message(AdminState.product_add_price, F.text, ~F.text.startswith("/"), IsAdminFilter())
@@ -752,8 +775,8 @@ async def prod_add_price(
     await state.clear()
     await safe_answer(
         message,
-        f"{ce('check')} <b>{html.escape(title)}</b> ({int(raw):,} so‘m) qo‘shildi!",
-        reply_markup=admin_menu_keyboard(),
+        f"{ce('check')} <b>{html.escape(title)}</b> ({int(raw):,} soвЂm) qoвЂshildi!",
+        reply_markup=admin_hub_keyboard(),
     )
 
 
@@ -764,10 +787,10 @@ def _format_referral_status(text_service: TextService) -> str:
     status_str = (
         f"{ce('check')} Yoqilgan"
         if enabled == "1"
-        else f"{ce('cross')} O‘chirilgan"
+        else f"{ce('cross')} OвЂchirilgan"
     )
     type_str = (
-        "Xariddan foiz (%)" if bonus_type == "purchase" else "Ro‘yxatdan o‘tish (so‘m)"
+        "Xariddan foiz (%)" if bonus_type == "purchase" else "RoвЂyxatdan oвЂtish (soвЂm)"
     )
     return (
         f"{ce('handshake')} <b>Referal tizimi boshqaruvi</b>\n\n"
@@ -778,7 +801,7 @@ def _format_referral_status(text_service: TextService) -> str:
 
 
 @router.message(
-    F.text.in_({ADMIN_BTN_REFERRAL, "🤝 Referal boshqaruvi"}),
+    F.text.in_({ADMIN_BTN_REFERRAL, "рџ¤ќ Referal boshqaruvi"}),
     IsAdminFilter(),
 )
 async def open_referral_admin(
@@ -847,7 +870,7 @@ async def ref_edit_amount_cb(
     await state.set_state(AdminState.ref_waiting_amount)
     await safe_answer(
         callback.message,
-        f"{ce('gift')} Yangi bonus miqdorini kiriting (foiz uchun 1–100, fiks uchun so‘mda):",
+        f"{ce('gift')} Yangi bonus miqdorini kiriting (foiz uchun 1вЂ“100, fiks uchun soвЂmda):",
         reply_markup=cancel_keyboard(text_service),
     )
     await callback.answer()
@@ -867,7 +890,7 @@ async def ref_save_amount(
     amount = int(raw)
     bonus_type = text_service.get_setting("ref_bonus_type", "purchase")
     if bonus_type == "purchase" and amount > 100:
-        await safe_answer(message, f"{ce('warning')} Foiz bonusi 0 dan 100 gacha bo‘lishi kerak.")
+        await safe_answer(message, f"{ce('warning')} Foiz bonusi 0 dan 100 gacha boвЂlishi kerak.")
         return
     if amount > 10_000_000:
         await safe_answer(message, f"{ce('warning')} Bonus miqdori juda katta.")
@@ -877,8 +900,8 @@ async def ref_save_amount(
     await state.clear()
     await safe_answer(
         message,
-        f"{ce('check')} Referal bonus miqdori <b>{amount}</b> ga o‘zgartirildi!",
-        reply_markup=admin_menu_keyboard(),
+        f"{ce('check')} Referal bonus miqdori <b>{amount}</b> ga oвЂzgartirildi!",
+        reply_markup=admin_hub_keyboard(),
     )
 
 
@@ -891,20 +914,20 @@ async def _settings_text(
         bal_val = html.escape(str(res.get("balance", 0)))
         curr_val = html.escape(str(res.get("currency", "")))
         aff_val = html.escape(str(res.get("affordable_stars", 0)))
-        api_bal = f"{bal_val} {curr_val} (≈ {aff_val} ⭐)"
+        api_bal = f"{bal_val} {curr_val} (в‰€ {aff_val} в­ђ)"
     else:
         api_bal = "Olishda xatolik"
 
-    ton_wallet = text_service.get_setting("ton_wallet") or text_service.get_setting("rent_ton_wallet") or "O‘rnatilmagan"
+    ton_wallet = text_service.get_setting("ton_wallet") or text_service.get_setting("rent_ton_wallet") or "OвЂrnatilmagan"
     req_channel = (
         text_service.get_setting("required_channel_title")
         or text_service.get_setting("required_channel")
-        or "O‘rnatilmagan"
+        or "OвЂrnatilmagan"
     )
     logs_channel = (
         text_service.get_setting("logs_channel_title")
         or text_service.get_setting("logs_channel")
-        or "O‘rnatilmagan"
+        or "OвЂrnatilmagan"
     )
     return (
         f"{ce('card')} <b>Karta va tizim sozlamalari</b>\n\n"
@@ -914,16 +937,16 @@ async def _settings_text(
         f"{ce('user')} Karta egasi: <b>{html.escape(text_service.get_setting('card_holder'))}</b>\n"
         f"{ce('speech')} Support: {html.escape(text_service.get_setting('support_username'))}\n"
         f"{ce('star')} Min Post Stars: <b>{html.escape(text_service.get_setting('min_post_stars'))}</b>\n"
-        f"{ce('star')} 1 ⭐ (Stars to‘lov): <b>{html.escape(text_service.get_setting('stars_uzs_rate', '250'))} so‘m</b>\n"
-        f"{ce('coin')} 1 TON kursi: <b>{html.escape(text_service.get_setting('ton_uzs_rate', '35000'))} so‘m</b>\n\n"
-        f"{ce('diamond')} Ijara TON hamyoni: <code>{html.escape(text_service.get_setting('rent_ton_wallet') or 'O‘rnatilmagan')}</code>\n"
+        f"{ce('star')} 1 в­ђ (Stars toвЂlov): <b>{html.escape(text_service.get_setting('stars_uzs_rate', '250'))} soвЂm</b>\n"
+        f"{ce('coin')} 1 TON kursi: <b>{html.escape(text_service.get_setting('ton_uzs_rate', '35000'))} soвЂm</b>\n\n"
+        f"{ce('diamond')} Ijara TON hamyoni: <code>{html.escape(text_service.get_setting('rent_ton_wallet') or 'OвЂrnatilmagan')}</code>\n"
         f"{ce('diamond')} Asosiy TON hamyoni: <code>{html.escape(ton_wallet)}</code>\n\n"
         f"{ce('laptop')} <b>Gifterbot API balansi:</b> {api_bal}"
     )
 
 
 @router.message(
-    F.text.in_({ADMIN_BTN_SETTINGS, "💳 Karta va sozlamalar"}),
+    F.text.in_({ADMIN_BTN_SETTINGS, "рџ’і Karta va sozlamalar"}),
     IsAdminFilter(),
 )
 async def open_settings_admin(
@@ -946,7 +969,7 @@ async def set_edit_cb(
 ) -> None:
     key = callback.data.split(":", 1)[1]
     if key not in ALLOWED_SETTING_KEYS:
-        await callback.answer("Noto‘g‘ri sozlama kaliti.", show_alert=True)
+        await callback.answer("NotoвЂgвЂri sozlama kaliti.", show_alert=True)
         return
     await state.update_data(setting_key=key)
     await state.set_state(AdminState.settings_waiting_value)
@@ -990,17 +1013,17 @@ async def set_save_value(
                 await safe_answer(
                     message,
                     f"{ce('warning')} Kanaldan username yoki ID aniqlanmadi. "
-                    "To‘g‘ri t.me linkini kiriting.",
+                    "ToвЂgвЂri t.me linkini kiriting.",
                 )
                 return
     elif not val:
-        await safe_answer(message, f"{ce('warning')} Qiymat bo‘sh bo‘lmasligi kerak.")
+        await safe_answer(message, f"{ce('warning')} Qiymat boвЂsh boвЂlmasligi kerak.")
         return
     if key == "min_post_stars" and (not val.isdigit() or not 1 <= int(val) <= 100_000):
-        await safe_answer(message, f"{ce('warning')} Kamida 1, ko‘pi bilan 100 000 bo‘lishi kerak.")
+        await safe_answer(message, f"{ce('warning')} Kamida 1, koвЂpi bilan 100 000 boвЂlishi kerak.")
         return
     if key in {"rent_ton_wallet", "ton_wallet"} and not is_valid_ton_address(val):
-        await safe_answer(message, f"{ce('warning')} To‘g‘ri TON wallet manzilini kiriting.")
+        await safe_answer(message, f"{ce('warning')} ToвЂgвЂri TON wallet manzilini kiriting.")
         return
     if key in {"stars_uzs_rate", "ton_uzs_rate"} and (not val.isdigit() or int(val) < 1):
         await safe_answer(message, f"{ce('warning')} Musbat butun son kiriting.")
@@ -1037,12 +1060,12 @@ async def set_save_value(
     await safe_answer(
         message,
         f"{ce('check')} <code>{html.escape(key)}</code> yangilandi!{extra}",
-        reply_markup=admin_menu_keyboard(),
+        reply_markup=admin_hub_keyboard(),
     )
 
 
 @router.message(
-    F.text.in_({ADMIN_BTN_STATS, "📊 Statistika & Backup"}),
+    F.text.in_({ADMIN_BTN_STATS, "рџ“Љ Statistika & Backup"}),
     IsAdminFilter(),
 )
 async def open_stats_admin(
@@ -1060,9 +1083,9 @@ async def open_stats_admin(
         f"{ce('chart')} <b>Bot statistikasi</b>\n\n"
         f"{ce('users')} Jami foydalanuvchilar: <b>{total_users:,}</b>\n"
         f"{ce('bag')} Jami buyurtmalar: <b>{stats['total_orders']:,}</b>\n"
-        f"{ce('money')} Jami tushum: <b>{stats['total_revenue']:,} so‘m</b>\n\n"
+        f"{ce('money')} Jami tushum: <b>{stats['total_revenue']:,} soвЂm</b>\n\n"
         f"{ce('calendar')} Bugungi buyurtmalar: <b>{stats['today_orders']:,}</b>\n"
-        f"{ce('chart_up')} Bugungi tushum: <b>{stats['today_revenue']:,} so‘m</b>"
+        f"{ce('chart_up')} Bugungi tushum: <b>{stats['today_revenue']:,} soвЂm</b>"
     )
     rich_msg = build_admin_stats_rich_message(total_users, stats, star_price)
     await send_rich_or_fallback(
@@ -1084,7 +1107,7 @@ async def send_db_backup_cb(
         await db.create_backup_snapshot(tmp_path)
         await callback.message.answer_document(
             FSInputFile(tmp_path, filename="bot_backup.db"),
-            caption=f"{ce('inbox')} <b>Ma‘lumotlar bazasi zaxira nusxasi</b>",
+            caption=f"{ce('inbox')} <b>MaвЂlumotlar bazasi zaxira nusxasi</b>",
         )
         await callback.answer()
     except Exception:
@@ -1098,7 +1121,7 @@ async def send_db_backup_cb(
 
 
 @router.message(
-    F.text.in_({ADMIN_BTN_BROADCAST, "📢 Rassilka"}),
+    F.text.in_({ADMIN_BTN_BROADCAST, "рџ“ў Rassilka"}),
     IsAdminFilter(),
 )
 async def start_broadcast(
@@ -1125,7 +1148,7 @@ async def execute_broadcast(
     status_msg = await safe_answer(
         message,
         f"{ce('hourglass')} Rassilka boshlandi ({len(user_ids)} ta foydalanuvchi)...",
-        reply_markup=admin_menu_keyboard(),
+        reply_markup=admin_hub_keyboard(),
     )
     sent_count = 0
     failed_count = 0
