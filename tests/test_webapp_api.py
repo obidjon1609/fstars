@@ -15,14 +15,12 @@ from config import Config
 from database import (
     AuditRepository,
     DatabaseManager,
-    NftRentRepository,
     OrderRepository,
     ProductRepository,
     SettingsRepository,
     TextRepository,
     UserRepository,
 )
-from services.fragment_service import FragmentItem
 from services.order_service import OrderService
 from services.referral_service import ReferralService
 from services.text_service import TextService
@@ -108,26 +106,6 @@ class FakeGifterService:
         return {"ok": True, "result": {"price_per_star": "200", "currency": "UZS"}}
 
 
-class FakeFragmentService:
-    async def query_items(self, **kwargs) -> dict:
-        item = FragmentItem(
-            id="gift:plushpepe-1",
-            category="gifts",
-            title="Plush Pepe #1",
-            subtitle="Gift • plushpepe",
-            price_ton=120.0,
-            price_label="120 TON",
-            url="https://fragment.com/gift/plushpepe-1",
-        )
-        return {
-            "ok": True,
-            "total": 1,
-            "counts": {"all": 1, "gifts": 1, "usernames": 0, "numbers": 0, "rent": 0},
-            "collections": [],
-            "items": [item.__dict__],
-        }
-
-
 class FakeTonService:
     def __init__(self) -> None:
         self.match_tx: str | None = "tx_hash_" + "a" * 56
@@ -183,7 +161,6 @@ class WebAppApiTests(unittest.IsolatedAsyncioTestCase):
         self.product_repo = ProductRepository(self.db)
         self.order_repo = OrderRepository(self.db)
         self.audit_repo = AuditRepository(self.db)
-        self.rent_repo = NftRentRepository(self.db)
         self.text_repo = TextRepository(self.db)
         self.settings_repo = SettingsRepository(self.db)
         self.text_service = TextService(self.text_repo, self.settings_repo)
@@ -212,7 +189,6 @@ class WebAppApiTests(unittest.IsolatedAsyncioTestCase):
             self.gifter,
             self.referral_service,
         )
-        self.fragment_service = FakeFragmentService()
         self.ton_service = FakeTonService()
 
         app = create_app(
@@ -227,8 +203,6 @@ class WebAppApiTests(unittest.IsolatedAsyncioTestCase):
             bot=self.bot,
             order_service=self.order_service,
             referral_service=self.referral_service,
-            fragment_service=self.fragment_service,
-            rent_repo=self.rent_repo,
             ton_service=self.ton_service,
         )
         self.client = TestClient(TestServer(app))
@@ -271,9 +245,11 @@ class WebAppApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(c_json["counts"]["premium"], 0)
         self.assertGreater(c_json["counts"]["smm"], 0)
 
+        # Removed legacy endpoints must not exist anymore
         frag = await self.client.get("/api/fragment?category=gifts", headers=self._headers())
-        f_json = await frag.json()
-        self.assertEqual(f_json["total"], 1)
+        self.assertEqual(frag.status, 404)
+        rentals = await self.client.get("/api/rentals", headers=self._headers())
+        self.assertEqual(rentals.status, 404)
 
     async def test_orders_balance_stars_ton_and_receipt_upload(self) -> None:
         await self.user_repo.get_or_create(1001, "uz_user", "Azizbek")
@@ -363,39 +339,46 @@ class WebAppApiTests(unittest.IsolatedAsyncioTestCase):
         rec_json = await rec_resp.json()
         self.assertTrue(rec_json["order"]["has_receipt"])
 
-    async def test_nft_rental_lifecycle_via_api(self) -> None:
-        nft_id = await self.rent_repo.create_nft(
-            "Snowflake Gem #7", "0:" + "d" * 64, 500_000_000
-        )
-        create = await self.client.post(
-            "/api/rentals",
-            headers=self._headers(),
-            json={"nft_id": nft_id, "duration_days": 5},
-        )
-        self.assertEqual(create.status, 200)
-        rental = (await create.json())["rental"]
-        self.assertEqual(rental["amount_ton"], "2.5")
-        rental_id = rental["id"]
+    async def test_v2_service_toggles(self) -> None:
+        await self.user_repo.get_or_create(1001, "uz_user", "Azizbek")
+        await self.text_service.set_setting("apilarim_stars_enabled", "0")
 
-        verify = await self.client.post(
-            f"/api/rentals/{rental_id}/verify-ton",
+        disabled = await self.client.post(
+            "/api/v2/stars/buy",
             headers=self._headers(),
+            json={"username": "someone", "amount": 100},
         )
-        self.assertEqual(verify.status, 200)
-        v_json = await verify.json()
-        self.assertTrue(v_json["verified"])
-        self.assertEqual(v_json["rental"]["status"], "awaiting_review")
+        self.assertEqual(disabled.status, 403)
+        d_json = await disabled.json()
+        self.assertEqual((d_json.get("error") or {}).get("code"), "SERVICE_DISABLED")
 
-        # Simulate admin approving payment in bot
-        self.assertTrue(await self.rent_repo.approve_payment(rental_id))
-
-        tc_resp = await self.client.post(
-            f"/api/rentals/{rental_id}/account-link",
+        # NFT buy also guarded
+        await self.text_service.set_setting("apilarim_nft_enabled", "0")
+        nft_disabled = await self.client.post(
+            "/api/v2/nft/buy",
             headers=self._headers(),
-            json={"account_link": "tc://account?token=abc"},
+            json={"nft_address": "0:" + "a" * 64, "wallet_address": "0:" + "b" * 64},
         )
-        self.assertEqual(tc_resp.status, 200)
-        self.assertEqual((await tc_resp.json())["rental"]["status"], "install_pending")
+        self.assertEqual(nft_disabled.status, 403)
+
+    async def test_order_params_json_roundtrip(self) -> None:
+        await self.user_repo.get_or_create(1001, "uz_user", "Azizbek")
+        order = await self.order_repo.create_order(
+            order_uid="ap-1",
+            user_id=1001,
+            order_type="apilarim_nft",
+            target="0:" + "a" * 64,
+            quantity=1,
+            amount_uzs=50000,
+            payment_method="p2p_card",
+            status="pending",
+            item_title="NFT",
+            params={"nft_address": "0:" + "a" * 64, "username": "buyer", "kind": "buy"},
+        )
+        self.assertIsNotNone(order.get("params_json"))
+        fetched = await self.order_repo.get_by_uid("ap-1")
+        params = json.loads(fetched["params_json"])
+        self.assertEqual(params["username"], "buyer")
 
 
 if __name__ == "__main__":

@@ -10,6 +10,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, FSInputFile, InlineKeyboardMarkup, Message
 from bot.filters import IsAdminFilter
 from bot.keyboards.inline import (
+    admin_apilarim_keyboard,
     admin_cms_item_keyboard,
     admin_cms_list_keyboard,
     admin_hub_keyboard,
@@ -21,6 +22,7 @@ from bot.keyboards.inline import (
     admin_stats_keyboard,
 )
 from bot.keyboards.reply import (
+    ADMIN_BTN_APILARIM,
     ADMIN_BTN_BROADCAST,
     ADMIN_BTN_CMS,
     ADMIN_BTN_PRICING,
@@ -43,6 +45,7 @@ from database.repositories import (
     ProductRepository,
     UserRepository,
 )
+from services.apilarim_service import ApilarimService
 from services.gifter_service import GifterService
 from services.pricing_service import PricingService
 from services.rent_utils import is_valid_ton_address
@@ -62,8 +65,55 @@ ALLOWED_SETTING_KEYS = frozenset(
         "ton_uzs_rate",
         "stars_uzs_rate",
         "ton_auto_verify",
+        "apilarim_stars_enabled",
+        "apilarim_premium_enabled",
+        "apilarim_gifts_enabled",
+        "apilarim_rent_enabled",
+        "apilarim_nft_enabled",
     }
 )
+
+APILARIM_ADMIN_SERVICES: tuple[tuple[str, str, str], ...] = (
+    ("stars", "apilarim_stars_enabled", "Stars yuborish"),
+    ("premium", "apilarim_premium_enabled", "Premium"),
+    ("gifts", "apilarim_gifts_enabled", "Oddiy giftlar"),
+    ("rent", "apilarim_rent_enabled", "NFT ijara"),
+    ("nft", "apilarim_nft_enabled", "NFT sotuv"),
+)
+
+
+def _apilarim_enabled_map(text_service: TextService) -> dict[str, bool]:
+    return {key: text_service.get_setting(setting, "1") == "1" for key, setting, _ in APILARIM_ADMIN_SERVICES}
+
+
+async def _apilarim_admin_text(
+    text_service: TextService, apilarim_service: ApilarimService
+) -> str:
+    lines = [
+        f"{ce('diamond')} <b>Apilarim API boshqaruvi</b>\n",
+        f"{ce('laptop')} <b>API kalit:</b> {'sozlangan' if apilarim_service.is_configured() else 'SOZLANMAGAN'}",
+    ]
+    balance_resp = await apilarim_service.get_balance()
+    if balance_resp.get("ok"):
+        result = balance_resp.get("result")
+        if isinstance(result, dict):
+            bal = result.get("balance", result.get("balance_uzs", "?"))
+            curr = result.get("currency", "UZS")
+            lines.append(f"{ce('money')} Balans: <b>{html.escape(str(bal))} {html.escape(str(curr))}</b>")
+    else:
+        lines.append(f"{ce('alert')} Balans: {html.escape(str(balance_resp.get('message') or 'xatolik'))}")
+
+    enabled = _apilarim_enabled_map(text_service)
+    lines.append("")
+    for key, _, label in APILARIM_ADMIN_SERVICES:
+        state_label = f"{ce('check')} YOQILGAN" if enabled[key] else f"{ce('cross')} O‘CHIRILGAN"
+        lines.append(f"{state_label} {label}")
+    lines.append("")
+    lines.append(
+        f"{ce('money')} Narxlar va TON/Stars kurslari: <b>Tarif va narxlar</b> bo‘limida.\n"
+        f"{ce('sparkle')} Ustama foiz WebApp va bot narxlariga qo‘llaniladi."
+    )
+    return "\n".join(lines)
 
 
 def _pricing_menu_text(
@@ -115,6 +165,7 @@ async def admin_hub_nav_cb(
     gifter_service: GifterService,
     user_repo: UserRepository,
     order_repo: OrderRepository,
+    apilarim_service: ApilarimService,
 ) -> None:
     target = callback.data.split(":", 1)[1]
     if target == "hub":
@@ -166,7 +217,60 @@ async def admin_hub_nav_cb(
             f"{ce('chart_up')} Bugungi tushum: <b>{stats['today_revenue']:,} so‘m</b>",
             reply_markup=admin_stats_keyboard(),
         )
+    elif target == "apilarim":
+        await safe_edit_text(
+            callback.message,
+            await _apilarim_admin_text(text_service, apilarim_service),
+            reply_markup=admin_apilarim_keyboard(_apilarim_enabled_map(text_service)),
+        )
     await callback.answer()
+
+
+@router.callback_query(F.data.startswith("apilarim_toggle:"), IsAdminFilter())
+async def apilarim_toggle_cb(
+    callback: CallbackQuery,
+    text_service: TextService,
+    apilarim_service: ApilarimService,
+    audit_repo: AuditRepository,
+) -> None:
+    service_key = callback.data.split(":", 1)[1]
+    setting_key = dict((k, s) for k, s, _ in APILARIM_ADMIN_SERVICES).get(service_key)
+    if not setting_key:
+        await callback.answer("Noto‘g‘ri xizmat.", show_alert=True)
+        return
+    current = text_service.get_setting(setting_key, "1") == "1"
+    new_value = "0" if current else "1"
+    await text_service.set_setting(setting_key, new_value)
+    await audit_repo.log(
+        callback.from_user.id, "apilarim_toggle", f"{service_key}:{new_value}"
+    )
+    if callback.message:
+        await safe_edit_text(
+            callback.message,
+            await _apilarim_admin_text(text_service, apilarim_service),
+            reply_markup=admin_apilarim_keyboard(_apilarim_enabled_map(text_service)),
+        )
+    await callback.answer(
+        "Xizmat yoqildi." if new_value == "1" else "Xizmat o‘chirildi."
+    )
+
+
+@router.message(
+    F.text.in_({ADMIN_BTN_APILARIM, "Apilarim API"}),
+    IsAdminFilter(),
+)
+async def open_apilarim_admin(
+    message: Message,
+    state: FSMContext,
+    text_service: TextService,
+    apilarim_service: ApilarimService,
+) -> None:
+    await state.clear()
+    await safe_answer(
+        message,
+        await _apilarim_admin_text(text_service, apilarim_service),
+        reply_markup=admin_apilarim_keyboard(_apilarim_enabled_map(text_service)),
+    )
 
 
 @router.message(

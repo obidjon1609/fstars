@@ -1,0 +1,602 @@
+import html
+import math
+import re
+from typing import Any
+
+from aiogram import Bot, F, Router
+from aiogram.fsm.context import FSMContext
+from aiogram.types import CallbackQuery, Message
+
+from bot.filters import DynamicButtonFilter
+from bot.handlers.moderation import submit_receipt_to_admins
+from bot.keyboards.inline import (
+    apilarim_collections_keyboard,
+    apilarim_items_keyboard,
+    apilarim_nft_menu_keyboard,
+    payment_keyboard,
+)
+from bot.keyboards.reply import main_menu_keyboard
+from bot.states import ApilarimNftState
+from bot.ui.custom_emojis import ce
+from bot.ui.rich_views import build_invoice_rich_message, send_rich_or_fallback
+from bot.ui.telegram_ui import safe_answer, safe_edit_text
+from config import Config
+from database.repositories import OrderRepository, UserRepository
+from services.apilarim_service import ApilarimService
+from services.order_service import OrderService
+from services.rent_utils import is_valid_ton_address
+from services.text_service import TextService
+from services.ton_service import uzs_to_stars
+
+
+router = Router()
+USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9_]{4,32}$")
+PAGE_SIZE = 20
+
+APILARIM_TOGGLE_KEYS = {"rent": "apilarim_rent_enabled", "buy": "apilarim_nft_enabled"}
+
+
+def _service_enabled(text_service: TextService, mode: str) -> bool:
+    return text_service.get_setting(APILARIM_TOGGLE_KEYS[mode], "1") == "1"
+
+
+def _markup_factor(text_service: TextService) -> float:
+    markup = text_service.get_int_setting("price_markup_percent", 20)
+    markup = max(0, min(500, markup))
+    return 1.0 + markup / 100.0
+
+
+def _marked_price(cost: float, factor: float) -> int:
+    return int(math.ceil(float(cost) * factor))
+
+
+def _extract_quote_cost(resp: dict[str, Any]) -> int | None:
+    if not isinstance(resp, dict):
+        return None
+    result = resp.get("result")
+    candidates: list[Any] = []
+    if isinstance(result, dict):
+        quote = result.get("quote")
+        if isinstance(quote, dict):
+            candidates.extend(
+                [quote.get("cost_uzs"), quote.get("total_uzs"), quote.get("rent_uzs")]
+            )
+        candidates.extend(
+            [result.get("cost_uzs"), result.get("total_uzs"), result.get("price_uzs")]
+        )
+    for value in candidates:
+        if isinstance(value, bool):
+            continue
+        if isinstance(value, (int, float)) and value > 0:
+            return int(value)
+        if isinstance(value, str) and value.replace(",", "").replace(" ", "").isdigit():
+            return int(value.replace(",", "").replace(" ", ""))
+    return None
+
+
+def _extract_items(resp: dict[str, Any]) -> list[dict[str, Any]]:
+    if not isinstance(resp, dict) or not resp.get("ok"):
+        return []
+    result = resp.get("result")
+    if isinstance(result, dict) and isinstance(result.get("items"), list):
+        return [it for it in result["items"] if isinstance(it, dict)]
+    if isinstance(result, list):
+        return [it for it in result if isinstance(it, dict)]
+    return []
+
+
+def _extract_cursor(resp: dict[str, Any]) -> str:
+    result = resp.get("result") if isinstance(resp, dict) else None
+    if isinstance(result, dict):
+        return str(result.get("cursor") or "")
+    return ""
+
+
+async def _fetch_collections(
+    apilarim: ApilarimService, mode: str
+) -> tuple[list[dict[str, Any]], str | None]:
+    if mode == "rent":
+        resp = await apilarim.get_rent_collections()
+    else:
+        resp = await apilarim.get_nft_collections()
+    if not resp.get("ok"):
+        return [], str(resp.get("message") or "Kolleksiyalarni yuklab bo‘lmadi.")
+    result = resp.get("result")
+    items: list[Any] = []
+    if isinstance(result, dict) and isinstance(result.get("collections"), list):
+        items = result["collections"]
+    elif isinstance(result, list):
+        items = result
+    return [c for c in items if isinstance(c, dict)], None
+
+
+async def _fetch_items(
+    apilarim: ApilarimService,
+    mode: str,
+    collection_address: str,
+    cursor: str,
+) -> tuple[list[dict[str, Any]], str, str | None]:
+    if mode == "rent":
+        resp = await apilarim.get_rent_gifts(
+            collection_address=collection_address,
+            limit=PAGE_SIZE,
+            cursor=cursor,
+        )
+    else:
+        resp = await apilarim.get_nft_gifts(
+            collection_address=collection_address,
+            limit=PAGE_SIZE,
+            cursor=cursor,
+        )
+    if not resp.get("ok"):
+        return [], cursor, str(resp.get("message") or "NFT'larni yuklab bo‘lmadi.")
+    return _extract_items(resp), _extract_cursor(resp), None
+
+
+async def _send_items_view(
+    target: Message | CallbackQuery,
+    apilarim: ApilarimService,
+    mode: str,
+    collection_address: str,
+    state: FSMContext,
+) -> None:
+    items, cursor, error = await _fetch_items(apilarim, mode, collection_address, "")
+    if error:
+        text = f"{ce('alert')} {html.escape(error)}"
+        kb = apilarim_nft_menu_keyboard()
+        if isinstance(target, CallbackQuery):
+            await safe_edit_text(target.message, text, reply_markup=kb)
+        else:
+            await safe_answer(target, text, reply_markup=kb)
+        return
+    await state.update_data(
+        nft_mode=mode,
+        collection_address=collection_address,
+        nft_items=items,
+        nft_cursor=cursor,
+    )
+    text = (
+        f"{ce('diamond')} <b>NFT ijarasi katalogi</b>\n\nKerakli NFT'ni tanlang:"
+        if mode == "rent"
+        else f"{ce('gift')} <b>NFT sotib olish katalogi</b>\n\nKerakli NFT'ni tanlang:"
+    )
+    kb = apilarim_items_keyboard(items, mode, cursor)
+    if isinstance(target, CallbackQuery):
+        await safe_edit_text(target.message, text, reply_markup=kb)
+    else:
+        await safe_answer(target, text, reply_markup=kb)
+
+
+async def _send_payment(
+    message: Message,
+    state: FSMContext,
+    order_repo: OrderRepository,
+    user_repo: UserRepository,
+    text_service: TextService,
+    *,
+    order_type: str,
+    target: str,
+    quantity: int,
+    amount_uzs: int,
+    item_title: str,
+    params: dict[str, Any],
+) -> None:
+    order_uid = OrderService.generate_order_uid()
+    await order_repo.create_order(
+        order_uid=order_uid,
+        user_id=message.from_user.id,
+        order_type=order_type,
+        target=target,
+        quantity=quantity,
+        amount_uzs=amount_uzs,
+        payment_method="p2p_card",
+        status="pending",
+        item_title=item_title,
+        params=params,
+    )
+    await state.update_data(order_uid=order_uid)
+    await state.set_state(ApilarimNftState.waiting_for_payment)
+
+    user = await user_repo.get_by_id(message.from_user.id)
+    show_balance_btn = bool(user and float(user["balance"]) >= amount_uzs)
+    card_number = text_service.get_setting("card_number", "8600 0000 0000 0000")
+    card_holder = text_service.get_setting("card_holder", "Admin Name")
+
+    invoice = text_service.get_text(
+        "payment_invoice",
+        order_uid=order_uid,
+        item_title=item_title,
+        target=target,
+        amount=f"{amount_uzs:,}",
+        card_number=card_number,
+        card_holder=card_holder,
+    )
+    rich_inv = build_invoice_rich_message(
+        order_uid=order_uid,
+        item_title=item_title,
+        target=target,
+        amount_str=f"{amount_uzs:,}",
+        card_number=card_number,
+        card_holder=card_holder,
+    )
+    stars_amount = uzs_to_stars(
+        amount_uzs, text_service.get_int_setting("stars_uzs_rate", 250)
+    )
+    show_ton_btn = bool(
+        text_service.get_setting("ton_wallet")
+        or text_service.get_setting("rent_ton_wallet")
+    )
+    await send_rich_or_fallback(
+        message,
+        rich_inv,
+        fallback_html=invoice,
+        reply_markup=payment_keyboard(
+            order_uid,
+            card_number,
+            show_balance_btn,
+            stars_amount=stars_amount,
+            show_ton_btn=show_ton_btn,
+        ),
+    )
+
+
+@router.message(DynamicButtonFilter("btn_nft_rent"))
+async def open_apilarim_nft_menu(
+    message: Message,
+    state: FSMContext,
+    text_service: TextService,
+) -> None:
+    await state.clear()
+    rent_on = _service_enabled(text_service, "rent")
+    buy_on = _service_enabled(text_service, "buy")
+    if not (rent_on or buy_on):
+        await safe_answer(
+            message,
+            f"{ce('warning')} NFT xizmatlari hozircha o‘chirilgan. Keyinroq qayta urinib ko‘ring.",
+            reply_markup=main_menu_keyboard(text_service),
+        )
+        return
+    text = (
+        f"{ce('diamond')} <b>NFT bo‘limi</b>\n\n"
+        "NFT'larni ijaraga oling yoki sotib oling:"
+    )
+    await safe_answer(message, text, reply_markup=apilarim_nft_menu_keyboard())
+
+
+@router.callback_query(F.data == "apirm_back")
+async def apirm_back_cb(
+    callback: CallbackQuery, state: FSMContext, text_service: TextService
+) -> None:
+    await state.clear()
+    if callback.message:
+        await safe_edit_text(
+            callback.message,
+            f"{ce('diamond')} <b>NFT bo‘limi</b>\n\nNFT'larni ijaraga oling yoki sotib oling:",
+            reply_markup=apilarim_nft_menu_keyboard(),
+        )
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("apirm_mode:"))
+async def apirm_mode_cb(
+    callback: CallbackQuery,
+    state: FSMContext,
+    apilarim_service: ApilarimService,
+    text_service: TextService,
+) -> None:
+    mode = callback.data.split(":", 1)[1]
+    if mode not in APILARIM_TOGGLE_KEYS:
+        await callback.answer("Noto‘g‘ri bo‘lim.", show_alert=True)
+        return
+    if not _service_enabled(text_service, mode):
+        await callback.answer("Bu xizmat o‘chirilgan.", show_alert=True)
+        return
+    await state.update_data(nft_mode=mode)
+    collections, error = await _fetch_collections(apilarim_service, mode)
+    if error:
+        await safe_edit_text(
+            callback.message,
+            f"{ce('alert')} {html.escape(error)}",
+            reply_markup=apilarim_nft_menu_keyboard(),
+        )
+        await callback.answer()
+        return
+    await state.update_data(collections=collections)
+    title = (
+        f"{ce('diamond')} <b>NFT ijarasi</b> — kolleksiya tanlang:"
+        if mode == "rent"
+        else f"{ce('gift')} <b>NFT sotib olish</b> — kolleksiya tanlang:"
+    )
+    if collections:
+        await safe_edit_text(
+            callback.message,
+            title,
+            reply_markup=apilarim_collections_keyboard(collections, mode),
+        )
+    else:
+        await _send_items_view(
+            callback, apilarim_service, mode, "", state
+        )
+        return
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("apirm_collections:"))
+async def apirm_collections_cb(
+    callback: CallbackQuery,
+    state: FSMContext,
+) -> None:
+    mode = callback.data.split(":", 1)[1]
+    data = await state.get_data()
+    collections = data.get("collections") or []
+    if callback.message:
+        title = (
+            f"{ce('diamond')} <b>NFT ijarasi</b> — kolleksiya tanlang:"
+            if mode == "rent"
+            else f"{ce('gift')} <b>NFT sotib olish</b> — kolleksiya tanlang:"
+        )
+        await safe_edit_text(
+            callback.message,
+            title,
+            reply_markup=apilarim_collections_keyboard(collections, mode),
+        )
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("apirm_col:"))
+async def apirm_col_cb(
+    callback: CallbackQuery,
+    state: FSMContext,
+    apilarim_service: ApilarimService,
+) -> None:
+    _, mode, raw_idx = callback.data.split(":", 2)
+    data = await state.get_data()
+    collections = data.get("collections") or []
+    collection_address = ""
+    if raw_idx != "all":
+        try:
+            idx = int(raw_idx)
+        except ValueError:
+            await callback.answer("Noto‘g‘ri tanlov.", show_alert=True)
+            return
+        if 0 <= idx < len(collections):
+            collection_address = str(collections[idx].get("address") or "")
+    await _send_items_view(
+        callback, apilarim_service, mode, collection_address, state
+    )
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("apirm_more:"))
+async def apirm_more_cb(
+    callback: CallbackQuery,
+    state: FSMContext,
+    apilarim_service: ApilarimService,
+) -> None:
+    mode = callback.data.split(":", 1)[1]
+    data = await state.get_data()
+    cursor = str(data.get("nft_cursor") or "")
+    collection_address = str(data.get("collection_address") or "")
+    items = list(data.get("nft_items") or [])
+    if not cursor:
+        await callback.answer("Boshqa NFT yo‘q.", show_alert=True)
+        return
+    new_items, new_cursor, error = await _fetch_items(
+        apilarim_service, mode, collection_address, cursor
+    )
+    if error:
+        await callback.answer(error, show_alert=True)
+        return
+    items.extend(new_items)
+    await state.update_data(nft_items=items, nft_cursor=new_cursor)
+    if callback.message:
+        text = (
+            f"{ce('diamond')} <b>NFT ijarasi katalogi</b>"
+            if mode == "rent"
+            else f"{ce('gift')} <b>NFT sotib olish katalogi</b>"
+        )
+        await safe_edit_text(
+            callback.message,
+            text + "\n\nKerakli NFT'ni tanlang:",
+            reply_markup=apilarim_items_keyboard(items, mode, new_cursor),
+        )
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("apirm_item:"))
+async def apirm_item_cb(
+    callback: CallbackQuery,
+    state: FSMContext,
+) -> None:
+    _, mode, raw_idx = callback.data.split(":", 2)
+    data = await state.get_data()
+    items = data.get("nft_items") or []
+    try:
+        idx = int(raw_idx)
+    except ValueError:
+        await callback.answer("Noto‘g‘ri tanlov.", show_alert=True)
+        return
+    if not (0 <= idx < len(items)):
+        await callback.answer("NFT topilmadi.", show_alert=True)
+        return
+    item = items[idx]
+    nft_address = str(item.get("nft_address") or "").strip()
+    if not nft_address:
+        await callback.answer("NFT manzili mavjud emas.", show_alert=True)
+        return
+    name = str(item.get("nft_name") or item.get("title") or "NFT")[:60]
+
+    if mode == "rent":
+        min_days = int(item.get("min_days") or 1)
+        max_days = int(item.get("max_days") or 30)
+        await state.update_data(selected_item=item)
+        await state.set_state(ApilarimNftState.rent_asking_days)
+        if callback.message:
+            await safe_edit_text(
+                callback.message,
+                f"{ce('diamond')} <b>{html.escape(name)}</b>\n\n"
+                f"Ijara muddatini kunlarda kiriting ({min_days}–{max_days}):",
+            )
+    else:
+        await state.update_data(selected_item=item)
+        await state.set_state(ApilarimNftState.buy_asking_recipient)
+        if callback.message:
+            await safe_edit_text(
+                callback.message,
+                f"{ce('gift')} <b>{html.escape(name)}</b>\n\n"
+                "NFT'ni qayerga yuborishni kiriting:\n"
+                "• TON hamyon manzili (EQ.../UQ.../0:...)\n"
+                "• yoki <b>@username</b> (4–32 belgi)",
+            )
+    await callback.answer()
+
+
+@router.message(
+    ApilarimNftState.rent_asking_days, F.text, ~F.text.startswith("/")
+)
+async def process_rent_days(
+    message: Message,
+    state: FSMContext,
+    apilarim_service: ApilarimService,
+    order_repo: OrderRepository,
+    user_repo: UserRepository,
+    text_service: TextService,
+) -> None:
+    raw = message.text.strip()
+    if not raw.isdigit():
+        await safe_answer(message, f"{ce('warning')} Iltimos, kunlar sonini kiriting.")
+        return
+    days = int(raw)
+    data = await state.get_data()
+    item = data.get("selected_item") or {}
+    min_days = int(item.get("min_days") or 1)
+    max_days = int(item.get("max_days") or 30)
+    if not (min_days <= days <= max_days):
+        await safe_answer(
+            message,
+            f"{ce('warning')} Muddat {min_days}–{max_days} kun oralig‘ida bo‘lishi kerak.",
+        )
+        return
+    nft_address = str(item.get("nft_address") or "")
+    quote_resp = await apilarim_service.get_rent_quote(
+        nft_address=nft_address, days=days
+    )
+    cost = _extract_quote_cost(quote_resp)
+    if cost is None:
+        await safe_answer(
+            message,
+            f"{ce('alert')} {html.escape(str(quote_resp.get('message') or 'Narxni hisoblab bo‘lmadi.'))}",
+            reply_markup=main_menu_keyboard(text_service),
+        )
+        await state.clear()
+        return
+    amount_uzs = _marked_price(cost, _markup_factor(text_service))
+    name = str(item.get("nft_name") or item.get("title") or "NFT")[:60]
+    await _send_payment(
+        message,
+        state,
+        order_repo,
+        user_repo,
+        text_service,
+        order_type="apilarim_rent",
+        target=nft_address,
+        quantity=days,
+        amount_uzs=amount_uzs,
+        item_title=f"NFT ijara: {name} ({days} kun)",
+        params={
+            "nft_address": nft_address,
+            "days": days,
+            "nft_name": name,
+            "kind": "rent",
+        },
+    )
+
+
+@router.message(
+    ApilarimNftState.buy_asking_recipient, F.text, ~F.text.startswith("/")
+)
+async def process_buy_recipient(
+    message: Message,
+    state: FSMContext,
+    apilarim_service: ApilarimService,
+    order_repo: OrderRepository,
+    user_repo: UserRepository,
+    text_service: TextService,
+) -> None:
+    raw = message.text.strip()
+    wallet_address = ""
+    username = ""
+    if raw.startswith("@") or USERNAME_PATTERN.fullmatch(raw.lstrip("@")):
+        username = raw.lstrip("@")
+    elif is_valid_ton_address(raw):
+        wallet_address = raw
+    else:
+        await safe_answer(
+            message,
+            f"{ce('warning')} TON hamyon manzili yoki @username kiriting.",
+        )
+        return
+
+    data = await state.get_data()
+    item = data.get("selected_item") or {}
+    nft_address = str(item.get("nft_address") or "")
+    quote_resp = await apilarim_service.get_nft_quote(nft_address)
+    cost = _extract_quote_cost(quote_resp)
+    if cost is None:
+        # fallback: item narxidan foydalanamiz
+        for key in ("price_uzs", "cost_uzs", "min_price_uzs"):
+            val = item.get(key)
+            if isinstance(val, (int, float)) and val > 0:
+                cost = int(val)
+                break
+    if cost is None:
+        await safe_answer(
+            message,
+            f"{ce('alert')} {html.escape(str(quote_resp.get('message') or 'Narxni hisoblab bo‘lmadi.'))}",
+            reply_markup=main_menu_keyboard(text_service),
+        )
+        await state.clear()
+        return
+    amount_uzs = _marked_price(cost, _markup_factor(text_service))
+    name = str(item.get("nft_name") or item.get("title") or "NFT")[:60]
+    recipient = wallet_address or f"@{username}"
+    await _send_payment(
+        message,
+        state,
+        order_repo,
+        user_repo,
+        text_service,
+        order_type="apilarim_nft",
+        target=recipient,
+        quantity=1,
+        amount_uzs=amount_uzs,
+        item_title=f"NFT sotib olish: {name}",
+        params={
+            "nft_address": nft_address,
+            "wallet_address": wallet_address,
+            "username": username,
+            "nft_name": name,
+            "kind": "buy",
+        },
+    )
+
+
+@router.message(
+    ApilarimNftState.waiting_for_payment, ~(F.text & F.text.startswith("/"))
+)
+async def process_apilarim_receipt(
+    message: Message,
+    bot: Bot,
+    state: FSMContext,
+    config: Config,
+    order_repo: OrderRepository,
+    text_service: TextService,
+) -> None:
+    data = await state.get_data()
+    order_uid = data.get("order_uid")
+    if not order_uid:
+        await state.clear()
+        return
+    await submit_receipt_to_admins(
+        bot, message, state, str(order_uid), order_repo, text_service, config
+    )

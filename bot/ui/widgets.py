@@ -111,7 +111,7 @@ const render=()=>{{
     document.getElementById('bl').textContent=fmt(d.balance||0)+" so'm";
     document.getElementById('sp').textContent=fmt(d.spent||0)+" so'm";
     document.getElementById('rf').textContent=(d.refs||0)+' ta';
-    document.getElementById('ac').textContent=(d.pending||0)+' / '+(d.rentals||0);
+    document.getElementById('ac').textContent=(d.pending||0)+' ta buyurtma';
   }}catch(_){{}}
 }};
 W.onEvent('themeChanged',th);
@@ -231,7 +231,6 @@ async def send_cabinet_widget(
     message: Message,
     user: dict[str, Any],
     pending_orders: int,
-    active_rentals: int,
 ) -> Message:
     data = {
         "user_id": int(user["user_id"]),
@@ -239,7 +238,6 @@ async def send_cabinet_widget(
         "spent": round(float(user.get("total_spent", 0))),
         "refs": int(user.get("referrals_count", 0)),
         "pending": pending_orders,
-        "rentals": active_rentals,
     }
     fallback = (
         f"{ce('user')} <b>Shaxsiy kabinet</b>\n\n"

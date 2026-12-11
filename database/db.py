@@ -19,6 +19,11 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "ton_uzs_rate": "35000",
     "stars_uzs_rate": "250",
     "ton_auto_verify": "1",
+    "apilarim_stars_enabled": "1",
+    "apilarim_premium_enabled": "1",
+    "apilarim_gifts_enabled": "1",
+    "apilarim_rent_enabled": "1",
+    "apilarim_nft_enabled": "1",
 }
 
 DEFAULT_PRODUCTS: list[tuple[str, str | None, str, int, int]] = [
@@ -69,7 +74,7 @@ LEGACY_DEFAULT_BOT_TEXTS: dict[str, str] = {
     "btn_self": "👤 O‘zimga olish",
     "btn_cancel": "❌ Bekor qilish",
     "btn_stars_account": "🌟 Hisobga Stars",
-    "btn_nft_rent": "💠 NFT ijarasi",
+    "btn_nft_rent": "💠 NFT'lar",
 }
 
 DEFAULT_BOT_TEXTS: list[tuple[str, str, str, str, str | None]] = [
@@ -192,7 +197,7 @@ DEFAULT_BOT_TEXTS: list[tuple[str, str, str, str, str | None]] = [
     ("btn_self", "button", "O‘zimga olish", "O‘zimga olish", ce_id("user")),
     ("btn_cancel", "button", "Bekor qilish", "Bekor qilish", ce_id("cross")),
     ("btn_stars_account", "button", "Hisobga Stars", "Hisobga Stars", ce_id("stars")),
-    ("btn_nft_rent", "button", "NFT ijarasi", "NFT ijarasi", ce_id("diamond")),
+    ("btn_nft_rent", "button", "NFT'lar", "NFT'lar", ce_id("diamond")),
 ]
 
 
@@ -302,35 +307,6 @@ class DatabaseManager:
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
 
-            CREATE TABLE IF NOT EXISTS rental_nfts (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                title TEXT NOT NULL,
-                nft_address TEXT NOT NULL UNIQUE,
-                daily_price_nano INTEGER NOT NULL CHECK (daily_price_nano > 0),
-                is_active INTEGER NOT NULL DEFAULT 1,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            );
-
-            CREATE TABLE IF NOT EXISTS nft_rentals (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                rental_uid TEXT NOT NULL UNIQUE,
-                user_id INTEGER NOT NULL,
-                nft_id INTEGER NOT NULL REFERENCES rental_nfts(id),
-                duration_days INTEGER NOT NULL CHECK (duration_days BETWEEN 1 AND 365),
-                amount_nano INTEGER NOT NULL CHECK (amount_nano > 0),
-                wallet_address TEXT NOT NULL,
-                payment_tx TEXT UNIQUE NULL,
-                account_link TEXT NULL,
-                status TEXT NOT NULL,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                activated_at TIMESTAMP NULL,
-                expires_at TIMESTAMP NULL
-            );
-
-            CREATE INDEX IF NOT EXISTS idx_nft_rentals_user_status
-                ON nft_rentals(user_id, status);
-            CREATE INDEX IF NOT EXISTS idx_nft_rentals_expiry
-                ON nft_rentals(status, expires_at);
             """
         )
         cursor = await conn.execute("PRAGMA table_info(users)")
@@ -348,6 +324,10 @@ class DatabaseManager:
         if "item_title" not in order_cols:
             await conn.execute(
                 "ALTER TABLE orders ADD COLUMN item_title TEXT NULL"
+            )
+        if "params_json" not in order_cols:
+            await conn.execute(
+                "ALTER TABLE orders ADD COLUMN params_json TEXT NULL"
             )
         await conn.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_payment_tx ON orders(payment_tx) WHERE payment_tx IS NOT NULL"
@@ -375,6 +355,14 @@ class DatabaseManager:
                     """,
                     (value, emoji_id, key, legacy_val),
                 )
+        await conn.execute(
+            "UPDATE system_settings SET value = ? WHERE key = 'btn_nft_rent' AND value = ?",
+            ("💠 NFT'lar", "💠 NFT ijarasi"),
+        )
+        await conn.execute(
+            "UPDATE bot_texts SET value = ? WHERE key = 'btn_nft_rent' AND value = ?",
+            ("NFT'lar", "NFT ijarasi"),
+        )
         cursor = await conn.execute("SELECT COUNT(*) AS cnt FROM products")
         row = await cursor.fetchone()
         if row and row["cnt"] == 0:

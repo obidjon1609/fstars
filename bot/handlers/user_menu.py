@@ -14,8 +14,8 @@ from bot.ui.rich_views import (
 )
 from bot.ui.telegram_ui import safe_answer, safe_edit_reply_markup, safe_send_message
 from config import Config
-from database.repositories import NftRentRepository, OrderRepository, UserRepository
-from services.order_service import OrderService
+from database.repositories import OrderRepository, UserRepository
+from services.order_service import APILARIM_ORDER_TYPES, OrderService
 from services.text_service import TextService
 
 
@@ -27,7 +27,6 @@ async def handle_cabinet(
     message: Message,
     user_repo: UserRepository,
     order_repo: OrderRepository,
-    rent_repo: NftRentRepository,
     text_service: TextService,
 ) -> None:
     user, _ = await user_repo.get_or_create(
@@ -45,11 +44,9 @@ async def handle_cabinet(
         support_username=support_username,
     )
     pending_orders = await order_repo.count_user_pending_orders(message.from_user.id)
-    active_rentals = await rent_repo.count_user_active_rentals(message.from_user.id)
     rich_msg = build_cabinet_rich_message(
         user=user,
         pending_orders=pending_orders,
-        active_rentals=active_rentals,
         support_username=support_username,
     )
     await send_rich_or_fallback(
@@ -263,6 +260,18 @@ async def handle_pay_balance_cb(
         )
         await callback.answer()
         await order_service.execute_post_stars_order(bot, order)
+        return
+
+    if order["order_type"] in APILARIM_ORDER_TYPES:
+        await safe_answer(
+            callback.message,
+            f"{ce('check')} <b>Balansdan to‘landi!</b>\n\n"
+            f"{ce('card')} Buyurtma: <code>{html.escape(order_uid)}</code>\n"
+            f"{ce('hourglass')} NFT buyurtmasi bajarilmoqda...",
+            reply_markup=main_menu_keyboard(text_service),
+        )
+        await callback.answer()
+        await order_service.execute_apilarim_order(bot, order)
         return
 
     await safe_answer(

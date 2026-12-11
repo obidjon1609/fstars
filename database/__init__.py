@@ -1,7 +1,6 @@
 from database.db import DatabaseManager
 from database.repositories import (
     AuditRepository,
-    NftRentRepository,
     OrderRepository,
     ProductRepository,
     SettingsRepository,
@@ -17,5 +16,4 @@ __all__ = [
     "TextRepository",
     "SettingsRepository",
     "AuditRepository",
-    "NftRentRepository",
 ]

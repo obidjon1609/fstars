@@ -1,6 +1,7 @@
 import asyncio
 from datetime import datetime
 import html
+import json
 import logging
 import secrets
 from typing import Any
@@ -8,11 +9,25 @@ from aiogram import Bot
 from bot.ui.custom_emojis import EFFECT_CELEBRATION, ce
 from config import Config
 from database.repositories import OrderRepository, UserRepository
+from services.apilarim_service import ApilarimService
 from services.gifter_service import GifterService, extract_error_code
 from services.referral_service import ReferralService
 
 
 logger = logging.getLogger(__name__)
+
+APILARIM_ORDER_TYPES = frozenset({"apilarim_rent", "apilarim_nft"})
+
+
+def order_params(order: dict[str, Any]) -> dict[str, Any]:
+    raw = order.get("params_json")
+    if not raw:
+        return {}
+    try:
+        data = json.loads(str(raw))
+    except (TypeError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 class OrderService:
@@ -23,12 +38,14 @@ class OrderService:
         user_repo: UserRepository,
         gifter_service: GifterService,
         referral_service: ReferralService,
+        apilarim_service: ApilarimService | None = None,
     ) -> None:
         self.config = config
         self.order_repo = order_repo
         self.user_repo = user_repo
         self.gifter_service = gifter_service
         self.referral_service = referral_service
+        self.apilarim_service = apilarim_service
         self.moderation_lock = asyncio.Lock()
         self._background_tasks: set[asyncio.Task[Any]] = set()
 
@@ -111,6 +128,105 @@ class OrderService:
         )
         self._spawn_poll_task(bot, order, external_id)
         return True, "processing"
+
+    async def execute_apilarim_order(
+        self, bot: Bot, order: dict[str, Any]
+    ) -> tuple[bool, str]:
+        order_uid = str(order["order_uid"])
+        order_type = str(order["order_type"])
+        params = order_params(order)
+        if self.apilarim_service is None:
+            await self.order_repo.update_status(order_uid, "api_failed")
+            await self._refund_order(order)
+            return False, "not_configured"
+
+        nft_address = str(params.get("nft_address") or order.get("target") or "")
+        if order_type == "apilarim_rent":
+            resp = await self.apilarim_service.buy_rent(
+                nft_address=nft_address,
+                days=int(order.get("quantity") or params.get("days") or 1),
+                idempotency_key=f"bot-{order_uid}",
+            )
+            action_label = "ijaraga olindi"
+        else:
+            resp = await self.apilarim_service.buy_nft(
+                nft_address=nft_address,
+                wallet_address=str(params.get("wallet_address") or ""),
+                username=str(params.get("username") or ""),
+                customer_id=f"tg_{int(order['user_id'])}",
+                idempotency_key=f"bot-{order_uid}",
+            )
+            action_label = "sotib olindi"
+
+        if not resp.get("ok"):
+            error_code = extract_error_code(resp.get("error"), default="api_error")
+            await self.order_repo.update_status(order_uid, "api_failed")
+            await self._refund_order(order)
+            await self._notify_apilarim_error(bot, order, error_code)
+            return False, error_code
+
+        result = resp.get("result") or {}
+        external_id = str(result.get("id") or result.get("order_id") or "")
+        await self.order_repo.update_status(
+            order_uid, "completed", external_order_id=external_id or None
+        )
+        await self.referral_service.award_bonus_for_order(
+            bot, int(order["user_id"]), int(order["amount_uzs"])
+        )
+        name = html.escape(str(params.get("nft_name") or nft_address))
+        try:
+            await bot.send_message(
+                int(order["user_id"]),
+                f"{ce('check')} <b>Buyurtma bajarildi!</b>\n\n"
+                f"{ce('card')} Buyurtma: <code>{html.escape(order_uid)}</code>\n"
+                f"{ce('diamond')} {name} {action_label}.",
+                message_effect_id=EFFECT_CELEBRATION,
+            )
+        except Exception as exc:
+            logger.warning("Failed to notify user on apilarim order %s: %s", order_uid, exc)
+        return True, "completed"
+
+    async def _refund_order(self, order: dict[str, Any]) -> None:
+        await self.user_repo.credit_balance(
+            int(order["user_id"]), float(order["amount_uzs"])
+        )
+        await self.user_repo.add_total_spent(
+            int(order["user_id"]), -float(order["amount_uzs"])
+        )
+
+    async def _notify_apilarim_error(
+        self, bot: Bot, order: dict[str, Any], error_code: str
+    ) -> None:
+        error_map = {
+            "insufficient_balance": "Tizim balansida mablag‘ yetarli emas.",
+            "not_configured": "Xizmat sozlanmagan.",
+            "service_unavailable": "Xizmat vaqtincha ishlamayapti.",
+            "paid_plan_required": "NFT katalogi pullik tarif talab qiladi.",
+            "validation_error": "Yuborilgan ma’lumotlar noto‘g‘ri.",
+        }
+        reason = error_map.get(error_code, f"Tizim xatoligi ({html.escape(error_code)}).")
+        try:
+            await bot.send_message(
+                int(order["user_id"]),
+                f"{ce('cross')} <b>Buyurtma bajarilmadi</b>\n\n"
+                f"{ce('card')} Buyurtma: <code>{html.escape(str(order['order_uid']))}</code>\n"
+                f"{ce('warning')} Sabab: {reason}\n"
+                f"{ce('money')} To‘langan summa (<b>{int(order['amount_uzs']):,} so‘m</b>) balansingizga qaytarildi.",
+            )
+        except Exception as exc:
+            logger.warning("Failed to notify user on apilarim error: %s", exc)
+        text = (
+            f"{ce('alert')} <b>Apilarim API Xatolik!</b>\n\n"
+            f"{ce('card')} Buyurtma: <code>{html.escape(str(order['order_uid']))}</code>\n"
+            f"{ce('user')} Foydalanuvchi: <code>{order['user_id']}</code>\n"
+            f"{ce('cross')} Xato kodi: <code>{html.escape(error_code)}</code>\n"
+            f"{ce('money')} Summa foydalanuvchi balansiga qaytarildi."
+        )
+        for admin_id in self.config.admin_ids:
+            try:
+                await bot.send_message(admin_id, text)
+            except Exception:
+                pass
 
     async def _poll_post_stars_status(
         self, bot: Bot, order: dict[str, Any], external_id: str

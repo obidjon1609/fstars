@@ -13,7 +13,7 @@ from bot.ui.custom_emojis import EFFECT_CELEBRATION, ce
 from bot.ui.telegram_ui import safe_answer, safe_edit_text, safe_send_message
 from config import Config
 from database.repositories import OrderRepository, UserRepository
-from services.order_service import OrderService
+from services.order_service import APILARIM_ORDER_TYPES, OrderService
 from services.referral_service import ReferralService
 from services.rent_utils import format_ton
 from services.text_service import TextService
@@ -80,6 +80,18 @@ async def _fulfill_paid_order(
             reply_markup=main_menu_keyboard(text_service),
         )
         await order_service.execute_post_stars_order(bot, order)
+        return
+
+    if order_type in APILARIM_ORDER_TYPES:
+        await safe_send_message(
+            bot,
+            target_chat_id,
+            f"{ce('check')} <b>{html.escape(method_label)} orqali to‘lov qabul qilindi!</b>\n\n"
+            f"{ce('card')} Buyurtma: <code>{html.escape(order_uid)}</code>\n"
+            f"{ce('hourglass')} NFT buyurtmasi bajarilmoqda...",
+            reply_markup=main_menu_keyboard(text_service),
+        )
+        await order_service.execute_apilarim_order(bot, order)
         return
 
     await safe_send_message(

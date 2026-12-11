@@ -22,8 +22,6 @@ from aiohttp import web
 from bot.keyboards.inline import (
     manual_fulfillment_keyboard,
     moderation_keyboard,
-    rent_installation_keyboard,
-    rent_payment_review_keyboard,
 )
 from bot.ui.custom_emojis import (
     EFFECT_CELEBRATION,
@@ -37,27 +35,20 @@ from config import Config
 from database import (
     AuditRepository,
     DatabaseManager,
-    NftRentRepository,
     OrderRepository,
     ProductRepository,
     UserRepository,
 )
 from services.apilarim_service import ApilarimService
-from services.fragment_service import FragmentService
 from services.gifter_service import GifterService
-from services.order_service import OrderService
+from services.order_service import OrderService, APILARIM_ORDER_TYPES
 from services.referral_service import ReferralService
 from services.rent_utils import (
-    MAX_NANO_TON,
     format_ton,
-    is_valid_tc_link,
     is_valid_ton_address,
-    is_valid_tx_reference,
-    parse_ton_amount,
 )
 from services.text_service import TextService
 from services.ton_service import (
-    NANO_TON,
     TonService,
     build_ton_transfer_link,
     uzs_to_nano_ton,
@@ -73,7 +64,6 @@ from webapp.schemas import (
     parse_positive_int,
     validate_catalog_target,
     validate_post_stars_input,
-    validate_rental_request,
     validate_topup_amount,
 )
 from webapp.timezone_theme import resolve_timezone_theme
@@ -93,18 +83,6 @@ ORDER_STATUS_LABELS: dict[str, str] = {
     "review": "Tekshiruvda",
     "cancelled": "Bekor qilindi",
 }
-
-RENTAL_STATUS_LABELS: dict[str, str] = {
-    "awaiting_payment": "TON to‘lov kutilmoqda",
-    "awaiting_review": "To‘lov tekshirilmoqda",
-    "awaiting_account_link": "tc:// havola kutilmoqda",
-    "install_pending": "Fragment’da o‘rnatilmoqda",
-    "active": "Faol ijara",
-    "removal_pending": "Muddat tugagan (olib tashlanmoqda)",
-    "completed": "Yakunlangan",
-    "cancelled": "Bekor qilindi",
-}
-
 
 def _detect_receipt_kind(data: bytes, content_type: str, filename: str) -> tuple[str, bool] | None:
     """Validate receipt image/PDF via magic bytes, returning (extension, is_photo)."""
@@ -237,6 +215,20 @@ async def _fulfill_paid_order(
         await order_service.execute_post_stars_order(bot, order)
         return (await order_repo.get_by_uid(order_uid)) or order
 
+    if order_type in APILARIM_ORDER_TYPES:
+        try:
+            await safe_send_message(
+                bot,
+                user_id,
+                f"{ce('check')} <b>{html.escape(method_label)} orqali to‘lov qabul qilindi!</b>\n\n"
+                f"{ce('card')} Buyurtma: <code>{html.escape(order_uid)}</code>\n"
+                f"{ce('hourglass')} NFT buyurtmasi bajarilmoqda...",
+            )
+        except Exception:
+            pass
+        await order_service.execute_apilarim_order(bot, order)
+        return (await order_repo.get_by_uid(order_uid)) or order
+
     try:
         await safe_send_message(
             bot,
@@ -298,30 +290,6 @@ def _serialize_order(order: dict[str, Any], text_service: TextService) -> dict[s
     }
 
 
-def _serialize_rental(rental: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "id": int(rental["id"]),
-        "rental_uid": rental["rental_uid"],
-        "nft_id": int(rental["nft_id"]),
-        "nft_title": rental.get("nft_title") or f"NFT #{rental['nft_id']}",
-        "nft_address": rental.get("nft_address") or "",
-        "duration_days": int(rental["duration_days"]),
-        "amount_nano": int(rental["amount_nano"]),
-        "amount_ton": format_ton(int(rental["amount_nano"])),
-        "wallet_address": rental["wallet_address"],
-        "ton_url": build_ton_transfer_link(
-            rental["wallet_address"], int(rental["amount_nano"]), rental["rental_uid"]
-        ),
-        "has_tx": bool(rental.get("payment_tx")),
-        "has_account_link": bool(rental.get("account_link")),
-        "status": rental["status"],
-        "status_label": RENTAL_STATUS_LABELS.get(str(rental["status"]), str(rental["status"])),
-        "created_at": rental.get("created_at"),
-        "activated_at": rental.get("activated_at"),
-        "expires_at": rental.get("expires_at"),
-    }
-
-
 async def handle_index(request: web.Request) -> web.StreamResponse:
     index_path = STATIC_DIR / "index.html"
     if not index_path.exists():
@@ -354,7 +322,6 @@ async def handle_bootstrap(request: web.Request) -> web.Response:
     auth_user = _authenticate(request)
     user_repo: UserRepository = request.app["user_repo"]
     order_repo: OrderRepository = request.app["order_repo"]
-    rent_repo: NftRentRepository = request.app["rent_repo"]
     text_service: TextService = request.app["text_service"]
     config: Config = request.app["config"]
 
@@ -364,8 +331,6 @@ async def handle_bootstrap(request: web.Request) -> web.Response:
         full_name=auth_user.full_name,
     )
     pending_orders = await order_repo.count_user_pending_orders(auth_user.user_id)
-    active_rentals = await rent_repo.count_user_active_rentals(auth_user.user_id)
-    pending_rental = await rent_repo.get_user_pending_rental(auth_user.user_id)
     bot_username = await _get_bot_username(request.app)
 
     ton_wallet = _get_ton_wallet(text_service)
@@ -391,7 +356,6 @@ async def handle_bootstrap(request: web.Request) -> web.Response:
                 "total_spent": round(float(user.get("total_spent") or 0)),
                 "referrals_count": int(user.get("referrals_count") or 0),
                 "pending_orders": pending_orders,
-                "active_rentals": active_rentals,
             },
             "referral": {
                 "enabled": ref_enabled,
@@ -417,7 +381,6 @@ async def handle_bootstrap(request: web.Request) -> web.Response:
                 "rent_ton_enabled": bool(rent_wallet),
                 "rent_ton_wallet": rent_wallet,
             },
-            "pending_rental": _serialize_rental(pending_rental) if pending_rental else None,
             "support_username": text_service.get_setting("support_username", "@admin"),
             "theme": theme,
         }
@@ -427,7 +390,6 @@ async def handle_bootstrap(request: web.Request) -> web.Response:
 async def handle_catalog(request: web.Request) -> web.Response:
     _authenticate(request)
     product_repo: ProductRepository = request.app["product_repo"]
-    rent_repo: NftRentRepository = request.app["rent_repo"]
     text_service: TextService = request.app["text_service"]
 
     stars_rate = text_service.get_int_setting("stars_uzs_rate", 250)
@@ -437,7 +399,7 @@ async def handle_catalog(request: web.Request) -> web.Response:
 
     raw_products = await product_repo.get_active_catalog()
     products: list[dict[str, Any]] = []
-    counts: dict[str, int] = {"stars": 0, "premium": 0, "smm": 0, "gift": 0, "rent": 0}
+    counts: dict[str, int] = {"stars": 0, "premium": 0, "smm": 0, "gift": 0}
     for row in raw_products:
         cat = str(row["category"])
         if cat in counts:
@@ -457,23 +419,6 @@ async def handle_catalog(request: web.Request) -> web.Response:
             }
         )
 
-    raw_nfts = await rent_repo.get_nfts(active_only=True)
-    counts["rent"] = len(raw_nfts)
-    rent_nfts = []
-    for nft in raw_nfts:
-        daily_nano = int(nft["daily_price_nano"])
-        daily_uzs = round((daily_nano / NANO_TON) * ton_rate)
-        rent_nfts.append(
-            {
-                "id": int(nft["id"]),
-                "title": nft["title"],
-                "nft_address": nft["nft_address"],
-                "daily_price_nano": daily_nano,
-                "daily_price_ton": format_ton(daily_nano),
-                "daily_price_uzs": daily_uzs,
-            }
-        )
-
     return web.json_response(
         {
             "ok": True,
@@ -484,56 +429,20 @@ async def handle_catalog(request: web.Request) -> web.Response:
                 "presets": [50, 100, 250, 500, 1000],
             },
             "products": products,
-            "rent_nfts": rent_nfts,
-            "rent_ton_enabled": bool(text_service.get_setting("rent_ton_wallet").strip()),
         }
     )
-
-
-async def handle_fragment(request: web.Request) -> web.Response:
-    _authenticate(request)
-    fragment_service: FragmentService = request.app["fragment_service"]
-    category = request.query.get("category", "all").strip()
-    if category not in {"all", "gifts", "usernames", "numbers"}:
-        category = "all"
-    collection = request.query.get("collection", "").strip() or None
-    search = request.query.get("search", "").strip()[:64]
-    sort = request.query.get("sort", "default").strip()
-    if sort not in {"default", "price_asc", "price_desc"}:
-        sort = "default"
-    try:
-        limit = min(60, max(1, int(request.query.get("limit", "24"))))
-    except ValueError:
-        limit = 24
-    try:
-        offset = max(0, int(request.query.get("offset", "0")))
-    except ValueError:
-        offset = 0
-
-    data = await fragment_service.query_items(
-        category=category,
-        collection=collection,
-        search=search,
-        sort=sort,
-        limit=limit,
-        offset=offset,
-    )
-    return web.json_response(data)
 
 
 async def handle_list_orders(request: web.Request) -> web.Response:
     auth_user = _authenticate(request)
     order_repo: OrderRepository = request.app["order_repo"]
-    rent_repo: NftRentRepository = request.app["rent_repo"]
     text_service: TextService = request.app["text_service"]
 
     orders = await order_repo.get_user_orders(auth_user.user_id, limit=30)
-    rentals = await rent_repo.get_user_rentals(auth_user.user_id, limit=20)
     return web.json_response(
         {
             "ok": True,
             "orders": [_serialize_order(o, text_service) for o in orders],
-            "rentals": [_serialize_rental(r) for r in rentals],
         }
     )
 
@@ -1003,220 +912,6 @@ async def handle_cancel_order(request: web.Request) -> web.Response:
     return web.json_response({"ok": True})
 
 
-async def handle_list_rentals(request: web.Request) -> web.Response:
-    auth_user = _authenticate(request)
-    rent_repo: NftRentRepository = request.app["rent_repo"]
-    text_service: TextService = request.app["text_service"]
-    rentals = await rent_repo.get_user_rentals(auth_user.user_id, limit=20)
-    pending = await rent_repo.get_user_pending_rental(auth_user.user_id)
-    return web.json_response(
-        {
-            "ok": True,
-            "rentals": [_serialize_rental(r) for r in rentals],
-            "pending_rental": _serialize_rental(pending) if pending else None,
-            "rent_ton_wallet": text_service.get_setting("rent_ton_wallet").strip(),
-            "ton_uzs_rate": text_service.get_int_setting("ton_uzs_rate", 35000),
-        }
-    )
-
-
-async def handle_create_rental(request: web.Request) -> web.Response:
-    auth_user = _authenticate(request)
-    _enforce_rate_limit(request, auth_user.user_id, "create_rental")
-    body = await _read_json_body(request)
-    nft_id, days = validate_rental_request(body.get("nft_id"), body.get("duration_days"))
-
-    rent_repo: NftRentRepository = request.app["rent_repo"]
-    text_service: TextService = request.app["text_service"]
-
-    wallet = text_service.get_setting("rent_ton_wallet").strip()
-    if not wallet:
-        raise ApiError("wallet_not_configured", "Ijara TON hamyoni sozlanmagan.")
-
-    nft = await rent_repo.get_nft(nft_id)
-    if not nft or not nft["is_active"]:
-        raise ApiError("nft_not_found", "Tanlangan NFT hozir mavjud emas.", status=404)
-
-    amount_nano = int(nft["daily_price_nano"]) * days
-    if amount_nano <= 0 or amount_nano > MAX_NANO_TON:
-        raise ApiError("out_of_range", "Hisoblangan summa limitdan oshdi.")
-
-    rental = await rent_repo.create_rental(
-        rental_uid=OrderService.generate_order_uid(),
-        user_id=auth_user.user_id,
-        nft_id=nft_id,
-        duration_days=days,
-        amount_nano=amount_nano,
-        wallet_address=wallet,
-    )
-    if not rental:
-        raise ApiError(
-            "rental_conflict",
-            "NFT band qilingan yoki sizda yakunlanmagan ijara buyurtmasi mavjud.",
-            status=409,
-        )
-    return web.json_response({"ok": True, "rental": _serialize_rental(rental)})
-
-
-async def _load_user_rental(request: web.Request, auth_user: TelegramAuthUser) -> dict[str, Any]:
-    raw_id = request.match_info["rental_id"]
-    if not raw_id.isdigit():
-        raise ApiError("invalid_rental_id", "Ijara ID noto‘g‘ri.")
-    rent_repo: NftRentRepository = request.app["rent_repo"]
-    rental = await rent_repo.get_rental(int(raw_id))
-    if not rental or int(rental["user_id"]) != auth_user.user_id:
-        raise ApiError("rental_not_found", "Ijara buyurtmasi topilmadi.", status=404)
-    return rental
-
-
-async def _notify_admins_rent_tx(
-    app: web.Application, rental: dict[str, Any]
-) -> None:
-    bot: Bot = app["bot"]
-    config: Config = app["config"]
-    text = (
-        f"{ce('diamond')} <b>NFT ijara to‘lovi tekshiruvi (WebApp)</b>\n\n"
-        f"{ce('card')} Buyurtma: <code>{html.escape(rental['rental_uid'])}</code>\n"
-        f"{ce('user')} Foydalanuvchi: <code>{rental['user_id']}</code>\n"
-        f"{ce('diamond')} NFT: <b>{html.escape(rental['nft_title'])}</b>\n"
-        f"{ce('target')} NFT manzili: <code>{html.escape(rental['nft_address'])}</code>\n"
-        f"{ce('calendar')} Muddat: <b>{rental['duration_days']} kun</b>\n"
-        f"{ce('coin')} Summa: <b>{format_ton(rental['amount_nano'])} TON</b>\n"
-        f"{ce('lock')} Hamyon: <code>{html.escape(rental['wallet_address'])}</code>\n"
-        f"{ce('memo')} Tranzaksiya: <code>{html.escape(rental['payment_tx'] or '')}</code>"
-    )
-    kb = rent_payment_review_keyboard(int(rental["id"]))
-    for admin_id in _admin_ids(config):
-        try:
-            await safe_send_message(bot, admin_id, text, reply_markup=kb)
-        except Exception:
-            pass
-
-
-async def handle_submit_rental_tx(request: web.Request) -> web.Response:
-    auth_user = _authenticate(request)
-    _enforce_rate_limit(request, auth_user.user_id, "rental_tx")
-    rental = await _load_user_rental(request, auth_user)
-    body = await _read_json_body(request)
-    tx = str(body.get("payment_tx") or "").strip()
-    if not is_valid_tx_reference(tx):
-        raise ApiError(
-            "invalid_tx",
-            "Tranzaksiya hashini yoki tonviewer.com / tonscan.org havolasini kiriting.",
-        )
-
-    rent_repo: NftRentRepository = request.app["rent_repo"]
-    submitted = await rent_repo.submit_payment_tx(
-        int(rental["id"]), auth_user.user_id, tx
-    )
-    if not submitted:
-        raise ApiError(
-            "tx_conflict",
-            "Bu tranzaksiya allaqachon ishlatilgan yoki buyurtma holati o‘zgargan.",
-            status=409,
-        )
-    updated = await rent_repo.get_rental(int(rental["id"]))
-    if updated:
-        await _notify_admins_rent_tx(request.app, updated)
-    return web.json_response({"ok": True, "rental": _serialize_rental(updated or rental)})
-
-
-async def handle_verify_rental_ton(request: web.Request) -> web.Response:
-    auth_user = _authenticate(request)
-    _enforce_rate_limit(request, auth_user.user_id, "rental_verify_ton")
-    rental = await _load_user_rental(request, auth_user)
-    if rental["status"] != "awaiting_payment":
-        raise ApiError("invalid_state", "Bu ijara to‘lov kutish holatida emas.")
-
-    ton_service: TonService = request.app["ton_service"]
-    rent_repo: NftRentRepository = request.app["rent_repo"]
-    tx_hash = await ton_service.find_matching_payment(
-        str(rental["wallet_address"]),
-        int(rental["amount_nano"]),
-        str(rental["rental_uid"]),
-    )
-    if not tx_hash:
-        return web.json_response(
-            {
-                "ok": False,
-                "verified": False,
-                "error": {
-                    "code": "tx_not_found",
-                    "message": "TON tranzaksiyasi hali tarmoqda ko‘rinmadi. 10–20 soniyadan keyin qayta urining.",
-                },
-            }
-        )
-
-    submitted = await rent_repo.submit_payment_tx(
-        int(rental["id"]), auth_user.user_id, tx_hash
-    )
-    if not submitted:
-        raise ApiError("tx_conflict", "Ushbu tranzaksiya allaqachon ishlatilgan.", status=409)
-    updated = await rent_repo.get_rental(int(rental["id"]))
-    if updated:
-        await _notify_admins_rent_tx(request.app, updated)
-    return web.json_response(
-        {
-            "ok": True,
-            "verified": True,
-            "tx_hash": tx_hash,
-            "rental": _serialize_rental(updated or rental),
-        }
-    )
-
-
-async def handle_submit_rental_account_link(request: web.Request) -> web.Response:
-    auth_user = _authenticate(request)
-    _enforce_rate_limit(request, auth_user.user_id, "rental_tc")
-    rental = await _load_user_rental(request, auth_user)
-    body = await _read_json_body(request)
-    account_link = str(body.get("account_link") or "").strip()
-    if not is_valid_tc_link(account_link):
-        raise ApiError(
-            "invalid_tc_link",
-            "tc:// bilan boshlanadigan Telegram account havolasini kiriting. Parol yoki kod kiritmang.",
-        )
-
-    rent_repo: NftRentRepository = request.app["rent_repo"]
-    submitted = await rent_repo.submit_account_link(
-        int(rental["id"]), auth_user.user_id, account_link
-    )
-    if not submitted:
-        raise ApiError("invalid_state", "Ijara holati o‘zgargan. Admin bilan bog‘laning.", status=409)
-
-    updated = await rent_repo.get_rental(int(rental["id"]))
-    if updated:
-        bot: Bot = request.app["bot"]
-        config: Config = request.app["config"]
-        admin_text = (
-            f"{ce('diamond')} <b>NFT’ni Fragment’da o‘rnatish (WebApp)</b>\n\n"
-            f"{ce('card')} Buyurtma: <code>{html.escape(updated['rental_uid'])}</code>\n"
-            f"{ce('user')} Foydalanuvchi: <code>{updated['user_id']}</code>\n"
-            f"{ce('diamond')} NFT: <b>{html.escape(updated['nft_title'])}</b>\n"
-            f"{ce('target')} NFT manzili: <code>{html.escape(updated['nft_address'])}</code>\n"
-            f"{ce('key')} Account havolasi: <code>{html.escape(account_link)}</code>\n"
-            f"{ce('calendar')} Muddat: <b>{updated['duration_days']} kun</b>"
-        )
-        kb = rent_installation_keyboard(int(updated["id"]), account_link=account_link)
-        for admin_id in _admin_ids(config):
-            try:
-                await safe_send_message(bot, admin_id, admin_text, reply_markup=kb)
-            except Exception:
-                pass
-
-    return web.json_response({"ok": True, "rental": _serialize_rental(updated or rental)})
-
-
-async def handle_cancel_rental(request: web.Request) -> web.Response:
-    auth_user = _authenticate(request)
-    rental = await _load_user_rental(request, auth_user)
-    rent_repo: NftRentRepository = request.app["rent_repo"]
-    cancelled = await rent_repo.cancel_unpaid_rental(int(rental["id"]), auth_user.user_id)
-    if not cancelled:
-        raise ApiError("invalid_state", "Ushbu ijarani bekor qilib bo‘lmaydi.")
-    return web.json_response({"ok": True})
-
-
 async def handle_leaderboard(request: web.Request) -> web.Response:
     auth_user = _authenticate(request)
     user_repo: UserRepository = request.app["user_repo"]
@@ -1272,14 +967,11 @@ async def handle_admin_overview(request: web.Request) -> web.Response:
     order_repo: OrderRepository = request.app["order_repo"]
     user_repo: UserRepository = request.app["user_repo"]
     product_repo: ProductRepository = request.app["product_repo"]
-    rent_repo: NftRentRepository = request.app["rent_repo"]
 
     counts = await order_repo.get_status_counts()
     stats = await order_repo.get_stats()
     users_count = await user_repo.count_users()
     products = await product_repo.get_all()
-    pending_rentals = await rent_repo.get_pending_rentals(limit=200)
-    all_nfts = await rent_repo.get_nfts(active_only=False)
 
     return web.json_response(
         {
@@ -1292,8 +984,6 @@ async def handle_admin_overview(request: web.Request) -> web.Response:
                 "users_count": users_count,
                 "products_total": len(products),
                 "products_active": sum(1 for p in products if p["is_active"]),
-                "pending_rentals": len(pending_rentals),
-                "nfts_total": len(all_nfts),
                 "status_counts": counts,
             },
         }
@@ -1386,6 +1076,19 @@ async def handle_admin_order_action(request: web.Request) -> web.Response:
             except Exception:
                 pass
             await order_service.execute_post_stars_order(bot, order)
+        elif order_type in APILARIM_ORDER_TYPES:
+            await user_repo.add_total_spent(user_id, float(amount_uzs))
+            try:
+                await safe_send_message(
+                    bot,
+                    user_id,
+                    f"{ce('check')} <b>To‘lov tasdiqlandi!</b>\n\n"
+                    f"{ce('card')} Buyurtma: <code>{html.escape(order_uid)}</code>\n"
+                    f"{ce('hourglass')} NFT buyurtmasi bajarilmoqda...",
+                )
+            except Exception:
+                pass
+            await order_service.execute_apilarim_order(bot, order)
         else:
             await user_repo.add_total_spent(user_id, float(amount_uzs))
             await order_repo.update_status(
@@ -1596,196 +1299,6 @@ async def handle_admin_product_price(request: web.Request) -> web.Response:
     return web.json_response({"ok": True, "price_uzs": price_uzs})
 
 
-async def handle_admin_rentals(request: web.Request) -> web.Response:
-    _require_admin(request)
-    rent_repo: NftRentRepository = request.app["rent_repo"]
-    rentals = await rent_repo.get_pending_rentals(limit=50)
-    return web.json_response(
-        {"ok": True, "rentals": [_serialize_rental(r) for r in rentals]}
-    )
-
-
-def _serialize_admin_nft(
-    nft: dict[str, Any], busy_ids: set[int], ton_rate: int
-) -> dict[str, Any]:
-    daily_nano = int(nft["daily_price_nano"])
-    return {
-        "id": int(nft["id"]),
-        "title": nft["title"],
-        "nft_address": nft["nft_address"],
-        "daily_price_nano": daily_nano,
-        "daily_price_ton": format_ton(daily_nano),
-        "daily_price_uzs": round((daily_nano / NANO_TON) * ton_rate),
-        "is_active": bool(nft["is_active"]),
-        "busy": int(nft["id"]) in busy_ids,
-    }
-
-
-async def handle_admin_nfts(request: web.Request) -> web.Response:
-    _require_admin(request)
-    rent_repo: NftRentRepository = request.app["rent_repo"]
-    text_service: TextService = request.app["text_service"]
-    ton_rate = text_service.get_int_setting("ton_uzs_rate", 35000)
-    nfts = await rent_repo.get_nfts(active_only=False)
-    busy_ids = await rent_repo.get_reserved_nft_ids()
-    return web.json_response(
-        {
-            "ok": True,
-            "nfts": [_serialize_admin_nft(n, busy_ids, ton_rate) for n in nfts],
-        }
-    )
-
-
-async def handle_admin_nft_create(request: web.Request) -> web.Response:
-    admin_user = _require_admin(request)
-    body = await _read_json_body(request)
-    title = str(body.get("title") or "").strip()
-    if not (1 <= len(title) <= 80):
-        raise ApiError("invalid_title", "NFT nomi 1–80 belgi bo‘lishi kerak.")
-    address = str(body.get("nft_address") or "").strip()
-    if not is_valid_ton_address(address):
-        raise ApiError(
-            "invalid_address", "TON friendly yoki raw manzilini to‘g‘ri kiriting."
-        )
-    price_nano = parse_ton_amount(str(body.get("daily_price_ton") or ""))
-    if price_nano is None or price_nano > MAX_NANO_TON:
-        raise ApiError(
-            "invalid_price", "Kunlik ijara narxini TON’da kiriting (masalan, 0.5)."
-        )
-
-    rent_repo: NftRentRepository = request.app["rent_repo"]
-    audit_repo: AuditRepository = request.app["audit_repo"]
-    try:
-        nft_id = await rent_repo.create_nft(title, address, price_nano)
-    except IntegrityError as exc:
-        raise ApiError(
-            "duplicate_nft", "Bu TON manzili inventarda allaqachon bor.", status=409
-        ) from exc
-    await audit_repo.log(admin_user.user_id, "webapp_add_rent_nft", str(nft_id))
-    return web.json_response({"ok": True, "nft_id": nft_id})
-
-
-async def handle_admin_nft_toggle(request: web.Request) -> web.Response:
-    admin_user = _require_admin(request)
-    nft_id = parse_positive_int(request.match_info["nft_id"], "NFT ID")
-    rent_repo: NftRentRepository = request.app["rent_repo"]
-    audit_repo: AuditRepository = request.app["audit_repo"]
-    status = await rent_repo.toggle_nft(nft_id)
-    if status is None:
-        raise ApiError("nft_not_found", "NFT topilmadi.", status=404)
-    await audit_repo.log(
-        admin_user.user_id, "webapp_toggle_rent_nft", f"{nft_id}:{status}"
-    )
-    return web.json_response({"ok": True, "is_active": bool(status)})
-
-
-async def handle_admin_nft_price(request: web.Request) -> web.Response:
-    admin_user = _require_admin(request)
-    nft_id = parse_positive_int(request.match_info["nft_id"], "NFT ID")
-    body = await _read_json_body(request)
-    price_nano = parse_ton_amount(str(body.get("daily_price_ton") or ""))
-    if price_nano is None or price_nano > MAX_NANO_TON:
-        raise ApiError(
-            "invalid_price", "Kunlik ijara narxini TON’da kiriting (masalan, 0.5)."
-        )
-    rent_repo: NftRentRepository = request.app["rent_repo"]
-    audit_repo: AuditRepository = request.app["audit_repo"]
-    if not await rent_repo.update_nft_price(nft_id, price_nano):
-        raise ApiError("nft_not_found", "NFT topilmadi.", status=404)
-    await audit_repo.log(
-        admin_user.user_id, "webapp_update_rent_nft_price", f"{nft_id}:{price_nano}"
-    )
-    return web.json_response({"ok": True, "daily_price_ton": format_ton(price_nano)})
-
-
-async def handle_admin_rental_action(request: web.Request) -> web.Response:
-    admin_user = _require_admin(request)
-    rental_id = parse_positive_int(request.match_info["rental_id"], "Ijara ID")
-    action = request.match_info["action"]
-    if action not in {"approve", "activate", "remove_done"}:
-        raise ApiError("invalid_action", "Noto‘g‘ri amal.", status=404)
-
-    app = request.app
-    bot: Bot = app["bot"]
-    rent_repo: NftRentRepository = app["rent_repo"]
-    audit_repo: AuditRepository = app["audit_repo"]
-
-    rental = await rent_repo.get_rental(rental_id)
-    if not rental:
-        raise ApiError("rental_not_found", "Ijara buyurtmasi topilmadi.", status=404)
-
-    if action == "approve":
-        if not await rent_repo.approve_payment(rental_id):
-            raise ApiError(
-                "invalid_state",
-                "To‘lov allaqachon ko‘rib chiqilgan yoki holat noto‘g‘ri.",
-                status=409,
-            )
-        await audit_repo.log(
-            admin_user.user_id, "webapp_verify_rent_payment", rental["rental_uid"]
-        )
-        try:
-            await safe_send_message(
-                bot,
-                int(rental["user_id"]),
-                f"{ce('check')} To‘lov admin tomonidan tasdiqlandi. Endi <code>tc://</code> bilan boshlanadigan "
-                "Telegram account havolangizni yuboring. Parol, SMS-kod yoki seed phrase "
-                "yubormang.",
-            )
-        except Exception:
-            pass
-    elif action == "activate":
-        if not await rent_repo.activate_rental(rental_id):
-            raise ApiError(
-                "invalid_state",
-                "Ijara faollashtirilishi mumkin emas (holat noto‘g‘ri).",
-                status=409,
-            )
-        await audit_repo.log(
-            admin_user.user_id, "webapp_activate_nft_rental", rental["rental_uid"]
-        )
-        rental = await rent_repo.get_rental(rental_id) or rental
-        try:
-            await safe_send_message(
-                bot,
-                int(rental["user_id"]),
-                f"{ce('party')} <b>NFT ijarangiz boshlandi!</b>\n\n"
-                f"{ce('card')} Buyurtma: <code>{html.escape(str(rental['rental_uid']))}</code>\n"
-                f"{ce('diamond')} NFT: <b>{html.escape(str(rental.get('nft_title') or ''))}</b>\n"
-                f"{ce('calendar')} Muddat: <b>{rental['duration_days']} kun</b>\n"
-                f"{ce('hourglass')} Tugash vaqti (UTC): <code>{rental.get('expires_at') or ''}</code>\n\n"
-                "NFT’ni Fragment orqali Telegram accountingizga o‘rnating. Ijara muddati "
-                "tugaganda bot sizga xabar beradi.",
-                message_effect_id=EFFECT_CELEBRATION,
-            )
-        except Exception:
-            pass
-    else:  # remove_done
-        if not await rent_repo.complete_rental_removal(rental_id):
-            raise ApiError(
-                "invalid_state",
-                "Ijara olib tashlash jarayonida emas yoki allaqachon yakunlangan.",
-                status=409,
-            )
-        await audit_repo.log(
-            admin_user.user_id, "webapp_complete_rent_removal", rental["rental_uid"]
-        )
-        try:
-            await safe_send_message(
-                bot,
-                int(rental["user_id"]),
-                f"{ce('hourglass_done')} <b>NFT ijarasi yakunlandi</b>\n\n"
-                f"{ce('card')} Buyurtma: <code>{html.escape(str(rental['rental_uid']))}</code>\n"
-                f"{ce('diamond')} NFT: <b>{html.escape(str(rental.get('nft_title') or ''))}</b>\n"
-                "Keyingi ijara uchun bot katalogidan tanlashingiz mumkin.",
-            )
-        except Exception:
-            pass
-
-    updated = await rent_repo.get_rental(rental_id)
-    return web.json_response({"ok": True, "rental": _serialize_rental(updated or rental)})
-
-
 ADMIN_SETTING_INT_RANGES: dict[str, tuple[int, int]] = {
     "post_star_price_uzs": (100, 1_000_000),
     "min_post_stars": (1, 10_000),
@@ -1796,7 +1309,16 @@ ADMIN_SETTING_INT_RANGES: dict[str, tuple[int, int]] = {
 }
 
 ADMIN_SETTING_BOOL_KEYS = frozenset(
-    {"ref_enabled", "auto_price_enabled", "ton_auto_verify"}
+    {
+        "ref_enabled",
+        "auto_price_enabled",
+        "ton_auto_verify",
+        "apilarim_stars_enabled",
+        "apilarim_premium_enabled",
+        "apilarim_gifts_enabled",
+        "apilarim_rent_enabled",
+        "apilarim_nft_enabled",
+    }
 )
 
 ADMIN_SETTING_TEXT_KEYS = frozenset(
@@ -1883,6 +1405,26 @@ async def handle_admin_settings_set(request: web.Request) -> web.Response:
 
 def _apilarim(request: web.Request) -> ApilarimService:
     return request.app["apilarim_service"]
+
+
+APILARIM_SERVICE_TOGGLES = {
+    "stars": "apilarim_stars_enabled",
+    "premium": "apilarim_premium_enabled",
+    "gifts": "apilarim_gifts_enabled",
+    "rent": "apilarim_rent_enabled",
+    "nft": "apilarim_nft_enabled",
+}
+
+
+def _require_apilarim_service(request: web.Request, service: str) -> None:
+    text_service: TextService = request.app["text_service"]
+    key = APILARIM_SERVICE_TOGGLES[service]
+    if text_service.get_setting(key, "1") != "1":
+        raise ApiError(
+            "SERVICE_DISABLED",
+            "Bu xizmat admin tomonidan vaqtincha o‘chirilgan.",
+            status=403,
+        )
 
 
 def _send_upstream_result(data: dict[str, Any]) -> web.Response:
@@ -2212,6 +1754,7 @@ def _idempotency_key(request: web.Request, body: dict[str, Any]) -> str | None:
 
 async def handle_v2_stars_buy(request: web.Request) -> web.Response:
     auth_user = _authenticate(request)
+    _require_apilarim_service(request, "stars")
     _enforce_rate_limit(request, auth_user.user_id, "v2_stars_buy")
     body = await _read_json_body(request)
     username = _clean_telegram_username(body.get("username"))
@@ -2239,6 +1782,7 @@ async def handle_v2_stars_buy(request: web.Request) -> web.Response:
 
 async def handle_v2_premium_buy(request: web.Request) -> web.Response:
     auth_user = _authenticate(request)
+    _require_apilarim_service(request, "premium")
     _enforce_rate_limit(request, auth_user.user_id, "v2_premium_buy")
     body = await _read_json_body(request)
     username = _clean_telegram_username(body.get("username"))
@@ -2269,6 +1813,7 @@ async def handle_v2_premium_buy(request: web.Request) -> web.Response:
 
 async def handle_v2_gifts(request: web.Request) -> web.Response:
     _authenticate(request)
+    _require_apilarim_service(request, "gifts")
     text_service: TextService = request.app["text_service"]
     data = await _apilarim(request).get_gifts(request.query.get("refresh") == "1")
     return _send_upstream_result(_marked_upstream(data, text_service))
@@ -2276,6 +1821,7 @@ async def handle_v2_gifts(request: web.Request) -> web.Response:
 
 async def handle_v2_gift_buy(request: web.Request) -> web.Response:
     auth_user = _authenticate(request)
+    _require_apilarim_service(request, "gifts")
     _enforce_rate_limit(request, auth_user.user_id, "v2_gift_buy")
     body = await _read_json_body(request)
     username = _clean_telegram_username(body.get("username"))
@@ -2305,6 +1851,7 @@ async def handle_v2_gift_buy(request: web.Request) -> web.Response:
 # NFT Gift Rental (/api/v2/rent/*)
 async def handle_v2_rent_collections(request: web.Request) -> web.Response:
     _authenticate(request)
+    _require_apilarim_service(request, "rent")
     text_service: TextService = request.app["text_service"]
     data = await _apilarim(request).get_rent_collections(
         request.query.get("refresh") == "1"
@@ -2314,6 +1861,7 @@ async def handle_v2_rent_collections(request: web.Request) -> web.Response:
 
 async def handle_v2_rent_attributes(request: web.Request) -> web.Response:
     _authenticate(request)
+    _require_apilarim_service(request, "rent")
     collection_address = str(request.query.get("collection_address") or "").strip()
     if not collection_address:
         raise ApiError("VALIDATION_ERROR", "collection_address parametri kerak.")
@@ -2324,6 +1872,7 @@ async def handle_v2_rent_attributes(request: web.Request) -> web.Response:
 
 async def handle_v2_rent_gifts(request: web.Request) -> web.Response:
     _authenticate(request)
+    _require_apilarim_service(request, "rent")
     q = request.query
     data = await _apilarim(request).get_rent_gifts(
         collection_address=str(q.get("collection_address") or "").strip(),
@@ -2343,6 +1892,7 @@ async def handle_v2_rent_gifts(request: web.Request) -> web.Response:
 
 async def handle_v2_rent_quote(request: web.Request) -> web.Response:
     _authenticate(request)
+    _require_apilarim_service(request, "rent")
     nft_address = str(request.query.get("nft_address") or "").strip()
     days = parse_positive_int(request.query.get("days"), "Ijara muddati", 1, 365)
     if not nft_address:
@@ -2354,6 +1904,7 @@ async def handle_v2_rent_quote(request: web.Request) -> web.Response:
 
 async def handle_v2_rent_buy(request: web.Request) -> web.Response:
     auth_user = _authenticate(request)
+    _require_apilarim_service(request, "rent")
     _enforce_rate_limit(request, auth_user.user_id, "v2_rent_buy")
     body = await _read_json_body(request)
     nft_address = str(body.get("nft_address") or "").strip()
@@ -2388,6 +1939,7 @@ async def handle_v2_rent_buy(request: web.Request) -> web.Response:
 
 async def handle_v2_rent_extend(request: web.Request) -> web.Response:
     auth_user = _authenticate(request)
+    _require_apilarim_service(request, "rent")
     _enforce_rate_limit(request, auth_user.user_id, "v2_rent_extend")
     body = await _read_json_body(request)
     nft_address = str(body.get("nft_address") or "").strip()
@@ -2406,11 +1958,13 @@ async def handle_v2_rent_extend(request: web.Request) -> web.Response:
 
 async def handle_v2_rent_my(request: web.Request) -> web.Response:
     _authenticate(request)
+    _require_apilarim_service(request, "rent")
     return _send_upstream_result(await _apilarim(request).get_my_rentals())
 
 
 async def handle_v2_rent_tg_connect(request: web.Request) -> web.Response:
     auth_user = _authenticate(request)
+    _require_apilarim_service(request, "rent")
     body = await _read_json_body(request)
     customer_id = str(body.get("customer_id") or f"tg_{auth_user.user_id}").strip()
     return _send_upstream_result(await _apilarim(request).tg_connect(customer_id))
@@ -2418,6 +1972,7 @@ async def handle_v2_rent_tg_connect(request: web.Request) -> web.Response:
 
 async def handle_v2_rent_tg_status(request: web.Request) -> web.Response:
     auth_user = _authenticate(request)
+    _require_apilarim_service(request, "rent")
     customer_id = str(
         request.query.get("customer_id") or f"tg_{auth_user.user_id}"
     ).strip()
@@ -2426,6 +1981,7 @@ async def handle_v2_rent_tg_status(request: web.Request) -> web.Response:
 
 async def handle_v2_rent_tg_display(request: web.Request) -> web.Response:
     auth_user = _authenticate(request)
+    _require_apilarim_service(request, "rent")
     body = await _read_json_body(request)
     nft_address = str(body.get("nft_address") or "").strip()
     if not nft_address:
@@ -2438,6 +1994,7 @@ async def handle_v2_rent_tg_display(request: web.Request) -> web.Response:
 
 async def handle_v2_rent_tg_disconnect(request: web.Request) -> web.Response:
     auth_user = _authenticate(request)
+    _require_apilarim_service(request, "rent")
     body = await _read_json_body(request)
     customer_id = str(body.get("customer_id") or f"tg_{auth_user.user_id}").strip()
     return _send_upstream_result(await _apilarim(request).tg_disconnect(customer_id))
@@ -2446,6 +2003,7 @@ async def handle_v2_rent_tg_disconnect(request: web.Request) -> web.Response:
 # NFT Gift Sales (/api/v2/nft/*)
 async def handle_v2_nft_collections(request: web.Request) -> web.Response:
     _authenticate(request)
+    _require_apilarim_service(request, "nft")
     text_service: TextService = request.app["text_service"]
     data = await _apilarim(request).get_nft_collections(
         request.query.get("refresh") == "1"
@@ -2455,9 +2013,9 @@ async def handle_v2_nft_collections(request: web.Request) -> web.Response:
 
 async def handle_v2_nft_gifts(request: web.Request) -> web.Response:
     _authenticate(request)
+    _require_apilarim_service(request, "nft")
     q = request.query
     collection_address = str(q.get("collection_address") or "").strip()
-    collection_slug = str(q.get("collection_slug") or "").strip()
     search = str(q.get("search") or "").strip()[:64]
     sort_by = str(q.get("sort_by") or "min_bid_asc").strip()
     try:
@@ -2465,11 +2023,6 @@ async def handle_v2_nft_gifts(request: web.Request) -> web.Response:
     except (TypeError, ValueError):
         limit = 24
     cursor = str(q.get("cursor") or "").strip()
-    offset_raw = q.get("offset")
-    try:
-        offset = max(0, int(offset_raw if offset_raw not in (None, "") else (cursor or 0)) or 0)
-    except (TypeError, ValueError):
-        offset = 0
 
     apilarim = _apilarim(request)
     text_service: TextService = request.app["text_service"]
@@ -2511,44 +2064,7 @@ async def handle_v2_nft_gifts(request: web.Request) -> web.Response:
             }
         )
 
-    # Graceful fallback when Marketapp Paid Plan is required (402):
-    # return live API collections + live Fragment on-sale gift items
-    frag_sort = (
-        "price_desc"
-        if sort_by == "min_bid_desc"
-        else "price_asc"
-        if sort_by == "min_bid_asc"
-        else "default"
-    )
-    fragment_service: FragmentService = request.app["fragment_service"]
-    frag_data = await fragment_service.query_items(
-        category="gifts",
-        collection=collection_slug or None,
-        search=search,
-        sort=frag_sort,
-        limit=limit,
-        offset=offset,
-    )
-    mapped_items = []
-    for it in frag_data.get("items") or []:
-        price_uzs = round(float(it.get("price_ton") or 0) * ton_rate * (1 + markup / 100))
-        mapped_items.append(
-            {
-                "id": it.get("id"),
-                "nft_name": it.get("title"),
-                "collection": it.get("collection"),
-                "preview_url": it.get("image_url"),
-                "price_ton": it.get("price_ton"),
-                "price_uzs": price_uzs,
-                "fragment_url": it.get("url"),
-                "source": "fragment_preview",
-            }
-        )
-    total = int(frag_data.get("total") or 0)
-    next_offset = offset + len(mapped_items)
-    next_cursor = str(next_offset) if mapped_items and next_offset < total else ""
-
-    collections = []
+    collections: list[Any] = []
     if collections_resp.get("ok"):
         result = collections_resp.get("result")
         if isinstance(result, dict) and isinstance(result.get("collections"), list):
@@ -2556,26 +2072,24 @@ async def handle_v2_nft_gifts(request: web.Request) -> web.Response:
     raw = gifts_resp.get("raw") if isinstance(gifts_resp.get("raw"), dict) else {}
     return web.json_response(
         {
-            "ok": True,
-            "source": "collections_and_fragment",
+            "ok": False,
+            "source": "apilarim",
             "paid_plan_required": gifts_resp.get("code") == "PAID_PLAN_REQUIRED",
-            "notice": gifts_resp.get("message") or "",
+            "notice": gifts_resp.get("message") or "NFT katalogi hozircha mavjud emas.",
+            "code": gifts_resp.get("code") or "UPSTREAM_ERROR",
+            "httpStatus": gifts_resp.get("httpStatus") or 502,
             "total_on_sale": raw.get("total_on_sale"),
             "collections": collections,
-            "fragment_collections": frag_data.get("collections") or [],
             "ton_rate_uzs": ton_rate,
             "markup_percent": markup,
-            "result": {
-                "items": mapped_items,
-                "total": total,
-                "cursor": next_cursor,
-            },
+            "result": {"items": [], "total": 0, "cursor": ""},
         }
     )
 
 
 async def handle_v2_nft_quote(request: web.Request) -> web.Response:
     _authenticate(request)
+    _require_apilarim_service(request, "nft")
     nft_address = str(request.query.get("nft_address") or "").strip()
     if not nft_address:
         raise ApiError("VALIDATION_ERROR", "nft_address parametri kerak.")
@@ -2586,6 +2100,7 @@ async def handle_v2_nft_quote(request: web.Request) -> web.Response:
 
 async def handle_v2_nft_buy(request: web.Request) -> web.Response:
     auth_user = _authenticate(request)
+    _require_apilarim_service(request, "nft")
     _enforce_rate_limit(request, auth_user.user_id, "v2_nft_buy")
     body = await _read_json_body(request)
     nft_address = str(body.get("nft_address") or "").strip()
@@ -2629,6 +2144,7 @@ async def handle_v2_nft_buy(request: web.Request) -> web.Response:
 
 async def handle_v2_nft_my(request: web.Request) -> web.Response:
     auth_user = _authenticate(request)
+    _require_apilarim_service(request, "nft")
     customer_id = str(
         request.query.get("customer_id") or f"tg_{auth_user.user_id}"
     ).strip()
@@ -2708,8 +2224,6 @@ def create_app(
     bot: Bot,
     order_service: OrderService,
     referral_service: ReferralService,
-    fragment_service: FragmentService,
-    rent_repo: NftRentRepository,
     ton_service: TonService,
     apilarim_service: ApilarimService | None = None,
 ) -> web.Application:
@@ -2728,8 +2242,6 @@ def create_app(
     app["bot"] = bot
     app["order_service"] = order_service
     app["referral_service"] = referral_service
-    app["fragment_service"] = fragment_service
-    app["rent_repo"] = rent_repo
     app["ton_service"] = ton_service
     app["apilarim_service"] = apilarim_service or ApilarimService()
     app["started_at"] = time.monotonic()
@@ -2741,7 +2253,6 @@ def create_app(
 
     app.router.add_get("/api/bootstrap", handle_bootstrap)
     app.router.add_get("/api/catalog", handle_catalog)
-    app.router.add_get("/api/fragment", handle_fragment)
     app.router.add_get("/api/orders", handle_list_orders)
     app.router.add_post("/api/orders", handle_create_order)
     app.router.add_post("/api/orders/{order_uid}/pay-balance", handle_pay_order_balance)
@@ -2749,15 +2260,6 @@ def create_app(
     app.router.add_post("/api/orders/{order_uid}/verify-ton", handle_verify_order_ton)
     app.router.add_post("/api/orders/{order_uid}/receipt", handle_upload_receipt)
     app.router.add_post("/api/orders/{order_uid}/cancel", handle_cancel_order)
-
-    app.router.add_get("/api/rentals", handle_list_rentals)
-    app.router.add_post("/api/rentals", handle_create_rental)
-    app.router.add_post("/api/rentals/{rental_id}/submit-tx", handle_submit_rental_tx)
-    app.router.add_post("/api/rentals/{rental_id}/verify-ton", handle_verify_rental_ton)
-    app.router.add_post(
-        "/api/rentals/{rental_id}/account-link", handle_submit_rental_account_link
-    )
-    app.router.add_post("/api/rentals/{rental_id}/cancel", handle_cancel_rental)
 
     app.router.add_get("/api/leaderboard", handle_leaderboard)
 
@@ -2769,12 +2271,6 @@ def create_app(
     app.router.add_post("/api/admin/products", handle_admin_product_create)
     app.router.add_post("/api/admin/products/{product_id}/toggle", handle_admin_product_toggle)
     app.router.add_post("/api/admin/products/{product_id}/price", handle_admin_product_price)
-    app.router.add_get("/api/admin/rentals", handle_admin_rentals)
-    app.router.add_post("/api/admin/rentals/{rental_id}/{action}", handle_admin_rental_action)
-    app.router.add_get("/api/admin/nfts", handle_admin_nfts)
-    app.router.add_post("/api/admin/nfts", handle_admin_nft_create)
-    app.router.add_post("/api/admin/nfts/{nft_id}/toggle", handle_admin_nft_toggle)
-    app.router.add_post("/api/admin/nfts/{nft_id}/price", handle_admin_nft_price)
     app.router.add_get("/api/admin/settings", handle_admin_settings_get)
     app.router.add_post("/api/admin/settings", handle_admin_settings_set)
 

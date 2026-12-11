@@ -18,7 +18,6 @@ from bot.ui.widgets import (
 from config import Config
 from database.repositories import (
     AuditRepository,
-    NftRentRepository,
     OrderRepository,
     UserRepository,
 )
@@ -36,7 +35,6 @@ async def cmd_open_widget(
     message: Message,
     user_repo: UserRepository,
     order_repo: OrderRepository,
-    rent_repo: NftRentRepository,
 ) -> None:
     user, _ = await user_repo.get_or_create(
         user_id=message.from_user.id,
@@ -44,8 +42,7 @@ async def cmd_open_widget(
         full_name=message.from_user.full_name,
     )
     pending = await order_repo.count_user_pending_orders(message.from_user.id)
-    rentals = await rent_repo.count_user_active_rentals(message.from_user.id)
-    await send_cabinet_widget(message, user, pending, rentals)
+    await send_cabinet_widget(message, user, pending)
 
 
 @router.callback_query(F.data == "open_widget:cabinet")
@@ -53,7 +50,6 @@ async def cb_open_cabinet_widget(
     callback: CallbackQuery,
     user_repo: UserRepository,
     order_repo: OrderRepository,
-    rent_repo: NftRentRepository,
 ) -> None:
     if not callback.message:
         await callback.answer()
@@ -64,9 +60,8 @@ async def cb_open_cabinet_widget(
         full_name=callback.from_user.full_name,
     )
     pending = await order_repo.count_user_pending_orders(callback.from_user.id)
-    rentals = await rent_repo.count_user_active_rentals(callback.from_user.id)
     await callback.answer()
-    await send_cabinet_widget(callback.message, user, pending, rentals)
+    await send_cabinet_widget(callback.message, user, pending)
 
 
 @router.callback_query(F.data == "open_widget:stars_calc")
@@ -125,7 +120,6 @@ async def handle_widget_query(
     config: Config,
     user_repo: UserRepository,
     order_repo: OrderRepository,
-    rent_repo: NftRentRepository,
     text_service: TextService,
     pricing_service: PricingService,
     audit_repo: AuditRepository,
@@ -231,14 +225,12 @@ async def handle_widget_query(
             await query.answer(json.dumps({"ok": False}))
             return
         pending = await order_repo.count_user_pending_orders(user_id)
-        rentals = await rent_repo.count_user_active_rentals(user_id)
         payload = {
             "user_id": user_id,
             "balance": round(float(user.get("balance", 0))),
             "spent": round(float(user.get("total_spent", 0))),
             "refs": int(user.get("referrals_count", 0)),
             "pending": pending,
-            "rentals": rentals,
         }
         await query.answer(json.dumps({"ok": True}))
         await _update_widget_chat_data(bot, query, payload)

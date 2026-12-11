@@ -219,7 +219,6 @@ def build_welcome_rich_message(
 def build_cabinet_rich_message(
     user: dict[str, Any],
     pending_orders: int,
-    active_rentals: int,
     support_username: str,
 ) -> InputRichMessage:
     balance = f"{float(user.get('balance', 0)):,.0f} so‘m"
@@ -254,10 +253,6 @@ def build_cabinet_rich_message(
                 [
                     _cell([rich_ce("hourglass"), " Faol buyurtmalar"], is_header=True),
                     _cell(f"{pending_orders} ta"),
-                ],
-                [
-                    _cell([rich_ce("diamond"), " Faol NFT ijara"], is_header=True),
-                    _cell(f"{active_rentals} ta"),
                 ],
                 [
                     _cell([rich_ce("speech"), " Qo‘llab-quvvatlash"], is_header=True),

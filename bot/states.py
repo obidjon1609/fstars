@@ -28,13 +28,9 @@ class AdminState(StatesGroup):
     ref_waiting_amount = State()
     settings_waiting_value = State()
     broadcast_waiting_message = State()
-    rent_add_title = State()
-    rent_add_address = State()
-    rent_add_price = State()
-    rent_edit_price = State()
 
 
-class NftRentState(StatesGroup):
-    waiting_for_duration = State()
-    waiting_for_payment_tx = State()
-    waiting_for_account_link = State()
+class ApilarimNftState(StatesGroup):
+    rent_asking_days = State()
+    buy_asking_recipient = State()
+    waiting_for_payment = State()

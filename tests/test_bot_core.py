@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from bot.handlers import get_main_router
 from bot.keyboards.inline import (
+    admin_apilarim_keyboard,
     admin_cms_item_keyboard,
     admin_cms_list_keyboard,
     admin_hub_keyboard,
@@ -17,18 +18,13 @@ from bot.keyboards.inline import (
     admin_referral_keyboard,
     admin_settings_keyboard,
     admin_stats_keyboard,
+    apilarim_collections_keyboard,
+    apilarim_items_keyboard,
+    apilarim_nft_menu_keyboard,
     manual_fulfillment_keyboard,
     moderation_keyboard,
-    nft_rent_catalog_keyboard,
     payment_keyboard,
     referral_keyboard,
-    rent_admin_item_keyboard,
-    rent_admin_items_keyboard,
-    rent_admin_menu_keyboard,
-    rent_installation_keyboard,
-    rent_payment_keyboard,
-    rent_payment_review_keyboard,
-    rent_removal_keyboard,
     ton_payment_keyboard,
 )
 from bot.keyboards.reply import (
@@ -61,16 +57,10 @@ from bot.ui.widgets import (
 from config import load_config
 from database import (
     DatabaseManager,
-    NftRentRepository,
     OrderRepository,
     SettingsRepository,
     TextRepository,
     UserRepository,
-)
-from services.fragment_service import (
-    parse_gift_collections,
-    parse_gifts_html,
-    parse_table_items_html,
 )
 from services.gifter_service import extract_error_code
 from services.pricing_service import PricingService
@@ -184,67 +174,6 @@ class RepositoryTests(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertFalse(
                     await orders.complete_processing_order("test-order", 8)
-                )
-            finally:
-                await db.close()
-
-
-    async def test_nft_rental_reserves_asset_and_transitions_through_approval(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            db = DatabaseManager(str(Path(temp_dir) / "rent.sqlite"))
-            await db.connect()
-            rent_repo = NftRentRepository(db)
-            try:
-                nft_id = await rent_repo.create_nft(
-                    "Collectible", "0:" + "a" * 64, 500_000_000
-                )
-                self.assertTrue(
-                    await rent_repo.update_nft_price(nft_id, 600_000_000)
-                )
-                rental = await rent_repo.create_rental(
-                    "rent-1", 10, nft_id, 3, 1_800_000_000, "0:" + "b" * 64
-                )
-                self.assertIsNotNone(rental)
-                self.assertEqual(rental["wallet_address"], "0:" + "b" * 64)
-                self.assertEqual(await rent_repo.get_nfts(), [])
-                self.assertIsNone(
-                    await rent_repo.create_rental(
-                        "rent-2", 11, nft_id, 1, 500_000_000, "0:" + "b" * 64
-                    )
-                )
-
-                self.assertTrue(
-                    await rent_repo.submit_payment_tx(1, 10, "A" * 64)
-                )
-                self.assertTrue(await rent_repo.approve_payment(1))
-                self.assertTrue(
-                    await rent_repo.submit_account_link(
-                        1, 10, "tc://account?id=123"
-                    )
-                )
-                self.assertTrue(await rent_repo.activate_rental(1))
-                self.assertFalse(await rent_repo.activate_rental(1))
-
-                conn = db.get_connection()
-                await conn.execute(
-                    "UPDATE nft_rentals SET expires_at = datetime('now', '-1 day') WHERE id = 1"
-                )
-                await conn.commit()
-                due_for_removal = await rent_repo.mark_due_rentals_for_removal()
-                self.assertEqual([item["id"] for item in due_for_removal], [1])
-                self.assertIsNone(
-                    await rent_repo.create_rental(
-                        "rent-3", 12, nft_id, 1, 500_000_000, "0:" + "b" * 64
-                    )
-                )
-                self.assertTrue(await rent_repo.complete_rental_removal(1))
-                completed = await rent_repo.get_rental(1)
-                self.assertIsNone(completed["account_link"])
-                self.assertEqual(len(await rent_repo.get_nfts()), 1)
-                self.assertIsNotNone(
-                    await rent_repo.create_rental(
-                        "rent-4", 12, nft_id, 1, 500_000_000, "0:" + "b" * 64
-                    )
                 )
             finally:
                 await db.close()
@@ -377,14 +306,14 @@ class BugfixAndUiTests(unittest.IsolatedAsyncioTestCase):
                     admin_referral_keyboard("1", "purchase", "5"),
                     admin_settings_keyboard(),
                     admin_stats_keyboard(),
-                    nft_rent_catalog_keyboard([{"id": 1, "title": "NFT #1", "daily_price": "1 TON/kun"}]),
-                    rent_admin_menu_keyboard(),
-                    rent_admin_items_keyboard([{"id": 1, "title": "NFT #1", "is_active": 1}]),
-                    rent_admin_item_keyboard(1, 1),
-                    rent_payment_review_keyboard(1),
-                    rent_payment_keyboard(1),
-                    rent_installation_keyboard(1),
-                    rent_removal_keyboard(1),
+                    admin_apilarim_keyboard({"stars": True, "premium": False, "gifts": True, "rent": True, "nft": False}),
+                    apilarim_nft_menu_keyboard(),
+                    apilarim_collections_keyboard([{"address": "0:abc", "name": "Cool"}], "rent"),
+                    apilarim_items_keyboard(
+                        [{"nft_address": "0:abc", "nft_name": "NFT 1", "price_per_day_uzs": 1000}],
+                        "rent",
+                        cursor="next",
+                    ),
                 ]:
                     for row in ikb.inline_keyboard:
                         for btn in row:
@@ -404,7 +333,6 @@ class BugfixAndUiTests(unittest.IsolatedAsyncioTestCase):
                     build_cabinet_rich_message(
                         {"user_id": 1, "balance": 1000, "total_spent": 500, "referrals_count": 2},
                         1,
-                        0,
                         "@admin",
                     ).blocks
                 )
@@ -434,31 +362,6 @@ class BugfixAndUiTests(unittest.IsolatedAsyncioTestCase):
                     "insufficient_balance",
                 )
                 self.assertEqual(extract_error_code("network_error"), "network_error")
-
-                sample_gifts_html = (
-                    '<div data-value="plushpepe"><img src="/file/gifts/plushpepe/thumb.webp">'
-                    '<span class="tm-main-filters-name">Plush Pepes</span></div>'
-                    '<a href="/gift/plushpepe-1?filter=sale" class="tm-grid-item">'
-                    '<img src="https://nft.fragment.com/gift/plushpepe-1.medium.jpg"/>'
-                    '<span class="item-name">Plush Pepe</span><span class="item-num">#1</span>'
-                    '<div class="icon-ton">120</div></a>'
-                )
-                cols = parse_gift_collections(sample_gifts_html)
-                self.assertEqual(len(cols), 1)
-                self.assertEqual(cols[0].slug, "plushpepe")
-                gifts = parse_gifts_html(sample_gifts_html)
-                self.assertEqual(len(gifts), 1)
-                self.assertEqual(gifts[0].price_ton, 120.0)
-
-                sample_users_html = (
-                    '<tr class="tm-row-selectable"><td><a href="/username/fstars">'
-                    '<div class="tm-value">@fstars</div></a></td>'
-                    '<td><div class="tm-value icon-ton">1,500</div></td></tr>'
-                )
-                usernames = parse_table_items_html(sample_users_html, "usernames")
-                self.assertEqual(len(usernames), 1)
-                self.assertEqual(usernames[0].title, "@fstars")
-                self.assertEqual(usernames[0].price_ton, 1500.0)
 
                 self.assertEqual(uzs_to_stars(2500, 250), 10)
                 self.assertGreater(uzs_to_nano_ton(35000, 35000), 0)

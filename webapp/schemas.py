@@ -96,9 +96,3 @@ def validate_topup_amount(raw_amount: Any) -> int:
         minimum=MIN_TOPUP_UZS,
         maximum=MAX_ORDER_UZS,
     )
-
-
-def validate_rental_request(raw_nft_id: Any, raw_days: Any) -> tuple[int, int]:
-    nft_id = parse_positive_int(raw_nft_id, "NFT ID", minimum=1, maximum=10**9)
-    days = parse_positive_int(raw_days, "Ijara muddati", minimum=1, maximum=365)
-    return nft_id, days

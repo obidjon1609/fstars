@@ -170,8 +170,8 @@ def admin_hub_keyboard() -> InlineKeyboardMarkup:
                     icon_custom_emoji_id=ce_id("chart"),
                 ),
                 _build_inline_button(
-                    text="NFT Ijara Admin",
-                    callback_data="rentadmin_back",
+                    text="Apilarim API",
+                    callback_data="adm_nav:apilarim",
                     icon_custom_emoji_id=ce_id("diamond"),
                 ),
             ],
@@ -198,14 +198,6 @@ def webapp_inline_keyboard(webapp_url: str) -> InlineKeyboardMarkup:
                     web_app=WebAppInfo(url=app_url),
                     style="primary",
                     icon_custom_emoji_id=ce_id("rocket"),
-                )
-            ],
-            [
-                _build_inline_button(
-                    text="Fragment NFT Katalog",
-                    callback_data="fragment_catalog:all",
-                    style="success",
-                    icon_custom_emoji_id=ce_id("diamond"),
                 )
             ],
         ]
@@ -606,152 +598,62 @@ def admin_stats_keyboard() -> InlineKeyboardMarkup:
     )
 
 
-def nft_rent_catalog_keyboard(
-    items: list[dict[str, Any]],
-    webapp_url: str = "",
-) -> InlineKeyboardMarkup:
-    rows = [
-        [
-            _build_inline_button(
-                text=f"{item['title']} — {item['daily_price']}",
-                callback_data=f"rent_nft:{item['id']}",
-                style="primary",
-                icon_custom_emoji_id=ce_id("diamond"),
-            )
-        ]
-        for item in items
-    ]
-    if webapp_url.startswith("https://"):
-        rows.append(
-            [
-                _build_inline_button(
-                    text="Fragment NFT Katalog (WebApp)",
-                    style="success",
-                    icon_custom_emoji_id=ce_id("rocket"),
-                )
-            ]
-        )
-    else:
-        rows.append(
-            [
-                _build_inline_button(
-                    text="Fragment sotuvdagi NFTlar",
-                    callback_data="fragment_catalog:all",
-                    style="success",
-                    icon_custom_emoji_id=ce_id("search"),
-                )
-            ]
-        )
-    return InlineKeyboardMarkup(inline_keyboard=rows)
+APILARIM_SERVICES: tuple[tuple[str, str], ...] = (
+    ("stars", "Stars yuborish"),
+    ("premium", "Premium", ),
+    ("gifts", "Oddiy giftlar"),
+    ("rent", "NFT ijara"),
+    ("nft", "NFT sotuv"),
+)
 
 
-def fragment_catalog_keyboard(webapp_url: str = "") -> InlineKeyboardMarkup:
-    rows = [
-        [
-            _build_inline_button(
-                text="Giftlar",
-                callback_data="fragment_catalog:gifts",
-                style="primary",
-                icon_custom_emoji_id=ce_id("gift"),
-            ),
-            _build_inline_button(
-                text="Usernamelar",
-                callback_data="fragment_catalog:usernames",
-                style="primary",
-                icon_custom_emoji_id=ce_id("user"),
-            ),
-        ],
-        [
-            _build_inline_button(
-                text="+888 Raqamlar",
-                callback_data="fragment_catalog:numbers",
-                style="primary",
-                icon_custom_emoji_id=ce_id("phone"),
-            ),
-            _build_inline_button(
-                text="Yangilash",
-                callback_data="fragment_catalog:all",
-                icon_custom_emoji_id=ce_id("refresh"),
-            ),
-        ],
-    ]
-    if webapp_url.startswith("https://"):
-        rows.append(
-            [
-                _build_inline_button(
-                    text="WebApp Katalogini ochish",
-                    style="success",
-                    icon_custom_emoji_id=ce_id("rocket"),
-                )
-            ]
-        )
-    return InlineKeyboardMarkup(inline_keyboard=rows)
-
-
-def rent_admin_menu_keyboard() -> InlineKeyboardMarkup:
+def apilarim_nft_menu_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
                 _build_inline_button(
-                    text="NFT qo‘shish",
-                    callback_data="rentadmin_add",
-                    style="success",
-                    icon_custom_emoji_id=ce_id("plus"),
-                ),
-                _build_inline_button(
-                    text="NFT ro‘yxati",
-                    callback_data="rentadmin_list",
-                    icon_custom_emoji_id=ce_id("folder"),
-                ),
-            ],
-            [
-                _build_inline_button(
-                    text="Ijara buyurtmalari",
-                    callback_data="rentadmin_orders",
+                    text="NFT ijarasi",
+                    callback_data="apirm_mode:rent",
                     style="primary",
-                    icon_custom_emoji_id=ce_id("memo"),
+                    icon_custom_emoji_id=ce_id("diamond"),
                 ),
                 _build_inline_button(
-                    text="API dan yuklash",
-                    callback_data="rentadmin_sync_api",
-                    icon_custom_emoji_id=ce_id("refresh"),
+                    text="NFT sotib olish",
+                    callback_data="apirm_mode:buy",
+                    style="primary",
+                    icon_custom_emoji_id=ce_id("gift"),
                 ),
-            ],
-            [
-                _build_inline_button(
-                    text="Admin Panel",
-                    callback_data="adm_nav:hub",
-                    icon_custom_emoji_id=ce_id("home"),
-                )
-            ],
+            ]
         ]
     )
 
 
-def rent_admin_items_keyboard(
-    items: list[dict[str, Any]],
+def apilarim_collections_keyboard(
+    collections: list[dict[str, Any]], mode: str
 ) -> InlineKeyboardMarkup:
-    rows = [
-        [
-            _build_inline_button(
-                text=item["title"],
-                callback_data=f"rentadmin_item:{item['id']}",
-                icon_custom_emoji_id=ce_id("diamond" if item["is_active"] else "cross"),
-            )
-        ]
-        for item in items
-    ]
+    rows: list[list[InlineKeyboardButton]] = []
+    for idx, col in enumerate(collections[:30]):
+        name = str(col.get("name") or col.get("title") or f"Kolleksiya #{idx + 1}")[:40]
+        rows.append(
+            [
+                _build_inline_button(
+                    text=name,
+                    callback_data=f"apirm_col:{mode}:{idx}",
+                    icon_custom_emoji_id=ce_id("folder"),
+                )
+            ]
+        )
     rows.append(
         [
             _build_inline_button(
-                text="NFT qo‘shish",
-                callback_data="rentadmin_add",
-                style="success",
-                icon_custom_emoji_id=ce_id("plus"),
+                text="Barcha NFT'lar",
+                callback_data=f"apirm_col:{mode}:all",
+                style="primary",
+                icon_custom_emoji_id=ce_id("search"),
             ),
             _build_inline_button(
                 text="Orqaga",
-                callback_data="rentadmin_back",
+                callback_data="apirm_back",
                 icon_custom_emoji_id=ce_id("home"),
             ),
         ]
@@ -759,124 +661,85 @@ def rent_admin_items_keyboard(
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def rent_admin_item_keyboard(nft_id: int, is_active: int) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                _build_inline_button(
-                    text="Kunlik narxni o‘zgartirish",
-                    callback_data=f"rentadmin_price:{nft_id}",
-                    style="primary",
-                    icon_custom_emoji_id=ce_id("money"),
-                )
-            ],
-            [
-                _build_inline_button(
-                    text="Ijarani yopish" if is_active else "Ijarani yoqish",
-                    callback_data=f"rentadmin_toggle:{nft_id}",
-                    style="danger" if is_active else "success",
-                    icon_custom_emoji_id=ce_id("cross" if is_active else "check"),
-                ),
-                _build_inline_button(
-                    text="Orqaga",
-                    callback_data="rentadmin_list",
-                    icon_custom_emoji_id=ce_id("home"),
-                ),
-            ],
-        ]
-    )
-
-
-def rent_payment_review_keyboard(rental_id: int) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                _build_inline_button(
-                    text="To‘lov tekshirildi",
-                    callback_data=f"rent_payment_ok:{rental_id}",
-                    style="success",
-                    icon_custom_emoji_id=ce_id("check"),
-                )
-            ]
-        ]
-    )
-
-
-def rent_payment_keyboard(rental_id: int) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                _build_inline_button(
-                    text="Bekor qilish (TON yubormagan bo‘lsangiz)",
-                    callback_data=f"rent_cancel:{rental_id}",
-                    style="danger",
-                    icon_custom_emoji_id=ce_id("cross"),
-                )
-            ]
-        ]
-    )
-
-
-def _legacy_rent_installation_keyboard(rental_id: int) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                _build_inline_button(
-                    text="Fragment’da o‘rnatildi — boshlash",
-                    callback_data=f"rent_activate:{rental_id}",
-                    style="success",
-                    icon_custom_emoji_id=ce_id("check"),
-                )
-            ]
-        ]
-    )
-
-
-def rent_installation_keyboard(
-    rental_id: int, account_link: str | None = None
+def apilarim_items_keyboard(
+    items: list[dict[str, Any]], mode: str, cursor: str = ""
 ) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = []
-    if account_link:
-        # tc:// is a Telegram client deep-link, not an HTTP URL. Keep it
-        # copyable because custom schemes are not reliable in Bot API buttons.
+    for idx, item in enumerate(items[:20]):
+        if mode == "rent":
+            name = str(item.get("nft_name") or item.get("title") or f"NFT #{idx + 1}")[:36]
+            price = item.get("price_per_day_uzs") or item.get("min_price_uzs") or ""
+            label = f"{name} · {price} so‘m" if price else name
+        else:
+            name = str(item.get("nft_name") or item.get("title") or f"NFT #{idx + 1}")[:36]
+            price = item.get("price_uzs") or item.get("cost_uzs") or ""
+            label = f"{name} · {price} so‘m" if price else name
         rows.append(
             [
                 _build_inline_button(
-                    text="tc:// havolasini nusxalash",
-                    copy_text=CopyTextButton(text=account_link),
-                    style="primary",
-                    icon_custom_emoji_id=ce_id("key"),
-                ),
-                _build_inline_button(
-                    text="Fragment’ni ochish",
-                    url="https://fragment.com/",
+                    text=label[:60],
+                    callback_data=f"apirm_item:{mode}:{idx}",
                     icon_custom_emoji_id=ce_id("diamond"),
-                ),
+                )
             ]
         )
+    nav: list[InlineKeyboardButton] = []
+    if cursor:
+        nav.append(
+            _build_inline_button(
+                text="Keyingisi",
+                callback_data=f"apirm_more:{mode}",
+                icon_custom_emoji_id=ce_id("refresh"),
+            )
+        )
+    nav.append(
+        _build_inline_button(
+            text="Kolleksiyalar",
+            callback_data=f"apirm_collections:{mode}",
+            icon_custom_emoji_id=ce_id("home"),
+        )
+    )
+    rows.append(nav)
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def admin_apilarim_keyboard(enabled: dict[str, bool]) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = []
+    for idx in range(0, len(APILARIM_SERVICES), 2):
+        row: list[InlineKeyboardButton] = []
+        for key, label in APILARIM_SERVICES[idx : idx + 2]:
+            state_label = "ON" if enabled.get(key, True) else "OFF"
+            style = "success" if enabled.get(key, True) else "danger"
+            row.append(
+                _build_inline_button(
+                    text=f"{label}: {state_label}",
+                    callback_data=f"apilarim_toggle:{key}",
+                    style=style,
+                    icon_custom_emoji_id=ce_id("check" if enabled.get(key, True) else "cross"),
+                )
+            )
+        rows.append(row)
     rows.append(
         [
             _build_inline_button(
-                text="Transferni tekshirdim — ijarani boshlash",
-                callback_data=f"rent_activate:{rental_id}",
-                style="success",
-                icon_custom_emoji_id=ce_id("check"),
+                text="Yangilash",
+                callback_data="adm_nav:apilarim",
+                icon_custom_emoji_id=ce_id("refresh"),
+            ),
+            _build_inline_button(
+                text="Narxlar",
+                callback_data="adm_nav:pricing",
+                icon_custom_emoji_id=ce_id("money"),
+            ),
+        ]
+    )
+    rows.append(
+        [
+            _build_inline_button(
+                text="Admin Panel",
+                callback_data="adm_nav:hub",
+                icon_custom_emoji_id=ce_id("home"),
             )
         ]
     )
     return InlineKeyboardMarkup(inline_keyboard=rows)
-
-
-def rent_removal_keyboard(rental_id: int) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                _build_inline_button(
-                    text="Fragment’dan olib tashlandi",
-                    callback_data=f"rent_remove_done:{rental_id}",
-                    style="success",
-                    icon_custom_emoji_id=ce_id("check"),
-                )
-            ]
-        ]
-    )

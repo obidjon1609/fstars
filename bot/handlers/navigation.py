@@ -28,7 +28,7 @@ async def handle_open_webapp(message: Message, config: Config) -> None:
     await safe_answer(
         message,
         f"{ce('rocket')} <b>FStars Ultimate WebApp</b>\n\n"
-        f"{ce('star')} Stars • {ce('diamond')} Premium • {ce('chart_up')} SMM • {ce('gift')} Gift & NFT Rent\n"
+        f"{ce('star')} Stars • {ce('diamond')} Premium • {ce('chart_up')} SMM • {ce('gift')} Gift & NFT\n"
         "Quyidagi tugma orqali Mini App’ni oching:",
         reply_markup=webapp_inline_keyboard(config.webapp_url),
     )
@@ -73,7 +73,7 @@ async def handle_start(
         await safe_answer(
             message,
             f"{ce('rocket')} <b>FStars Mini App tayyor!</b>\n"
-            "Stars, Premium, SMM va NFT ijarasini zamonaviy ilova orqali boshqaring:",
+            "Stars, Premium, SMM va NFT xizmatlarini zamonaviy ilova orqali boshqaring:",
             reply_markup=webapp_inline_keyboard(config.webapp_url),
         )
 

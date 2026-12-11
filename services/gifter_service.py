@@ -112,19 +112,3 @@ class GifterService:
 
     async def get_gift_order_status(self, external_id: int | str) -> dict[str, Any]:
         return await self._request("GET", f"/v1/gifts/orders/{external_id}")
-
-    async def get_rental_nfts(self) -> dict[str, Any]:
-        for endpoint in ("/v1/nfts", "/v1/rent/nfts"):
-            resp = await self._request("GET", endpoint)
-            if resp.get("ok"):
-                return resp
-            if extract_error_code(resp.get("error")) != "not_found":
-                return resp
-        return {
-            "ok": False,
-            "status_code": 404,
-            "error": {
-                "code": "nft_rent_not_supported",
-                "message": "API serverda NFT rent endpointi mavjud emas.",
-            },
-        }
