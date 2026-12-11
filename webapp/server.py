@@ -43,6 +43,7 @@ from services.apilarim_service import ApilarimService
 from services.gifter_service import GifterService
 from services.log_service import log_order_created, log_order_paid
 from services.order_service import OrderService, APILARIM_ORDER_TYPES
+from services.pricing_service import sync_star_prices
 from services.referral_service import ReferralService
 from services.rent_utils import (
     format_ton,
@@ -1450,6 +1451,12 @@ async def handle_admin_settings_set(request: web.Request) -> web.Response:
 
     text_service: TextService = request.app["text_service"]
     audit_repo: AuditRepository = request.app["audit_repo"]
+    product_repo: ProductRepository = request.app["product_repo"]
+    old_star_rate = (
+        text_service.get_int_setting("stars_uzs_rate", 250)
+        if "stars_uzs_rate" in {str(k) for k in values.keys()}
+        else 0
+    )
     updated: dict[str, str] = {}
     try:
         for key, raw in values.items():
@@ -1458,6 +1465,8 @@ async def handle_admin_settings_set(request: web.Request) -> web.Response:
             updated[str(key)] = clean
     finally:
         await text_service.refresh()
+    if "stars_uzs_rate" in updated:
+        await sync_star_prices(text_service, product_repo, old_star_rate)
     await audit_repo.log(
         admin_user.user_id,
         "webapp_update_settings",

@@ -1,13 +1,60 @@
 import asyncio
 import logging
 import math
+import re
 from decimal import Decimal, InvalidOperation
+from typing import Any
 
 from services.gifter_service import GifterService
 from services.text_service import TextService
 
 
 logger = logging.getLogger(__name__)
+
+_STAR_COUNT_RE = re.compile(r"(\d+)")
+
+
+def _stars_product_count(product: dict[str, Any]) -> int | None:
+    for source in (product.get("api_code"), product.get("title")):
+        if not source:
+            continue
+        match = _STAR_COUNT_RE.search(str(source))
+        if match:
+            return int(match.group(1))
+    return None
+
+
+async def sync_star_prices(
+    text_service: TextService, product_repo: Any, old_rate: int
+) -> int:
+    """Align every star-denominated price with the stars_uzs_rate setting.
+
+    Sets the Post Star sell price to the same rate, disables auto pricing,
+    and reprices all "stars" catalog products (count x rate, falling back
+    to proportional scaling when the star count cannot be parsed).
+    Returns the number of repriced products.
+    """
+    new_rate = text_service.get_int_setting("stars_uzs_rate", 250)
+    if new_rate <= 0:
+        return 0
+    await text_service.set_setting("post_star_price_uzs", str(new_rate))
+    await text_service.set_setting("auto_price_enabled", "0")
+
+    updated = 0
+    for product in await product_repo.get_by_category("stars", active_only=False):
+        count = _stars_product_count(product)
+        if count:
+            new_price = count * new_rate
+        elif old_rate > 0:
+            new_price = max(
+                1, round(int(product["price_uzs"]) * new_rate / old_rate)
+            )
+        else:
+            continue
+        if new_price != int(product["price_uzs"]):
+            await product_repo.update_price(int(product["id"]), new_price)
+            updated += 1
+    return updated
 
 
 class PricingService:

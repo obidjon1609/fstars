@@ -48,7 +48,7 @@ from database.repositories import (
 from services.apilarim_service import ApilarimService
 from services.channel_service import channel_ref_from_link, fetch_channel_title
 from services.gifter_service import GifterService
-from services.pricing_service import PricingService
+from services.pricing_service import PricingService, sync_star_prices
 from services.rent_utils import is_valid_ton_address
 from services.text_service import TextService
 
@@ -974,6 +974,7 @@ async def set_save_value(
     bot: Bot,
     text_service: TextService,
     audit_repo: AuditRepository,
+    product_repo: ProductRepository,
 ) -> None:
     data = await state.get_data()
     key = data["setting_key"]
@@ -1004,6 +1005,11 @@ async def set_save_value(
     if key in {"stars_uzs_rate", "ton_uzs_rate"} and (not val.isdigit() or int(val) < 1):
         await safe_answer(message, f"{ce('warning')} Musbat butun son kiriting.")
         return
+    old_star_rate = (
+        text_service.get_int_setting("stars_uzs_rate", 250)
+        if key == "stars_uzs_rate"
+        else 0
+    )
     await text_service.set_setting(key, val)
     channel_keys = CHANNEL_LINK_SETTINGS.get(key)
     if channel_keys:
@@ -1015,11 +1021,22 @@ async def set_save_value(
             channel_key, str(channel_ref) if channel_ref is not None else ""
         )
         await text_service.set_setting(title_key, channel_title)
+    synced_products = 0
+    if key == "stars_uzs_rate":
+        synced_products = await sync_star_prices(
+            text_service, product_repo, old_star_rate
+        )
     await audit_repo.log(message.from_user.id, f"update_setting:{key}", val)
     await state.clear()
+    extra = ""
+    if key == "stars_uzs_rate":
+        extra = (
+            f"\n\n{ce('check')} Post Star va stars paketlari narxi ham "
+            f"yangilandi ({synced_products} ta paket)."
+        )
     await safe_answer(
         message,
-        f"{ce('check')} <code>{html.escape(key)}</code> yangilandi!",
+        f"{ce('check')} <code>{html.escape(key)}</code> yangilandi!{extra}",
         reply_markup=admin_menu_keyboard(),
     )
 
