@@ -13,6 +13,8 @@ class Config:
     gifter_api_url: str
     gifter_api_key: str
     db_path: str
+    apilarim_api_url: str = "https://69544e6345d5c.xvest5.ru/ApilarimBot/api/v2"
+    apilarim_api_key: str = ""
     webapp_host: str = "0.0.0.0"
     webapp_port: int = 8080
     webapp_url: str = ""
@@ -45,6 +47,12 @@ def load_config() -> Config:
         or "https://tonapi.io/v2"
     )
     ton_api_key = os.getenv("TON_API_KEY", "").strip()
+    apilarim_api_url = (
+        os.getenv("APILARIM_API_URL", "").strip()
+        or os.getenv("APILARIM_BASE_URL", "").strip()
+        or "https://69544e6345d5c.xvest5.ru/ApilarimBot/api/v2"
+    ).rstrip("/")
+    apilarim_api_key = os.getenv("APILARIM_API_KEY", "").strip()
     return Config(
         bot_token=bot_token,
         admin_ids=admin_ids,
@@ -57,4 +65,6 @@ def load_config() -> Config:
         webapp_url=webapp_url,
         ton_api_url=ton_api_url,
         ton_api_key=ton_api_key,
+        apilarim_api_url=apilarim_api_url,
+        apilarim_api_key=apilarim_api_key,
     )

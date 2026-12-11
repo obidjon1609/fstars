@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import html
 import logging
@@ -7,7 +8,14 @@ from sqlite3 import IntegrityError
 import time
 from typing import Any
 from aiogram import Bot
-from aiogram.types import BufferedInputFile, LabeledPrice
+from aiogram.types import (
+    BufferedInputFile,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    LabeledPrice,
+    MenuButtonWebApp,
+    WebAppInfo,
+)
 from aiohttp import web
 
 from bot.keyboards.inline import (
@@ -33,6 +41,7 @@ from database import (
     ProductRepository,
     UserRepository,
 )
+from services.apilarim_service import ApilarimService
 from services.fragment_service import FragmentService
 from services.gifter_service import GifterService
 from services.order_service import OrderService
@@ -1868,6 +1877,676 @@ async def handle_admin_settings_set(request: web.Request) -> web.Response:
     return web.json_response({"ok": True, "updated": updated})
 
 
+# ---------- ApilarimBot API v2 (/api/v2/*) ----------
+
+
+def _apilarim(request: web.Request) -> ApilarimService:
+    return request.app["apilarim_service"]
+
+
+def _send_upstream_result(data: dict[str, Any]) -> web.Response:
+    if data and data.get("ok"):
+        return web.json_response(data)
+    status = int(data.get("httpStatus") or 400)
+    if not (400 <= status < 600):
+        status = 400
+    code = data.get("code") or "API_ERROR"
+    message = data.get("message") or "API so‘rovida xatolik yuz berdi."
+    payload: dict[str, Any] = {
+        "ok": False,
+        "code": code,
+        "message": message,
+        "error": {"code": code, "message": message},
+    }
+    if data.get("result") is not None:
+        payload["result"] = data["result"]
+    return web.json_response(payload, status=status)
+
+
+def _clean_telegram_username(raw: Any) -> str:
+    cleaned = str(raw or "").strip().lstrip("@")
+    if not re.fullmatch(r"[A-Za-z0-9_]{4,32}", cleaned):
+        raise ApiError(
+            "INVALID_USERNAME",
+            "Telegram @username 4–32 belgidan (lotin harf, raqam va _) iborat bo‘lishi kerak.",
+        )
+    return cleaned
+
+
+def _pricing_payload(resp: dict[str, Any]) -> dict[str, Any] | None:
+    if not resp.get("ok"):
+        return None
+    result = resp.get("result")
+    if isinstance(result, dict) and result.get("stars"):
+        return result
+    return resp
+
+
+async def _notify_v2_user(
+    app: web.Application, user_id: int, title: str, summary: str
+) -> None:
+    bot: Bot = app["bot"]
+    config: Config = app["config"]
+    if not config.bot_token or user_id <= 0:
+        return
+    text = f"✅ <b>{html.escape(title)}</b>\n{html.escape(summary)}"
+    markup = None
+    webapp_url = (config.webapp_url or "").strip()
+    if webapp_url.startswith("https://"):
+        app_url = (
+            webapp_url if webapp_url.endswith("/app") else f"{webapp_url.rstrip('/')}/app"
+        )
+        markup = InlineKeyboardMarkup(
+            inline_keyboard=[
+                [InlineKeyboardButton(text="👤 Kabinetda ko‘rish", web_app=WebAppInfo(url=app_url))]
+            ]
+        )
+    try:
+        await safe_send_message(bot, user_id, text, reply_markup=markup)
+    except Exception:
+        pass
+
+
+async def _v2_bot_status(app: web.Application) -> dict[str, Any]:
+    config: Config = app["config"]
+    username = await _get_bot_username(app)
+    webapp_url = (config.webapp_url or "").strip()
+    return {
+        "configured": bool(config.bot_token),
+        "connected": bool(config.bot_token and username),
+        "bot_username": username or None,
+        "bot_name": None,
+        "deep_link": f"https://t.me/{username}" if username else None,
+        "webapp_deep_link": f"https://t.me/{username}?startapp=stars" if username else None,
+        "webapp_url": webapp_url or None,
+        "menu_synced": bool(webapp_url),
+        "mode": "polling",
+    }
+
+
+async def handle_v2_bootstrap(request: web.Request) -> web.Response:
+    auth_user = _authenticate(request)
+    apilarim = _apilarim(request)
+    user_repo: UserRepository = request.app["user_repo"]
+
+    user, _ = await user_repo.get_or_create(
+        user_id=auth_user.user_id,
+        username=auth_user.username,
+        full_name=auth_user.full_name,
+    )
+
+    pricing_resp, balance_resp, status_resp = await asyncio.gather(
+        apilarim.get_pricing(),
+        apilarim.get_balance(),
+        apilarim.get_services_status(),
+    )
+    pricing_data = _pricing_payload(pricing_resp)
+
+    services: dict[str, Any] = {}
+    if status_resp.get("ok"):
+        result = status_resp.get("result")
+        if isinstance(result, dict) and isinstance(result.get("services"), dict):
+            services = result["services"]
+    if not services and isinstance(pricing_data, dict):
+        svc = pricing_data.get("services")
+        services = svc if isinstance(svc, dict) else {}
+
+    theme = resolve_timezone_theme(request.query.get("tz"))
+    config: Config = request.app["config"]
+    return web.json_response(
+        {
+            "ok": True,
+            "user": {
+                "user_id": int(user["user_id"]),
+                "username": user.get("username"),
+                "full_name": user.get("full_name") or auth_user.full_name,
+                "photo_url": auth_user.photo_url,
+                "is_premium": bool(auth_user.is_premium),
+                "customer_id": f"tg_{auth_user.user_id}",
+                "local_balance": round(float(user.get("balance") or 0)),
+            },
+            "api_balance": balance_resp.get("result") if balance_resp.get("ok") else None,
+            "pricing": pricing_data,
+            "services": services,
+            "theme": theme,
+            "bot": await _v2_bot_status(request.app),
+        }
+    )
+
+
+async def handle_v2_bot_status(request: web.Request) -> web.Response:
+    _authenticate(request)
+    return web.json_response({"ok": True, "bot": await _v2_bot_status(request.app)})
+
+
+async def handle_v2_bot_sync(request: web.Request) -> web.Response:
+    _require_admin(request)
+    config: Config = request.app["config"]
+    bot: Bot = request.app["bot"]
+    app_url = ""
+    webapp_url = (config.webapp_url or "").strip()
+    if webapp_url.startswith("https://"):
+        app_url = (
+            webapp_url if webapp_url.endswith("/app") else f"{webapp_url.rstrip('/')}/app"
+        )
+    if app_url:
+        try:
+            await bot.set_chat_menu_button(
+                menu_button=MenuButtonWebApp(
+                    text="FStars App", web_app=WebAppInfo(url=app_url)
+                )
+            )
+        except Exception as exc:
+            logger.warning("v2 bot sync menu button failed: %s", exc)
+    return web.json_response({"ok": True, "bot": await _v2_bot_status(request.app)})
+
+
+async def handle_v2_pricing(request: web.Request) -> web.Response:
+    _authenticate(request)
+    apilarim = _apilarim(request)
+    force = request.query.get("refresh") == "1"
+    pricing_resp, status_resp = await asyncio.gather(
+        apilarim.get_pricing(force), apilarim.get_services_status()
+    )
+    if not pricing_resp.get("ok"):
+        return _send_upstream_result(pricing_resp)
+    pricing_data = _pricing_payload(pricing_resp)
+    services: dict[str, Any] = {}
+    if status_resp.get("ok"):
+        result = status_resp.get("result")
+        if isinstance(result, dict) and isinstance(result.get("services"), dict):
+            services = result["services"]
+    if not services and isinstance(pricing_data, dict):
+        svc = pricing_data.get("services")
+        services = svc if isinstance(svc, dict) else {}
+    return web.json_response(
+        {"ok": True, "pricing": pricing_data, "services": services}
+    )
+
+
+async def handle_v2_balance(request: web.Request) -> web.Response:
+    _authenticate(request)
+    return _send_upstream_result(await _apilarim(request).get_balance())
+
+
+async def handle_v2_get_info(request: web.Request) -> web.Response:
+    _authenticate(request)
+    body = await _read_json_body(request)
+    username = _clean_telegram_username(body.get("username"))
+    return _send_upstream_result(await _apilarim(request).get_user_info(username))
+
+
+def _sale_price_uzs(body: dict[str, Any]) -> float | None:
+    raw = body.get("sale_price_uzs")
+    if raw in (None, ""):
+        return None
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
+def _idempotency_key(request: web.Request, body: dict[str, Any]) -> str | None:
+    return (
+        request.headers.get("X-Idempotency-Key")
+        or str(body.get("idempotency_key") or "").strip()
+        or None
+    )
+
+
+async def handle_v2_stars_buy(request: web.Request) -> web.Response:
+    auth_user = _authenticate(request)
+    _enforce_rate_limit(request, auth_user.user_id, "v2_stars_buy")
+    body = await _read_json_body(request)
+    username = _clean_telegram_username(body.get("username"))
+    amount = parse_positive_int(body.get("amount"), "Stars miqdori", 50, 1_000_000)
+    data = await _apilarim(request).buy_stars(
+        username=username,
+        amount=amount,
+        sale_price_uzs=_sale_price_uzs(body),
+        idempotency_key=_idempotency_key(request, body),
+    )
+    if data.get("ok") and not auth_user.is_dev_fallback:
+        await _notify_v2_user(
+            request.app,
+            auth_user.user_id,
+            "Stars yuborildi",
+            f"@{username} hisobiga {amount} ⭐ muvaffaqiyatli yuborildi.",
+        )
+    return _send_upstream_result(data)
+
+
+async def handle_v2_premium_buy(request: web.Request) -> web.Response:
+    auth_user = _authenticate(request)
+    _enforce_rate_limit(request, auth_user.user_id, "v2_premium_buy")
+    body = await _read_json_body(request)
+    username = _clean_telegram_username(body.get("username"))
+    try:
+        duration = int(body.get("duration"))
+    except (TypeError, ValueError):
+        duration = 0
+    if duration not in {3, 6, 12}:
+        raise ApiError(
+            "INVALID_DURATION",
+            "Premium muddati faqat 3, 6 yoki 12 oy bo‘lishi kerak.",
+        )
+    data = await _apilarim(request).buy_premium(
+        username=username,
+        duration=duration,
+        sale_price_uzs=_sale_price_uzs(body),
+        idempotency_key=_idempotency_key(request, body),
+    )
+    if data.get("ok") and not auth_user.is_dev_fallback:
+        await _notify_v2_user(
+            request.app,
+            auth_user.user_id,
+            "Telegram Premium faollashtirildi",
+            f"@{username} uchun {duration} oylik Premium muvaffaqiyatli yuborildi.",
+        )
+    return _send_upstream_result(data)
+
+
+async def handle_v2_gifts(request: web.Request) -> web.Response:
+    _authenticate(request)
+    data = await _apilarim(request).get_gifts(request.query.get("refresh") == "1")
+    return _send_upstream_result(data)
+
+
+async def handle_v2_gift_buy(request: web.Request) -> web.Response:
+    auth_user = _authenticate(request)
+    _enforce_rate_limit(request, auth_user.user_id, "v2_gift_buy")
+    body = await _read_json_body(request)
+    username = _clean_telegram_username(body.get("username"))
+    gift_id = str(body.get("gift_id") or "").strip()
+    if not gift_id:
+        raise ApiError("MISSING_GIFT_ID", "Gift ID tanlanmadi.")
+    comment = str(body.get("comment") or "").strip()[:128]
+    data = await _apilarim(request).buy_gift(
+        username=username,
+        gift_id=gift_id,
+        comment=comment,
+        anonymous=bool(body.get("anonymous")),
+        account="user",
+        sale_price_uzs=_sale_price_uzs(body),
+        idempotency_key=_idempotency_key(request, body),
+    )
+    if data.get("ok") and not auth_user.is_dev_fallback:
+        await _notify_v2_user(
+            request.app,
+            auth_user.user_id,
+            "Gift yuborildi",
+            f"@{username} ga sovg‘a muvaffaqiyatli yuborildi.",
+        )
+    return _send_upstream_result(data)
+
+
+# NFT Gift Rental (/api/v2/rent/*)
+async def handle_v2_rent_collections(request: web.Request) -> web.Response:
+    _authenticate(request)
+    data = await _apilarim(request).get_rent_collections(
+        request.query.get("refresh") == "1"
+    )
+    return _send_upstream_result(data)
+
+
+async def handle_v2_rent_attributes(request: web.Request) -> web.Response:
+    _authenticate(request)
+    collection_address = str(request.query.get("collection_address") or "").strip()
+    if not collection_address:
+        raise ApiError("VALIDATION_ERROR", "collection_address parametri kerak.")
+    data = await _apilarim(request).get_rent_attributes(collection_address)
+    return _send_upstream_result(data)
+
+
+async def handle_v2_rent_gifts(request: web.Request) -> web.Response:
+    _authenticate(request)
+    q = request.query
+    data = await _apilarim(request).get_rent_gifts(
+        collection_address=str(q.get("collection_address") or "").strip(),
+        model=str(q.get("model") or "").strip(),
+        backdrop=str(q.get("backdrop") or "").strip(),
+        symbol=str(q.get("symbol") or "").strip(),
+        sort_by=str(q.get("sort_by") or "price_per_day").strip(),
+        search=str(q.get("search") or "").strip()[:64],
+        min_days=str(q.get("min_days") or "").strip(),
+        max_days=str(q.get("max_days") or "").strip(),
+        limit=int(q.get("limit") or 24) if str(q.get("limit") or "").isdigit() else 24,
+        cursor=str(q.get("cursor") or "").strip(),
+    )
+    return _send_upstream_result(data)
+
+
+async def handle_v2_rent_quote(request: web.Request) -> web.Response:
+    _authenticate(request)
+    nft_address = str(request.query.get("nft_address") or "").strip()
+    days = parse_positive_int(request.query.get("days"), "Ijara muddati", 1, 365)
+    if not nft_address:
+        raise ApiError("VALIDATION_ERROR", "nft_address parametri kerak.")
+    data = await _apilarim(request).get_rent_quote(nft_address=nft_address, days=days)
+    return _send_upstream_result(data)
+
+
+async def handle_v2_rent_buy(request: web.Request) -> web.Response:
+    auth_user = _authenticate(request)
+    _enforce_rate_limit(request, auth_user.user_id, "v2_rent_buy")
+    body = await _read_json_body(request)
+    nft_address = str(body.get("nft_address") or "").strip()
+    if not nft_address:
+        raise ApiError("VALIDATION_ERROR", "nft_address kiritilmadi.")
+    days = parse_positive_int(body.get("days"), "Ijara muddati", 1, 365)
+    data = await _apilarim(request).buy_rent(
+        nft_address=nft_address,
+        days=days,
+        sale_price_uzs=_sale_price_uzs(body),
+        idempotency_key=_idempotency_key(request, body),
+    )
+    if data.get("ok") and not auth_user.is_dev_fallback:
+        await _notify_v2_user(
+            request.app,
+            auth_user.user_id,
+            "NFT Gift ijaraga olindi",
+            f"{days} kunlik NFT ijara muvaffaqiyatli rasmiylashtirildi.",
+        )
+    return _send_upstream_result(data)
+
+
+async def handle_v2_rent_extend(request: web.Request) -> web.Response:
+    auth_user = _authenticate(request)
+    _enforce_rate_limit(request, auth_user.user_id, "v2_rent_extend")
+    body = await _read_json_body(request)
+    nft_address = str(body.get("nft_address") or "").strip()
+    order_id = str(body.get("order_id") or "").strip()
+    if not nft_address and not order_id:
+        raise ApiError("VALIDATION_ERROR", "nft_address yoki order_id kerak.")
+    days = parse_positive_int(body.get("days"), "Uzaytirish kunlari", 1, 365)
+    data = await _apilarim(request).extend_rent(
+        nft_address=nft_address,
+        order_id=order_id,
+        days=days,
+        idempotency_key=_idempotency_key(request, body),
+    )
+    return _send_upstream_result(data)
+
+
+async def handle_v2_rent_my(request: web.Request) -> web.Response:
+    _authenticate(request)
+    return _send_upstream_result(await _apilarim(request).get_my_rentals())
+
+
+async def handle_v2_rent_tg_connect(request: web.Request) -> web.Response:
+    auth_user = _authenticate(request)
+    body = await _read_json_body(request)
+    customer_id = str(body.get("customer_id") or f"tg_{auth_user.user_id}").strip()
+    return _send_upstream_result(await _apilarim(request).tg_connect(customer_id))
+
+
+async def handle_v2_rent_tg_status(request: web.Request) -> web.Response:
+    auth_user = _authenticate(request)
+    customer_id = str(
+        request.query.get("customer_id") or f"tg_{auth_user.user_id}"
+    ).strip()
+    return _send_upstream_result(await _apilarim(request).tg_status(customer_id))
+
+
+async def handle_v2_rent_tg_display(request: web.Request) -> web.Response:
+    auth_user = _authenticate(request)
+    body = await _read_json_body(request)
+    nft_address = str(body.get("nft_address") or "").strip()
+    if not nft_address:
+        raise ApiError("VALIDATION_ERROR", "nft_address kerak.")
+    customer_id = str(body.get("customer_id") or f"tg_{auth_user.user_id}").strip()
+    return _send_upstream_result(
+        await _apilarim(request).tg_display(nft_address=nft_address, customer_id=customer_id)
+    )
+
+
+async def handle_v2_rent_tg_disconnect(request: web.Request) -> web.Response:
+    auth_user = _authenticate(request)
+    body = await _read_json_body(request)
+    customer_id = str(body.get("customer_id") or f"tg_{auth_user.user_id}").strip()
+    return _send_upstream_result(await _apilarim(request).tg_disconnect(customer_id))
+
+
+# NFT Gift Sales (/api/v2/nft/*)
+async def handle_v2_nft_collections(request: web.Request) -> web.Response:
+    _authenticate(request)
+    data = await _apilarim(request).get_nft_collections(
+        request.query.get("refresh") == "1"
+    )
+    return _send_upstream_result(data)
+
+
+async def handle_v2_nft_gifts(request: web.Request) -> web.Response:
+    _authenticate(request)
+    q = request.query
+    collection_address = str(q.get("collection_address") or "").strip()
+    collection_slug = str(q.get("collection_slug") or "").strip()
+    search = str(q.get("search") or "").strip()[:64]
+    sort_by = str(q.get("sort_by") or "min_bid_asc").strip()
+    try:
+        limit = min(60, max(1, int(q.get("limit") or 24)))
+    except (TypeError, ValueError):
+        limit = 24
+    cursor = str(q.get("cursor") or "").strip()
+    offset_raw = q.get("offset")
+    try:
+        offset = max(0, int(offset_raw if offset_raw not in (None, "") else (cursor or 0)) or 0)
+    except (TypeError, ValueError):
+        offset = 0
+
+    apilarim = _apilarim(request)
+    gifts_resp, pricing_resp, collections_resp = await asyncio.gather(
+        apilarim.get_nft_gifts(
+            collection_address=collection_address,
+            sort_by=sort_by,
+            search=search,
+            limit=limit,
+            cursor=cursor,
+        ),
+        apilarim.get_pricing(),
+        apilarim.get_nft_collections(),
+    )
+
+    p_data = _pricing_payload(pricing_resp)
+    nft_buy = p_data.get("nft_buy") if isinstance(p_data, dict) else None
+    if not isinstance(nft_buy, dict):
+        nft_buy = {}
+
+    if gifts_resp.get("ok"):
+        collections: list[Any] = []
+        if collections_resp.get("ok"):
+            result = collections_resp.get("result")
+            if isinstance(result, dict) and isinstance(result.get("collections"), list):
+                collections = result["collections"]
+        return web.json_response(
+            {
+                "ok": True,
+                "source": "apilarim",
+                "paid_plan_required": False,
+                "result": gifts_resp.get("result"),
+                "collections": collections,
+                "ton_rate_uzs": nft_buy.get("ton_rate_uzs") or 9533.11,
+                "markup_percent": nft_buy.get("markup_percent") or 5,
+            }
+        )
+
+    # Graceful fallback when Marketapp Paid Plan is required (402):
+    # return live API collections + live Fragment on-sale gift items
+    ton_rate = float(nft_buy.get("ton_rate_uzs") or 9533.11)
+    markup = float(nft_buy.get("markup_percent") or 5)
+    frag_sort = (
+        "price_desc"
+        if sort_by == "min_bid_desc"
+        else "price_asc"
+        if sort_by == "min_bid_asc"
+        else "default"
+    )
+    fragment_service: FragmentService = request.app["fragment_service"]
+    frag_data = await fragment_service.query_items(
+        category="gifts",
+        collection=collection_slug or None,
+        search=search,
+        sort=frag_sort,
+        limit=limit,
+        offset=offset,
+    )
+    mapped_items = []
+    for it in frag_data.get("items") or []:
+        price_uzs = round(float(it.get("price_ton") or 0) * ton_rate * (1 + markup / 100))
+        mapped_items.append(
+            {
+                "id": it.get("id"),
+                "nft_name": it.get("title"),
+                "collection": it.get("collection"),
+                "preview_url": it.get("image_url"),
+                "price_ton": it.get("price_ton"),
+                "price_uzs": price_uzs,
+                "fragment_url": it.get("url"),
+                "source": "fragment_preview",
+            }
+        )
+    total = int(frag_data.get("total") or 0)
+    next_offset = offset + len(mapped_items)
+    next_cursor = str(next_offset) if mapped_items and next_offset < total else ""
+
+    collections = []
+    if collections_resp.get("ok"):
+        result = collections_resp.get("result")
+        if isinstance(result, dict) and isinstance(result.get("collections"), list):
+            collections = result["collections"]
+    raw = gifts_resp.get("raw") if isinstance(gifts_resp.get("raw"), dict) else {}
+    return web.json_response(
+        {
+            "ok": True,
+            "source": "collections_and_fragment",
+            "paid_plan_required": gifts_resp.get("code") == "PAID_PLAN_REQUIRED",
+            "notice": gifts_resp.get("message") or "",
+            "total_on_sale": raw.get("total_on_sale"),
+            "collections": collections,
+            "fragment_collections": frag_data.get("collections") or [],
+            "ton_rate_uzs": ton_rate,
+            "markup_percent": markup,
+            "result": {
+                "items": mapped_items,
+                "total": total,
+                "cursor": next_cursor,
+            },
+        }
+    )
+
+
+async def handle_v2_nft_quote(request: web.Request) -> web.Response:
+    _authenticate(request)
+    nft_address = str(request.query.get("nft_address") or "").strip()
+    if not nft_address:
+        raise ApiError("VALIDATION_ERROR", "nft_address parametri kerak.")
+    return _send_upstream_result(await _apilarim(request).get_nft_quote(nft_address))
+
+
+async def handle_v2_nft_buy(request: web.Request) -> web.Response:
+    auth_user = _authenticate(request)
+    _enforce_rate_limit(request, auth_user.user_id, "v2_nft_buy")
+    body = await _read_json_body(request)
+    nft_address = str(body.get("nft_address") or "").strip()
+    wallet_address = str(body.get("wallet_address") or "").strip()
+    raw_username = str(body.get("username") or "").strip()
+    if not nft_address:
+        raise ApiError("VALIDATION_ERROR", "NFT manzili (nft_address) kiritilmadi.")
+    if not wallet_address and not raw_username:
+        raise ApiError(
+            "VALIDATION_ERROR",
+            "Qabul qiluvchi TON hamyon manzili yoki Telegram @username kiriting.",
+        )
+    if wallet_address and not is_valid_ton_address(wallet_address):
+        raise ApiError("INVALID_WALLET", "TON hamyon manzili noto‘g‘ri formatda.")
+    username = _clean_telegram_username(raw_username) if raw_username else ""
+    data = await _apilarim(request).buy_nft(
+        nft_address=nft_address,
+        wallet_address=wallet_address,
+        username=username,
+        customer_id=f"tg_{auth_user.user_id}",
+        sale_price_uzs=_sale_price_uzs(body),
+        idempotency_key=_idempotency_key(request, body),
+    )
+    if data.get("ok") and not auth_user.is_dev_fallback:
+        await _notify_v2_user(
+            request.app,
+            auth_user.user_id,
+            "NFT Gift sotib olindi",
+            "NFT xaridi muvaffaqiyatli amalga oshirildi.",
+        )
+    return _send_upstream_result(data)
+
+
+async def handle_v2_nft_my(request: web.Request) -> web.Response:
+    auth_user = _authenticate(request)
+    customer_id = str(
+        request.query.get("customer_id") or f"tg_{auth_user.user_id}"
+    ).strip()
+    apilarim = _apilarim(request)
+    cust_resp, all_resp = await asyncio.gather(
+        apilarim.get_my_nfts(customer_id), apilarim.get_my_nfts("")
+    )
+    cust_items = []
+    if cust_resp.get("ok"):
+        result = cust_resp.get("result")
+        if isinstance(result, dict) and isinstance(result.get("items"), list):
+            cust_items = result["items"]
+    all_items = []
+    if all_resp.get("ok"):
+        result = all_resp.get("result")
+        if isinstance(result, dict) and isinstance(result.get("items"), list):
+            all_items = result["items"]
+    return web.json_response(
+        {"ok": True, "result": {"items": cust_items if cust_items else all_items}}
+    )
+
+
+async def handle_v2_orders(request: web.Request) -> web.Response:
+    auth_user = _authenticate(request)
+    try:
+        limit = min(100, max(1, int(request.query.get("limit") or 40)))
+    except (TypeError, ValueError):
+        limit = 40
+    apilarim = _apilarim(request)
+    orders_resp, rent_my_resp, nft_my_resp = await asyncio.gather(
+        apilarim.get_orders(limit),
+        apilarim.get_my_rentals(),
+        apilarim.get_my_nfts(""),
+    )
+    orders: list[Any] = []
+    if orders_resp.get("ok"):
+        result = orders_resp.get("result")
+        if isinstance(result, list):
+            orders = result
+    rentals: list[Any] = []
+    if rent_my_resp.get("ok"):
+        result = rent_my_resp.get("result")
+        if isinstance(result, dict) and isinstance(result.get("items"), list):
+            rentals = result["items"]
+    nfts: list[Any] = []
+    if nft_my_resp.get("ok"):
+        result = nft_my_resp.get("result")
+        if isinstance(result, dict) and isinstance(result.get("items"), list):
+            nfts = result["items"]
+
+    order_repo: OrderRepository = request.app["order_repo"]
+    text_service: TextService = request.app["text_service"]
+    local_orders = await order_repo.get_user_orders(auth_user.user_id, limit=20)
+    return web.json_response(
+        {
+            "ok": True,
+            "orders": orders,
+            "rentals": rentals,
+            "nfts": nfts,
+            "local_orders": [
+                _serialize_order(o, text_service) for o in local_orders
+            ],
+        }
+    )
+
+
 def create_app(
     *,
     config: Config,
@@ -1884,6 +2563,7 @@ def create_app(
     fragment_service: FragmentService,
     rent_repo: NftRentRepository,
     ton_service: TonService,
+    apilarim_service: ApilarimService | None = None,
 ) -> web.Application:
     app = web.Application(
         middlewares=[api_middleware],
@@ -1903,6 +2583,7 @@ def create_app(
     app["fragment_service"] = fragment_service
     app["rent_repo"] = rent_repo
     app["ton_service"] = ton_service
+    app["apilarim_service"] = apilarim_service or ApilarimService()
     app["started_at"] = time.monotonic()
     app["write_limiter"] = RateLimiter(max_requests=30, window_seconds=60)
 
@@ -1948,6 +2629,35 @@ def create_app(
     app.router.add_post("/api/admin/nfts/{nft_id}/price", handle_admin_nft_price)
     app.router.add_get("/api/admin/settings", handle_admin_settings_get)
     app.router.add_post("/api/admin/settings", handle_admin_settings_set)
+
+    # ApilarimBot API v2 (fstarsv2 webapp)
+    app.router.add_get("/api/v2/bootstrap", handle_v2_bootstrap)
+    app.router.add_get("/api/v2/bot/status", handle_v2_bot_status)
+    app.router.add_post("/api/v2/bot/sync", handle_v2_bot_sync)
+    app.router.add_get("/api/v2/pricing", handle_v2_pricing)
+    app.router.add_get("/api/v2/balance", handle_v2_balance)
+    app.router.add_post("/api/v2/getInfo", handle_v2_get_info)
+    app.router.add_post("/api/v2/stars/buy", handle_v2_stars_buy)
+    app.router.add_post("/api/v2/premium/buy", handle_v2_premium_buy)
+    app.router.add_get("/api/v2/gifts", handle_v2_gifts)
+    app.router.add_post("/api/v2/gift/buy", handle_v2_gift_buy)
+    app.router.add_get("/api/v2/rent/collections", handle_v2_rent_collections)
+    app.router.add_get("/api/v2/rent/attributes", handle_v2_rent_attributes)
+    app.router.add_get("/api/v2/rent/gifts", handle_v2_rent_gifts)
+    app.router.add_get("/api/v2/rent/quote", handle_v2_rent_quote)
+    app.router.add_post("/api/v2/rent/buy", handle_v2_rent_buy)
+    app.router.add_post("/api/v2/rent/extend", handle_v2_rent_extend)
+    app.router.add_get("/api/v2/rent/my", handle_v2_rent_my)
+    app.router.add_post("/api/v2/rent/tg/connect", handle_v2_rent_tg_connect)
+    app.router.add_get("/api/v2/rent/tg/status", handle_v2_rent_tg_status)
+    app.router.add_post("/api/v2/rent/tg/display", handle_v2_rent_tg_display)
+    app.router.add_post("/api/v2/rent/tg/disconnect", handle_v2_rent_tg_disconnect)
+    app.router.add_get("/api/v2/nft/collections", handle_v2_nft_collections)
+    app.router.add_get("/api/v2/nft/gifts", handle_v2_nft_gifts)
+    app.router.add_get("/api/v2/nft/quote", handle_v2_nft_quote)
+    app.router.add_post("/api/v2/nft/buy", handle_v2_nft_buy)
+    app.router.add_get("/api/v2/nft/my", handle_v2_nft_my)
+    app.router.add_get("/api/v2/orders", handle_v2_orders)
 
     if STATIC_DIR.exists():
         app.router.add_static("/static", STATIC_DIR, show_index=False)

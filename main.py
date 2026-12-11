@@ -26,6 +26,7 @@ from database import (
     UserRepository,
 )
 from services import (
+    ApilarimService,
     FragmentService,
     GifterService,
     OrderService,
@@ -130,6 +131,10 @@ async def main() -> None:
         ton_api_url=config.ton_api_url,
         ton_api_key=config.ton_api_key,
     )
+    apilarim_service = ApilarimService(
+        base_url=config.apilarim_api_url,
+        api_key=config.apilarim_api_key,
+    )
 
     bot = Bot(
         token=config.bot_token,
@@ -160,6 +165,7 @@ async def main() -> None:
             fragment_service=fragment_service,
             rent_repo=rent_repo,
             ton_service=ton_service,
+            apilarim_service=apilarim_service,
         ),
         config,
     )
@@ -219,6 +225,7 @@ async def main() -> None:
             backup_task, pricing_task, rent_expiry_task, return_exceptions=True
         )
         await order_service.close()
+        await apilarim_service.close()
         await fragment_service.close()
         await ton_service.close()
         await gifter_service.close()
