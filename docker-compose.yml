@@ -1,0 +1,44 @@
+services:
+  fstars:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: fstars:latest
+    container_name: fstars-app
+    restart: unless-stopped
+    init: true
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DB_PATH: /app/data/bot.db
+      WEBAPP_HOST: 0.0.0.0
+      WEBAPP_PORT: 8080
+      PORT: 8080
+      TZ: ${TZ:-Asia/Tashkent}
+    ports:
+      - "${WEBAPP_PORT:-8080}:8080"
+    volumes:
+      - fstars_data:/app/data
+      - fstars_logs:/app/logs
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+volumes:
+  fstars_data:
+  fstars_logs:

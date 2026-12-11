@@ -213,13 +213,16 @@ class ApilarimService:
         payload: dict[str, Any] = {"username": clean, "duration": int(duration)}
         if sale_price_uzs is not None and sale_price_uzs > 0:
             payload["sale_price_uzs"] = round(float(sale_price_uzs))
-        return await self._request(
+        resp = await self._request(
             "POST",
             "/premium/buy",
             body=payload,
             idempotency_key=idempotency_key or self.make_idempotency_key("premium"),
             timeout_seconds=120,
         )
+        if resp.get("ok"):
+            self.invalidate_cache("balance")
+        return resp
 
     async def get_gifts(self, force: bool = False) -> dict[str, Any]:
         if not force:
@@ -254,13 +257,16 @@ class ApilarimService:
             payload["comment"] = trimmed[:128]
         if sale_price_uzs is not None and sale_price_uzs > 0:
             payload["sale_price_uzs"] = round(float(sale_price_uzs))
-        return await self._request(
+        resp = await self._request(
             "POST",
             "/gift/buy",
             body=payload,
             idempotency_key=idempotency_key or self.make_idempotency_key("gift"),
             timeout_seconds=120,
         )
+        if resp.get("ok"):
+            self.invalidate_cache("balance")
+        return resp
 
     # ----- NFT Gift Rental (/rent/*) -----
     async def get_rent_collections(self, force: bool = False) -> dict[str, Any]:
@@ -343,13 +349,16 @@ class ApilarimService:
         }
         if sale_price_uzs is not None and sale_price_uzs > 0:
             payload["sale_price_uzs"] = round(float(sale_price_uzs))
-        return await self._request(
+        resp = await self._request(
             "POST",
             "/rent/buy",
             body=payload,
             idempotency_key=idempotency_key or self.make_idempotency_key("rent"),
             timeout_seconds=180,
         )
+        if resp.get("ok"):
+            self.invalidate_cache("balance")
+        return resp
 
     async def extend_rent(
         self,
@@ -367,13 +376,16 @@ class ApilarimService:
             payload["order_id"] = str(order_id).strip()
         if sale_price_uzs is not None and sale_price_uzs > 0:
             payload["sale_price_uzs"] = round(float(sale_price_uzs))
-        return await self._request(
+        resp = await self._request(
             "POST",
             "/rent/extend",
             body=payload,
             idempotency_key=idempotency_key or self.make_idempotency_key("rext"),
             timeout_seconds=180,
         )
+        if resp.get("ok"):
+            self.invalidate_cache("balance")
+        return resp
 
     async def get_my_rentals(self) -> dict[str, Any]:
         return await self._request("GET", "/rent/my")
@@ -458,13 +470,16 @@ class ApilarimService:
             payload["customer_id"] = str(customer_id).strip()
         if sale_price_uzs is not None and sale_price_uzs > 0:
             payload["sale_price_uzs"] = round(float(sale_price_uzs))
-        return await self._request(
+        resp = await self._request(
             "POST",
             "/nft/buy",
             body=payload,
             idempotency_key=idempotency_key or self.make_idempotency_key("nftbuy"),
             timeout_seconds=180,
         )
+        if resp.get("ok"):
+            self.invalidate_cache("balance")
+        return resp
 
     async def get_my_nfts(self, customer_id: str = "") -> dict[str, Any]:
         query = {"customer_id": str(customer_id)} if customer_id else {}

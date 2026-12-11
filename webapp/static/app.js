@@ -13,17 +13,17 @@
 
   const CUSTOM_STORAGE_KEY = "fstars_custom_v1";
   const THEME_LABELS = {
-    creamy: "Creamy Liquid",
-    ios_frost: "iOS Frost",
-    emerald_jade: "Zumrad Jade",
-    ocean_cobalt: "Okean Shisha",
-    rose_velvet: "Atirgul Pearl",
+    creamy: "Qaymoq Stone",
+    ios_frost: "Nordic Slate",
+    emerald_jade: "Zumrad Mint",
+    ocean_cobalt: "Okean Ko‘k",
+    rose_velvet: "Marjon Silk",
     monochrome: "Minimal Ink",
   };
   const GLASS_LABELS = {
-    liquid: "Liquid Glass",
-    matte: "Matte Frost",
-    solid: "Minimal Solid",
+    solid: "Tactile Card",
+    matte: "Frost Card",
+    liquid: "Translucent Glass",
   };
   const DOCK_LABELS = {
     floating: "Suzuvchi navbar",
@@ -32,33 +32,33 @@
   };
   const THEME_BG_MAP = {
     light: {
-      creamy: "#FAF6F0",
-      ios_frost: "#F2F5FA",
-      emerald_jade: "#F1F7F4",
-      ocean_cobalt: "#EEF5FB",
-      rose_velvet: "#FBF3F5",
+      creamy: "#F5F4F0",
+      ios_frost: "#F3F5F9",
+      emerald_jade: "#F1F6F3",
+      ocean_cobalt: "#F0F5FA",
+      rose_velvet: "#FAF3F5",
       monochrome: "#F6F6F7",
     },
     dark: {
-      creamy: "#120F0D",
-      ios_frost: "#070B14",
-      emerald_jade: "#06110E",
-      ocean_cobalt: "#050C17",
-      rose_velvet: "#150A0F",
+      creamy: "#100E0C",
+      ios_frost: "#090D16",
+      emerald_jade: "#07100D",
+      ocean_cobalt: "#060D17",
+      rose_velvet: "#140A0E",
       monochrome: "#070709",
     },
   };
 
   function createDefaultCustom() {
     return {
-      configVersion: 2,
+      configVersion: 4,
       schemeMode: "light",
       theme: "creamy",
       accent: "auto",
       glassStyle: "liquid",
-      blurPx: 32,
+      blurPx: 24,
       radius: "standard",
-      font: "jakarta",
+      font: "onest",
       density: "comfortable",
       showGlassObjects: true,
       reducedMotion: false,
@@ -90,9 +90,10 @@
         ...parsed,
         modules: { ...def.modules, ...(parsed.modules || {}) },
       };
-      if (!parsed.configVersion || Number(parsed.configVersion) < 2) {
+      if (!parsed.configVersion || Number(parsed.configVersion) < 4) {
         merged.gridMode = "triple";
-        merged.configVersion = 2;
+        if (merged.font === "jakarta" || !merged.font) merged.font = "onest";
+        merged.configVersion = 4;
       }
       return merged;
     } catch {
@@ -105,14 +106,14 @@
     user: null,
     apiBalance: null,
     pricing: {
-      stars: { unit_uzs: 190, min_amount: 50, max_amount: 1_000_000 },
+      stars: { unit_uzs: 250, min_amount: 50, max_amount: 1_000_000 },
       premium: [
         { months: 3, price_uzs: 150_000 },
         { months: 6, price_uzs: 200_000 },
         { months: 12, price_uzs: 360_000 },
       ],
-      nft_rent: { ton_rate_uzs: 9533.11, markup_percent: 40 },
-      nft_buy: { ton_rate_uzs: 9533.11, markup_percent: 5 },
+      nft_rent: { ton_rate_uzs: 35000, markup_percent: 20 },
+      nft_buy: { ton_rate_uzs: 35000, markup_percent: 20 },
     },
     services: {},
     starsAmount: 100,
@@ -134,6 +135,7 @@
     rentTotal: 0,
     rentLoadingMore: false,
     rentLoaded: false,
+    rentReqSeq: 0,
     myRentals: [],
     tgStatus: { connected: false, link: "" },
     tgPollTimer: null,
@@ -152,11 +154,13 @@
     nftPaidPlanRequired: false,
     nftNotice: "",
     nftLoaded: false,
+    nftReqSeq: 0,
     nftMyItems: [],
     nftColSearch: "",
     nftColSort: "on_sale",
 
     orders: [],
+    ordersReqSeq: 0,
     bot: null,
     custom: loadCustomConfig(),
   };
@@ -182,6 +186,90 @@
     return Math.round(Number(num) || 0).toLocaleString("fr-FR");
   }
 
+  function ico(name, size = 15, cls = "") {
+    return `<svg class="svg-ico ${cls}" width="${size}" height="${size}" aria-hidden="true"><use href="#${name}"/></svg>`;
+  }
+
+  // ----- Built-in AOS (Animate On Scroll) Engine -----
+  let aosObserver = null;
+
+  function revealAosElement(el) {
+    if (!el || el.classList.contains("aos-animate")) return;
+    const delay = Number(el.dataset.aosDelay || 0);
+    if (delay > 0 && !state.custom?.reducedMotion) {
+      el.style.transitionDelay = `${delay}ms`;
+    } else {
+      el.style.transitionDelay = "0ms";
+    }
+    el.classList.add("aos-animate");
+  }
+
+  function refreshAOS(scope = document) {
+    const nodes = Array.from(scope.querySelectorAll("[data-aos]"));
+    if (!nodes.length) return;
+    const noMotion =
+      state.custom?.reducedMotion ||
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    if (noMotion || typeof IntersectionObserver === "undefined") {
+      nodes.forEach((el) => {
+        el.classList.add("aos-init", "aos-animate");
+      });
+      return;
+    }
+
+    if (!aosObserver) {
+      aosObserver = new IntersectionObserver(
+        (entries) => {
+          entries.forEach((entry) => {
+            if (entry.isIntersecting) {
+              revealAosElement(entry.target);
+              aosObserver.unobserve(entry.target);
+            }
+          });
+        },
+        { root: null, rootMargin: "0px 0px -20px 0px", threshold: 0.02 }
+      );
+    }
+
+    const vh = window.innerHeight || 800;
+    nodes.forEach((el) => {
+      if (el.closest("[hidden]")) return;
+      el.classList.add("aos-init");
+      if (el.classList.contains("aos-animate")) return;
+      const rect = el.getBoundingClientRect();
+      if (rect.top < vh + 40 && rect.bottom > -20) {
+        requestAnimationFrame(() => revealAosElement(el));
+      } else {
+        aosObserver.observe(el);
+      }
+    });
+  }
+
+  function pulseEl(el) {
+    if (!el || state.custom?.reducedMotion) return;
+    el.classList.remove("is-pulsing");
+    void el.offsetWidth;
+    el.classList.add("is-pulsing");
+  }
+
+  function setBtnLoading(btn, isLoading, loadingText = "Yuklanmoqda...") {
+    if (!btn) return;
+    if (isLoading) {
+      if (!btn.dataset.prevHtml) {
+        btn.dataset.prevHtml = btn.innerHTML;
+      }
+      btn.disabled = true;
+      btn.innerHTML = `<span class="btn-spinner" aria-hidden="true"></span><span>${esc(loadingText)}</span>`;
+    } else {
+      btn.disabled = false;
+      if (btn.dataset.prevHtml) {
+        btn.innerHTML = btn.dataset.prevHtml;
+        delete btn.dataset.prevHtml;
+      }
+    }
+  }
+
   function makeIdempotencyKey(prefix) {
     const rand = Math.random().toString(16).slice(2, 10);
     return `${prefix}-${Date.now()}-${rand}`;
@@ -192,7 +280,10 @@
     if (!stack) return;
     const item = document.createElement("div");
     item.className = `toast-item${isError ? " is-error" : ""}`;
-    item.textContent = message;
+    item.innerHTML = ico(isError ? "ico-alert" : "ico-check-circle", 16);
+    const span = document.createElement("span");
+    span.textContent = message;
+    item.appendChild(span);
     stack.appendChild(item);
     setTimeout(() => {
       item.remove();
@@ -331,10 +422,10 @@
     } else {
       root.removeAttribute("data-accent");
     }
-    root.setAttribute("data-glass", cfg.glassStyle || "liquid");
+    root.setAttribute("data-glass", cfg.glassStyle || "solid");
     root.setAttribute("data-radius", cfg.radius || "standard");
     root.setAttribute("data-density", cfg.density || "comfortable");
-    root.setAttribute("data-font", cfg.font || "jakarta");
+    root.setAttribute("data-font", cfg.font === "jakarta" || !cfg.font ? "onest" : cfg.font);
     root.setAttribute("data-dock", cfg.dockStyle || "floating");
     root.setAttribute("data-grid", cfg.gridMode || "triple");
     if (cfg.showGlassObjects) {
@@ -347,7 +438,7 @@
     } else {
       root.removeAttribute("data-motion");
     }
-    root.style.setProperty("--glass-blur", `${Number(cfg.blurPx ?? 32)}px`);
+    root.style.setProperty("--glass-blur", `${Number(cfg.blurPx ?? 18)}px`);
 
     const bgHex = THEME_BG_MAP[resolvedScheme]?.[cfg.theme] || (resolvedScheme === "dark" ? "#0B0D13" : "#FAF6F0");
     $("#meta-theme-color")?.setAttribute("content", bgHex);
@@ -411,15 +502,16 @@
       b.classList.toggle("is-active", b.dataset.glassStyle === cfg.glassStyle)
     );
     const blurSlider = $("#studio-blur-slider");
-    if (blurSlider) blurSlider.value = String(cfg.blurPx ?? 32);
+    if (blurSlider) blurSlider.value = String(cfg.blurPx ?? 18);
     const blurVal = $("#studio-blur-val");
-    if (blurVal) blurVal.textContent = `${cfg.blurPx ?? 32} px`;
+    if (blurVal) blurVal.textContent = `${cfg.blurPx ?? 18} px`;
 
     $$("#studio-radius-tabs [data-radius-style]").forEach((b) =>
       b.classList.toggle("is-active", b.dataset.radiusStyle === cfg.radius)
     );
+    const activeFont = cfg.font === "jakarta" || !cfg.font ? "onest" : cfg.font;
     $$("#studio-font-tabs [data-font-style]").forEach((b) =>
-      b.classList.toggle("is-active", b.dataset.fontStyle === cfg.font)
+      b.classList.toggle("is-active", b.dataset.fontStyle === activeFont)
     );
     $$("#studio-density-tabs [data-density-style]").forEach((b) =>
       b.classList.toggle("is-active", b.dataset.densityStyle === cfg.density)
@@ -451,7 +543,7 @@
     setCheck("#tog-haptics", cfg.haptics);
 
     // Live summary labels
-    const themeLabel = THEME_LABELS[cfg.theme] || "Creamy Liquid";
+    const themeLabel = THEME_LABELS[cfg.theme] || "Qaymoq Stone";
     const schemeLabel =
       cfg.schemeMode === "auto"
         ? `Avto (${resolvedScheme === "dark" ? "Tungi" : "Kungi"})`
@@ -460,7 +552,7 @@
           : "Kungi rejim";
     const activeCount = ["stars", "premium", "gifts", "rent", "nft"].filter((k) => mods[k] !== false).length;
     const summaryText = `${themeLabel} · ${schemeLabel}`;
-    const subText = `${GLASS_LABELS[cfg.glassStyle] || "Liquid Glass"} · ${DOCK_LABELS[cfg.dockStyle] || "Suzuvchi navbar"} · ${activeCount}/5 bo‘lim faol`;
+    const subText = `${GLASS_LABELS[cfg.glassStyle] || "Tactile Card"} · ${DOCK_LABELS[cfg.dockStyle] || "Suzuvchi navbar"} · ${activeCount}/5 bo‘lim faol`;
 
     if ($("#design-live-summary")) $("#design-live-summary").textContent = summaryText;
     if ($("#design-live-sub")) $("#design-live-sub").textContent = subText;
@@ -524,6 +616,13 @@
     }
 
     syncAllGliders(true);
+    const activeSec = $(`#view-${target}`);
+    if (activeSec) {
+      activeSec.querySelectorAll("[data-aos]").forEach((el) => {
+        el.classList.remove("aos-animate");
+      });
+      refreshAOS(activeSec);
+    }
 
     if (target === "gifts" && !state.giftsLoaded) {
       loadGifts();
@@ -648,7 +747,7 @@
       previewEl.innerHTML = `
         ${imgHtml}
         <div class="recipient-info">
-          <strong>${esc(info.name || `@${clean}`)}${info.is_premium ? " ⭐" : ""}</strong>
+          <strong>${esc(info.name || `@${clean}`)}${info.is_premium ? ` ${ico("ico-premium", 14)}` : ""}</strong>
           <span class="mono">@${esc(clean)}${info.is_premium ? " · Telegram Premium" : ""}</span>
         </div>
       `;
@@ -661,22 +760,26 @@
   }
 
   // ----- SECTION 1: STARS -----
-  function renderStarsSection() {
-    const starsCfg = state.pricing.stars || { unit_uzs: 190, min_amount: 50, max_amount: 1_000_000 };
-    const unit = Number(starsCfg.unit_uzs || 190);
+  function renderStarsSection({ syncInput = true } = {}) {
+    const starsCfg = state.pricing.stars || { unit_uzs: 250, min_amount: 50, max_amount: 1_000_000 };
+    const unit = Number(starsCfg.unit_uzs || 250);
     const min = Number(starsCfg.min_amount || 50);
     const max = Number(starsCfg.max_amount || 1_000_000);
 
-    if (state.starsAmount < min) state.starsAmount = min;
-    if (state.starsAmount > max) state.starsAmount = max;
+    if (syncInput) {
+      if (state.starsAmount < min) state.starsAmount = min;
+      if (state.starsAmount > max) state.starsAmount = max;
+    }
 
-    $("#stars-unit-rate").textContent = `${formatUzs(unit)} / 1 ⭐`;
-    $("#stars-limits-hint").textContent = `Min: ${formatNum(min)} ⭐ · Max: ${formatNum(max)} ⭐`;
+    $("#stars-unit-rate").textContent = formatUzs(unit);
+    $("#stars-limits-hint").textContent = `Min: ${formatNum(min)} · Max: ${formatNum(max)} Stars`;
 
     const amtInput = $("#stars-amount-input");
     amtInput.min = String(min);
     amtInput.max = String(max);
-    amtInput.value = String(state.starsAmount);
+    if (syncInput && document.activeElement !== amtInput) {
+      amtInput.value = String(state.starsAmount);
+    }
 
     const slider = $("#stars-slider");
     slider.min = String(min);
@@ -693,9 +796,14 @@
 
     const rawUser = String($("#stars-username")?.value || "").trim().replace(/^@+/, "");
     $("#stars-summary-user").textContent = rawUser ? `@${rawUser}` : "@—";
-    $("#stars-summary-qty").textContent = `${formatNum(state.starsAmount)} ⭐`;
+    $("#stars-summary-qty").textContent = formatNum(state.starsAmount);
     $("#stars-summary-unit").textContent = formatUzs(unit);
-    $("#stars-summary-total").textContent = formatUzs(state.starsAmount * unit);
+    const totalEl = $("#stars-summary-total");
+    const nextTotal = formatUzs(state.starsAmount * unit);
+    if (totalEl.textContent !== nextTotal) {
+      totalEl.textContent = nextTotal;
+      pulseEl(totalEl);
+    }
   }
 
   async function submitStarsOrder() {
@@ -709,14 +817,12 @@
       return;
     }
     if (!Number.isInteger(amount) || amount < min) {
-      showToast(`Minimal miqdor ${min} ⭐.`, true);
+      showToast(`Minimal miqdor ${min} Stars.`, true);
       return;
     }
 
-    const totalUzs = amount * Number(state.pricing.stars?.unit_uzs || 190);
-    btn.disabled = true;
-    const prevHtml = btn.innerHTML;
-    btn.textContent = "Yuborilmoqda...";
+    const totalUzs = amount * Number(state.pricing.stars?.unit_uzs || 250);
+    setBtnLoading(btn, true, "Yuborilmoqda...");
     try {
       const resp = await apiFetch("/api/v2/stars/buy", {
         method: "POST",
@@ -728,7 +834,7 @@
         }),
       });
       const r = resp.result || {};
-      showToast(`@${username} ga ${formatNum(amount)} ⭐ muvaffaqiyatli yuborildi!`);
+      showToast(`@${username} ga ${formatNum(amount)} Stars muvaffaqiyatli yuborildi!`);
       if (typeof r.balance_uzs !== "undefined") {
         state.apiBalance = { ...(state.apiBalance || {}), balance_uzs: r.balance_uzs };
         renderTopBalance();
@@ -738,8 +844,7 @@
     } catch (err) {
       showToast(err.message, true);
     } finally {
-      btn.disabled = false;
-      btn.innerHTML = prevHtml;
+      setBtnLoading(btn, false);
     }
   }
 
@@ -751,22 +856,25 @@
     const baseMonthly = tiers.length ? Number(tiers[0].price_uzs) / Number(tiers[0].months) : 50000;
 
     grid.innerHTML = tiers
-      .map((tier) => {
+      .map((tier, idx) => {
         const months = Number(tier.months);
         const price = Number(tier.price_uzs);
         const monthly = Math.round(price / months);
         const savePct = baseMonthly > 0 ? Math.max(0, Math.round((1 - monthly / baseMonthly) * 100)) : 0;
         const selected = state.premiumMonths === months;
         return `
-          <button type="button" class="premium-tier-card${selected ? " is-selected" : ""}" data-months="${months}">
+          <button type="button" class="premium-tier-card${selected ? " is-selected" : ""}" data-months="${months}" data-aos="fade-up" data-aos-delay="${idx * 55}" style="--i:${idx}">
             <div class="tier-header">
-              <strong class="tier-duration">${months} oylik Premium</strong>
-              ${savePct > 0 ? `<span class="field-meta tabular">−${savePct}% tejam</span>` : ""}
+              <div class="tier-title-wrap">
+                <span class="tier-badge-ico">${ico("ico-premium", 16)}</span>
+                <strong class="tier-duration">${months} oylik Premium</strong>
+              </div>
+              ${savePct > 0 ? `<span class="tier-save-pill tabular">−${savePct}% tejam</span>` : ""}
             </div>
             <ul class="tier-perks">
-              <li>Tezkor yuklash va 4 GB fayllar</li>
-              <li>Ovozli xabarlarni matnga o‘girish</li>
-              <li>Reklamasiz va profil nishoni</li>
+              <li>${ico("ico-check", 14)}<span>Tezkor yuklash va 4 GB fayllar</span></li>
+              <li>${ico("ico-check", 14)}<span>Ovozli xabarlarni matnga o‘girish</span></li>
+              <li>${ico("ico-check", 14)}<span>Reklamasiz va profil nishoni</span></li>
             </ul>
             <div class="tier-price-block">
               <strong class="tier-price tabular">${formatUzs(price)}</strong>
@@ -789,6 +897,7 @@
         renderPremiumSection();
       });
     });
+    refreshAOS(grid);
   }
 
   async function submitPremiumOrder() {
@@ -800,9 +909,7 @@
       return;
     }
     const activeTier = (state.pricing.premium || []).find((t) => Number(t.months) === state.premiumMonths);
-    btn.disabled = true;
-    const prevText = btn.textContent;
-    btn.textContent = "Faollashtirilmoqda...";
+    setBtnLoading(btn, true, "Faollashtirilmoqda...");
     try {
       const resp = await apiFetch("/api/v2/premium/buy", {
         method: "POST",
@@ -823,8 +930,7 @@
     } catch (err) {
       showToast(err.message, true);
     } finally {
-      btn.disabled = false;
-      btn.textContent = prevText;
+      setBtnLoading(btn, false);
     }
   }
 
@@ -852,21 +958,23 @@
         : state.gifts;
 
     if (list.length === 0) {
-      grid.innerHTML = `<div class="glass-card empty-state">Hozircha bu filtrda giftlar topilmadi.</div>`;
+      grid.innerHTML = `<div class="glass-card empty-state">${ico("ico-inbox", 28)}<span>Hozircha bu filtrda giftlar topilmadi.</span></div>`;
       return;
     }
 
     grid.innerHTML = list
-      .map((gift) => {
+      .map((gift, idx) => {
         const available = Boolean(gift.purchasable);
-        const meta = `${formatNum(gift.stars)} ⭐${gift.require_premium ? " · Premium" : ""}`;
+        const mediaHtml = gift.emoji
+          ? `<div class="gift-emoji-stage" aria-hidden="true">${esc(gift.emoji)}</div>`
+          : `<div class="gift-emoji-stage" aria-hidden="true">${ico("ico-gift", 34)}</div>`;
         return `
-          <article class="product-card">
+          <article class="product-card" data-aos="fade-up" data-aos-delay="${Math.min(idx, 9) * 30}" style="--i:${idx}">
             <div class="product-media">
-              <div class="gift-emoji-stage" aria-hidden="true">${esc(gift.emoji || "🎁")}</div>
+              ${mediaHtml}
             </div>
             <div class="product-body">
-              <span class="product-meta-line tabular">${esc(meta)}</span>
+              <span class="product-meta-line tabular">${ico("ico-star-fill", 11)}<span>${formatNum(gift.stars)}${gift.require_premium ? " · Premium" : ""}</span></span>
               <h3 class="product-title">${esc(gift.title || "Telegram Gift")}</h3>
               <div class="product-price-row">
                 <strong class="product-price tabular">${formatUzs(gift.price_uzs)}</strong>
@@ -892,23 +1000,24 @@
         if (g) openGiftSheet(g);
       });
     });
+    refreshAOS(grid);
   }
 
   function openGiftSheet(gift) {
     const defaultUsername = state.user?.username || "";
     openSheet(`Gift yuborish`, `
       <div class="sheet-hero-preview">
-        <div class="sheet-emoji-box">${esc(gift.emoji || "🎁")}</div>
+        <div class="sheet-emoji-box">${gift.emoji ? esc(gift.emoji) : ico("ico-gift", 28)}</div>
         <div class="recipient-info">
           <strong>${esc(gift.title)}</strong>
-          <span class="tabular">${formatNum(gift.stars)} ⭐ · ${formatUzs(gift.price_uzs)}</span>
+          <span class="tabular">${ico("ico-star-fill", 12)} ${formatNum(gift.stars)} · ${formatUzs(gift.price_uzs)}</span>
         </div>
       </div>
 
       <div class="field-block">
         <div class="field-top">
           <label for="sheet-gift-username" class="field-label">Qabul qiluvchi (@username)</label>
-          ${defaultUsername ? `<button type="button" class="text-action-btn" id="sheet-gift-self">O‘zimga</button>` : ""}
+          ${defaultUsername ? `<button type="button" class="text-action-btn" id="sheet-gift-self">${ico("ico-user", 13)}<span>O‘zimga</span></button>` : ""}
         </div>
         <div class="glass-input-wrap">
           <span class="input-prefix">@</span>
@@ -927,15 +1036,16 @@
       </div>
 
       <label class="switch-row">
-        <div>
-          <strong style="font-size:14px;display:block;">Anonim yuborish</strong>
-          <span class="field-meta">Yuboruvchi ismi qabul qiluvchiga ko‘rinmaydi</span>
+        <div class="switch-row-copy">
+          <strong>Anonim yuborish</strong>
+          <span>Yuboruvchi ismi qabul qiluvchiga ko‘rinmaydi</span>
         </div>
         <input id="sheet-gift-anon" class="ios-switch" type="checkbox">
       </label>
 
       <button type="button" class="btn-obsidian btn-full" id="sheet-gift-submit">
         <span>Yuborish · ${formatUzs(gift.price_uzs)}</span>
+        ${ico("ico-arrow-right", 17, "svg-ico-arrow")}
       </button>
     `);
 
@@ -952,8 +1062,7 @@
         showToast("To‘g‘ri @username kiriting.", true);
         return;
       }
-      btn.disabled = true;
-      btn.textContent = "Yuborilmoqda...";
+      setBtnLoading(btn, true, "Yuborilmoqda...");
       try {
         const resp = await apiFetch("/api/v2/gift/buy", {
           method: "POST",
@@ -976,8 +1085,7 @@
         }
       } catch (err) {
         showToast(err.message, true);
-        btn.disabled = false;
-        btn.textContent = `Yuborish · ${formatUzs(gift.price_uzs)}`;
+        setBtnLoading(btn, false);
       }
     });
   }
@@ -1200,8 +1308,10 @@
     if (!reset && state.rentCursor) params.set("cursor", state.rentCursor);
 
     state.rentLoadingMore = true;
+    const reqSeq = ++state.rentReqSeq;
     try {
       const data = await apiFetch(`/api/v2/rent/gifts?${params.toString()}`);
+      if (reqSeq !== state.rentReqSeq) return;
       const items = data.result?.items || [];
       state.rentCursor = data.result?.cursor || "";
       if (typeof data.result?.total_for_rent === "number") {
@@ -1219,6 +1329,7 @@
       });
       requestAnimationFrame(() => maybeAutoFetchVisibleSentinel($("#rent-scroll-sentinel")));
     } catch (err) {
+      if (reqSeq !== state.rentReqSeq) return;
       if (reset) {
         grid.innerHTML = `<div class="glass-card empty-state">${esc(err.message)}</div>`;
         updateScrollSentinel("rent", { loading: false, hasMore: false, count: 0 });
@@ -1232,7 +1343,9 @@
         });
       }
     } finally {
-      state.rentLoadingMore = false;
+      if (reqSeq === state.rentReqSeq) {
+        state.rentLoadingMore = false;
+      }
     }
   }
 
@@ -1240,20 +1353,20 @@
     const grid = $("#rent-gifts-grid");
     if (!grid) return;
     if (!state.rentGifts.length) {
-      grid.innerHTML = `<div class="glass-card empty-state">Tanlangan filtrlar bo‘yicha ijaraga NFT topilmadi.</div>`;
+      grid.innerHTML = `<div class="glass-card empty-state">${ico("ico-inbox", 28)}<span>Tanlangan filtrlar bo‘yicha ijaraga NFT topilmadi.</span></div>`;
       return;
     }
 
     grid.innerHTML = state.rentGifts
-      .map((item) => {
+      .map((item, idx) => {
         const meta = [item.model, item.backdrop].filter(Boolean).join(" · ") || "Collectible NFT";
         return `
-          <article class="product-card">
+          <article class="product-card" data-aos="fade-up" data-aos-delay="${Math.min(idx, 9) * 30}" style="--i:${idx}">
             <div class="product-media">
               ${
                 item.preview_url
                   ? `<img src="${esc(item.preview_url)}" alt="${esc(item.nft_name)}" loading="lazy">`
-                  : `<div class="gift-emoji-stage">🎁</div>`
+                  : `<div class="gift-emoji-stage">${ico("ico-nft", 34)}</div>`
               }
             </div>
             <div class="product-body">
@@ -1279,6 +1392,7 @@
         if (item) openRentSheet(item);
       });
     });
+    refreshAOS(grid);
   }
 
   function openRentSheet(item) {
@@ -1291,7 +1405,7 @@
         ${
           item.preview_url
             ? `<img src="${esc(item.preview_url)}" alt="${esc(item.nft_name)}">`
-            : `<div class="sheet-emoji-box">🎁</div>`
+            : `<div class="sheet-emoji-box">${ico("ico-nft", 28)}</div>`
         }
         <div class="recipient-info">
           <strong>${esc(item.nft_name)}</strong>
@@ -1306,12 +1420,12 @@
           <span class="field-meta tabular">${minDays}–${maxDays} kun</span>
         </div>
         <div class="amount-stepper-row">
-          <button type="button" class="stepper-circle" id="rent-days-minus">−</button>
+          <button type="button" class="stepper-circle" id="rent-days-minus" aria-label="Kun kamaytirish">${ico("ico-minus", 17)}</button>
           <div class="amount-display-wrap">
             <strong class="amount-hero-input tabular" id="rent-days-val" style="width:auto;">${selectedDays}</strong>
             <span class="amount-unit" style="font-size:15px;font-weight:700;">kun</span>
           </div>
-          <button type="button" class="stepper-circle" id="rent-days-plus">+</button>
+          <button type="button" class="stepper-circle" id="rent-days-plus" aria-label="Kun ko‘paytirish">${ico("ico-plus", 17)}</button>
         </div>
         <input id="rent-days-slider" class="ios-slider" type="range" min="${minDays}" max="${maxDays}" value="${selectedDays}">
       </div>
@@ -1323,7 +1437,8 @@
       </dl>
 
       <button type="button" class="btn-obsidian btn-full" id="sheet-rent-buy">
-        Ijaraga olish
+        <span>Ijaraga olish</span>
+        ${ico("ico-arrow-right", 17, "svg-ico-arrow")}
       </button>
     `);
 
@@ -1342,7 +1457,10 @@
             <div class="summary-row"><dt>TON tarmoq gazi (${q.gas_ton} TON)</dt><dd class="tabular">${formatUzs(q.gas_uzs)}</dd></div>
             <div class="summary-row"><dt>Jami to‘lov</dt><dd class="tabular"><strong>${formatUzs(q.cost_uzs)}</strong></dd></div>
           `;
-          $("#sheet-rent-buy").textContent = `Ijaraga olish · ${formatUzs(q.cost_uzs)}`;
+          const buyBtn = $("#sheet-rent-buy");
+          if (buyBtn && !buyBtn.disabled) {
+            buyBtn.innerHTML = `<span>Ijaraga olish · ${formatUzs(q.cost_uzs)}</span>${ico("ico-arrow-right", 17, "svg-ico-arrow")}`;
+          }
         }
       } catch {
         // keep optimistic fallback
@@ -1364,8 +1482,7 @@
 
     $("#sheet-rent-buy").addEventListener("click", async () => {
       const btn = $("#sheet-rent-buy");
-      btn.disabled = true;
-      btn.textContent = "Tranzaksiya yuborilmoqda...";
+      setBtnLoading(btn, true, "Tranzaksiya yuborilmoqda...");
       try {
         const resp = await apiFetch("/api/v2/rent/buy", {
           method: "POST",
@@ -1384,7 +1501,7 @@
         loadMyRentals();
       } catch (err) {
         showToast(err.message, true);
-        btn.disabled = false;
+        setBtnLoading(btn, false);
         refreshQuote();
       }
     });
@@ -1415,7 +1532,7 @@
       const st = state.tgStatus || {};
       if (st.connected || st.status === "confirmed") {
         tgActions.innerHTML = `
-          <span class="order-status-text">Telegram ulangan</span>
+          <span class="status-pill is-online">${ico("ico-check-circle", 13)} Telegram ulangan</span>
           <button type="button" class="btn-glass btn-sm" id="btn-tg-disconnect">Uzish</button>
         `;
         $("#btn-tg-disconnect")?.addEventListener("click", async () => {
@@ -1425,24 +1542,24 @@
           showToast("Telegram profil sessiyasi uzildi.");
         });
       } else {
-        tgActions.innerHTML = `<button type="button" class="btn-obsidian" id="btn-tg-connect">Telegram ulash</button>`;
+        tgActions.innerHTML = `<button type="button" class="btn-obsidian" id="btn-tg-connect">${ico("ico-link", 16)}<span>Telegram ulash</span></button>`;
         $("#btn-tg-connect")?.addEventListener("click", handleTgConnect);
       }
     }
 
     if (!listEl) return;
     if (!state.myRentals.length) {
-      listEl.innerHTML = `<div class="glass-card empty-state">Hozircha faol NFT Gift ijaralaringiz yo‘q.</div>`;
+      listEl.innerHTML = `<div class="glass-card empty-state">${ico("ico-clock", 28)}<span>Hozircha faol NFT Gift ijaralaringiz yo‘q.</span></div>`;
       return;
     }
 
     listEl.innerHTML = state.myRentals
-      .map((r) => {
+      .map((r, idx) => {
         const remHours = Math.max(0, Math.round(Number(r.remaining_hours || 0)));
         const remDays = Math.floor(remHours / 24);
         const remRestHours = remHours % 24;
         return `
-          <div class="glass-card rental-row-card">
+          <div class="glass-card rental-row-card" style="--i:${idx}">
             <div class="rental-row-main">
               ${r.preview_url ? `<img class="rental-thumb" src="${esc(r.preview_url)}" alt="">` : ""}
               <div class="rental-meta">
@@ -1453,7 +1570,7 @@
             </div>
             <div class="rental-row-actions">
               <button type="button" class="btn-glass btn-sm" data-display-nft="${esc(r.nft_address)}">Profilga chiqarish</button>
-              <button type="button" class="btn-obsidian btn-sm" data-extend-nft="${esc(r.nft_address)}" data-extend-max="${Number(r.extend_max_days || 30)}">+ Uzaytirish</button>
+              <button type="button" class="btn-obsidian btn-sm" data-extend-nft="${esc(r.nft_address)}" data-extend-max="${Number(r.extend_max_days || 30)}">${ico("ico-plus", 14)}<span>Uzaytirish</span></button>
             </div>
           </div>
         `;
@@ -1528,7 +1645,7 @@
     const maxDays = Math.max(1, Number(rental.extend_max_days || 30));
     openSheet("Ijarani uzaytirish", `
       <div class="sheet-hero-preview">
-        ${rental.preview_url ? `<img src="${esc(rental.preview_url)}" alt="">` : `<div class="sheet-emoji-box">🎁</div>`}
+        ${rental.preview_url ? `<img src="${esc(rental.preview_url)}" alt="">` : `<div class="sheet-emoji-box">${ico("ico-nft", 28)}</div>`}
         <div class="recipient-info">
           <strong>${esc(rental.nft_name)}</strong>
           <span class="tabular">1 kunlik qo‘shimcha: ${formatUzs(rental.extend_daily_uzs)} + gaz ${formatUzs(rental.extend_gas_uzs)}</span>
@@ -1540,7 +1657,10 @@
           <input id="extend-days-input" class="glass-input tabular" type="number" min="1" max="${maxDays}" value="${days}">
         </div>
       </div>
-      <button type="button" class="btn-obsidian btn-full" id="sheet-extend-submit">Uzaytirishni tasdiqlash</button>
+      <button type="button" class="btn-obsidian btn-full" id="sheet-extend-submit">
+        <span>Uzaytirishni tasdiqlash</span>
+        ${ico("ico-arrow-right", 17, "svg-ico-arrow")}
+      </button>
     `);
 
     $("#sheet-extend-submit").addEventListener("click", async () => {
@@ -1550,8 +1670,7 @@
         showToast(`Kunlar soni 1 dan ${maxDays} gacha bo‘lishi kerak.`, true);
         return;
       }
-      btn.disabled = true;
-      btn.textContent = "Uzaytirilmoqda...";
+      setBtnLoading(btn, true, "Uzaytirilmoqda...");
       try {
         await apiFetch("/api/v2/rent/extend", {
           method: "POST",
@@ -1566,8 +1685,7 @@
         loadMyRentals();
       } catch (err) {
         showToast(err.message, true);
-        btn.disabled = false;
-        btn.textContent = "Uzaytirishni tasdiqlash";
+        setBtnLoading(btn, false);
       }
     });
   }
@@ -1604,8 +1722,10 @@
     if (!reset && state.nftCursor) params.set("cursor", state.nftCursor);
 
     state.nftLoadingMore = true;
+    const reqSeq = ++state.nftReqSeq;
     try {
       const data = await apiFetch(`/api/v2/nft/gifts?${params.toString()}`);
+      if (reqSeq !== state.nftReqSeq) return;
       const items = data.result?.items || [];
       state.nftCursor = data.result?.cursor || "";
       if (typeof data.result?.total === "number") {
@@ -1634,6 +1754,7 @@
       });
       requestAnimationFrame(() => maybeAutoFetchVisibleSentinel($("#nft-scroll-sentinel")));
     } catch (err) {
+      if (reqSeq !== state.nftReqSeq) return;
       if (reset) {
         if (grid) {
           grid.innerHTML = `<div class="glass-card empty-state">${esc(err.message)}</div>`;
@@ -1649,7 +1770,9 @@
         });
       }
     } finally {
-      state.nftLoadingMore = false;
+      if (reqSeq === state.nftReqSeq) {
+        state.nftLoadingMore = false;
+      }
     }
   }
 
@@ -1696,6 +1819,7 @@
       btn.addEventListener("click", () => {
         state.nftCollectionAddress = btn.dataset.nftCol || "";
         state.nftCollectionSlug = btn.dataset.nftSlug || "";
+        renderNftCollectionsStrip();
         loadNftMarketplace();
       });
     });
@@ -1705,7 +1829,7 @@
     const grid = $("#nft-gifts-grid");
     if (!grid) return;
     if (!state.nftGifts.length) {
-      grid.innerHTML = `<div class="glass-card empty-state">Bu filtr bo‘yicha sotuvdagi NFT giftlar topilmadi.</div>`;
+      grid.innerHTML = `<div class="glass-card empty-state">${ico("ico-inbox", 28)}<span>Bu filtr bo‘yicha sotuvdagi NFT giftlar topilmadi.</span></div>`;
       return;
     }
 
@@ -1716,12 +1840,12 @@
         const priceTon = item.price_ton || 0;
         const meta = item.collection || item.model || "Collectible NFT";
         return `
-          <article class="product-card">
+          <article class="product-card" data-aos="fade-up" data-aos-delay="${Math.min(idx, 9) * 30}" style="--i:${idx}">
             <div class="product-media">
               ${
                 item.preview_url
                   ? `<img src="${esc(item.preview_url)}" alt="${esc(title)}" loading="lazy">`
-                  : `<div class="gift-emoji-stage">💎</div>`
+                  : `<div class="gift-emoji-stage">${ico("ico-nft", 34)}</div>`
               }
             </div>
             <div class="product-body">
@@ -1729,7 +1853,7 @@
               <h3 class="product-title">${esc(title)}</h3>
               <div class="product-price-row">
                 <strong class="product-price tabular">${formatUzs(priceUzs)}</strong>
-                ${priceTon ? `<span class="product-subprice tabular">${priceTon} TON</span>` : ""}
+                ${priceTon ? `<span class="product-subprice tabular">${ico("ico-ton", 10)} ${priceTon} TON</span>` : ""}
               </div>
               <button type="button" class="product-action-btn" data-nft-idx="${idx}">
                 Sotib olish
@@ -1746,6 +1870,7 @@
         if (item) openNftBuySheet(item);
       });
     });
+    refreshAOS(grid);
   }
 
   function renderNftAllCollections() {
@@ -1762,22 +1887,22 @@
     }
 
     if (!list.length) {
-      grid.innerHTML = `<div class="glass-card empty-state">Kolleksiya topilmadi.</div>`;
+      grid.innerHTML = `<div class="glass-card empty-state">${ico("ico-inbox", 28)}<span>Kolleksiya topilmadi.</span></div>`;
       return;
     }
 
     grid.innerHTML = list
-      .map((c) => `
-        <article class="product-card">
+      .map((c, idx) => `
+        <article class="product-card" style="--i:${idx}">
           <div class="product-media">
-            ${c.preview_url ? `<img src="${esc(c.preview_url)}" alt="${esc(c.name)}" loading="lazy">` : `<div class="gift-emoji-stage">💎</div>`}
+            ${c.preview_url ? `<img src="${esc(c.preview_url)}" alt="${esc(c.name)}" loading="lazy">` : `<div class="gift-emoji-stage">${ico("ico-nft", 34)}</div>`}
           </div>
           <div class="product-body">
             <span class="product-meta-line tabular">${formatNum(c.on_sale_onchain)} sotuvda · ${formatNum(c.for_rent)} ijara</span>
             <h3 class="product-title">${esc(c.name)}</h3>
             <div class="product-price-row">
               <strong class="product-price tabular">${formatUzs(c.floor_uzs)}</strong>
-              <span class="product-subprice tabular">${c.floor_ton} TON</span>
+              <span class="product-subprice tabular">${ico("ico-ton", 10)} ${c.floor_ton} TON</span>
             </div>
             <button type="button" class="product-action-btn" data-jump-rent="${esc(c.address)}">
               Ijara katalogida ko‘rish
@@ -1790,12 +1915,18 @@
     grid.querySelectorAll("[data-jump-rent]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         state.rentCollectionAddress = btn.dataset.jumpRent;
+        state.rentLoaded = true;
         switchView("rent");
-        renderRentCollectionsStrip();
+        if (!state.rentCollections.length) {
+          loadRentCollections();
+        } else {
+          renderRentCollectionsStrip();
+        }
         await loadRentAttributes(state.rentCollectionAddress);
         loadRentGifts(true);
       });
     });
+    refreshAOS(grid);
   }
 
   function openNftBuySheet(item = null) {
@@ -1807,7 +1938,7 @@
       ${
         item
           ? `<div class="sheet-hero-preview">
-               ${item.preview_url ? `<img src="${esc(item.preview_url)}" alt="">` : `<div class="sheet-emoji-box">💎</div>`}
+               ${item.preview_url ? `<img src="${esc(item.preview_url)}" alt="">` : `<div class="sheet-emoji-box">${ico("ico-nft", 28)}</div>`}
                <div class="recipient-info">
                  <strong>${esc(title)}</strong>
                  <span class="tabular">${esc(priceLabel)}${item.price_ton ? ` · ${item.price_ton} TON` : ""}</span>
@@ -1821,7 +1952,7 @@
         <div class="glass-input-wrap">
           <input id="sheet-nft-addr" class="glass-input mono" type="text" value="${esc(presetAddr)}" placeholder="EQ...">
         </div>
-        ${item?.fragment_url ? `<a href="${esc(item.fragment_url)}" target="_blank" rel="noopener noreferrer" class="text-action-btn" style="padding-left:0;">Fragment sahifasida ko‘rish →</a>` : ""}
+        ${item?.fragment_url ? `<a href="${esc(item.fragment_url)}" target="_blank" rel="noopener noreferrer" class="text-action-btn" style="padding-left:0;"><span>Fragment sahifasida ko‘rish</span>${ico("ico-external", 14)}</a>` : ""}
       </div>
 
       <div class="field-block">
@@ -1839,7 +1970,10 @@
         </div>
       </div>
 
-      <button type="button" class="btn-obsidian btn-full" id="sheet-nft-submit">Xaridni tasdiqlash</button>
+      <button type="button" class="btn-obsidian btn-full" id="sheet-nft-submit">
+        <span>Xaridni tasdiqlash</span>
+        ${ico("ico-arrow-right", 17, "svg-ico-arrow")}
+      </button>
     `);
 
     $("#sheet-nft-submit").addEventListener("click", async () => {
@@ -1856,8 +1990,7 @@
         showToast("TON hamyon manzili yoki @username kiriting.", true);
         return;
       }
-      btn.disabled = true;
-      btn.textContent = "Xarid bajarilmoqda...";
+      setBtnLoading(btn, true, "Xarid bajarilmoqda...");
       try {
         await apiFetch("/api/v2/nft/buy", {
           method: "POST",
@@ -1873,8 +2006,7 @@
         refreshBalance();
       } catch (err) {
         showToast(err.message, true);
-        btn.disabled = false;
-        btn.textContent = "Xaridni tasdiqlash";
+        setBtnLoading(btn, false);
       }
     });
   }
@@ -1887,14 +2019,14 @@
       const data = await apiFetch("/api/v2/nft/my");
       state.nftMyItems = data.result?.items || [];
       if (!state.nftMyItems.length) {
-        grid.innerHTML = `<div class="glass-card empty-state">Hozircha sotib olingan NFT giftlaringiz yo‘q.</div>`;
+        grid.innerHTML = `<div class="glass-card empty-state">${ico("ico-inbox", 28)}<span>Hozircha sotib olingan NFT giftlaringiz yo‘q.</span></div>`;
         return;
       }
       grid.innerHTML = state.nftMyItems
-        .map((n) => `
-          <article class="product-card">
+        .map((n, idx) => `
+          <article class="product-card" style="--i:${idx}">
             <div class="product-media">
-              ${n.preview_url ? `<img src="${esc(n.preview_url)}" alt="">` : `<div class="gift-emoji-stage">💎</div>`}
+              ${n.preview_url ? `<img src="${esc(n.preview_url)}" alt="">` : `<div class="gift-emoji-stage">${ico("ico-nft", 34)}</div>`}
             </div>
             <div class="product-body">
               <span class="product-meta-line">${esc(n.status || "Muvaffaqiyatli")}</span>
@@ -1906,8 +2038,9 @@
           </article>
         `)
         .join("");
+      refreshAOS(grid);
     } catch (err) {
-      grid.innerHTML = `<div class="glass-card empty-state">${esc(err.message)}</div>`;
+      grid.innerHTML = `<div class="glass-card empty-state">${ico("ico-alert", 26)}<span>${esc(err.message)}</span></div>`;
     }
   }
 
@@ -1930,7 +2063,7 @@
 
     const bal = state.apiBalance;
     $("#cabinet-api-balance").textContent = bal ? formatUzs(bal.balance_uzs) : "— so‘m";
-    $("#cabinet-stars-afford").textContent = bal ? `${formatNum(bal.stars_afforded)} ⭐` : "— ⭐";
+    $("#cabinet-stars-afford").textContent = bal ? formatNum(bal.stars_afforded) : "—";
   }
 
   function renderBotStatusCard() {
@@ -1944,11 +2077,13 @@
     const inTelegram = Boolean(tg?.initData);
     actionsEl.innerHTML = "";
     actionsEl.hidden = true;
+    badgeEl.classList.remove("is-online");
 
     if (bot?.connected && bot.bot_username) {
       titleEl.textContent = "Telegram Bot ulangan";
       subEl.textContent = `@${bot.bot_username}${bot.menu_synced ? " · Menyu tugmasi faol" : ""}`;
       badgeEl.textContent = "Faol";
+      badgeEl.classList.add("is-online");
       if (bot.deep_link && /^https:\/\/t\.me\/[A-Za-z0-9_]+$/i.test(bot.deep_link)) {
         const link = document.createElement("a");
         link.href = bot.deep_link;
@@ -1956,7 +2091,7 @@
         link.rel = "noopener noreferrer";
         link.className = "btn-glass btn-sm";
         link.style.textDecoration = "none";
-        link.textContent = "Botni ochish";
+        link.innerHTML = `<span>Botni ochish</span>${ico("ico-external", 13)}`;
         link.addEventListener("click", (e) => {
           if (tg?.openTelegramLink) {
             e.preventDefault();
@@ -1970,6 +2105,7 @@
       titleEl.textContent = "Telegram Mini App faol";
       subEl.textContent = "Ilova to‘g‘ridan-to‘g‘ri Telegram ichida ishlamoqda.";
       badgeEl.textContent = "Mini App";
+      badgeEl.classList.add("is-online");
     } else {
       titleEl.textContent = "Telegram Bot ulanishi";
       subEl.textContent = "Serverda BOT_TOKEN sozlangach /start, menyu tugmasi va xabarnomalar avtomatik faollashadi.";
@@ -1982,65 +2118,129 @@
     renderBotStatusCard();
     const listEl = $("#orders-list");
     if (!listEl) return;
-    listEl.innerHTML = `<div class="empty-state">Yuklanmoqda...</div>`;
+    listEl.innerHTML = `<div class="empty-state"><span class="infinite-spinner" aria-hidden="true"></span><span>Yuklanmoqda...</span></div>`;
+    const reqSeq = ++state.ordersReqSeq;
     try {
       const [ordersData, balData] = await Promise.all([
         apiFetch("/api/v2/orders"),
         apiFetch("/api/v2/balance").catch(() => ({ ok: false })),
       ]);
+      if (reqSeq !== state.ordersReqSeq) return;
       if (balData.ok && balData.result) {
         state.apiBalance = balData.result;
         renderTopBalance();
         renderCabinetProfile();
       }
-      const orders = ordersData.orders || [];
+      const apiOrders = Array.isArray(ordersData.orders) ? ordersData.orders : [];
+      const localOrders = Array.isArray(ordersData.local_orders) ? ordersData.local_orders : [];
+
+      const normalizedApi = apiOrders.map((o) => ({
+        kind: o.type || "order",
+        title: o.params?.nft_name || (o.params?.username ? `@${o.params.username}` : o.order_id),
+        extra:
+          o.type === "stars" && o.params?.amount
+            ? `${formatNum(o.params.amount)} Stars`
+            : o.type === "nft_rent" && o.params?.days
+              ? `${o.params.days} kun`
+              : "",
+        id: String(o.order_id || ""),
+        amount: o.cost_uzs || 0,
+        status: String(o.status || ""),
+        createdAt: o.created_at || "",
+      }));
+
+      const normalizedLocal = localOrders.map((o) => ({
+        kind: o.order_type || "order",
+        title: o.item_title || o.target || o.order_uid,
+        extra: o.target && o.target !== o.item_title ? String(o.target) : "",
+        id: String(o.order_uid || ""),
+        amount: o.amount_uzs || 0,
+        status: String(o.status || ""),
+        createdAt: o.created_at || "",
+      }));
+
+      const orders = normalizedApi.length ? [...normalizedApi, ...normalizedLocal] : normalizedLocal;
       state.orders = orders;
       $("#orders-total-count").textContent = `${orders.length} ta`;
       $("#cabinet-active-rentals").textContent = String((ordersData.rentals || []).length);
 
       if (!orders.length) {
-        listEl.innerHTML = `<div class="empty-state">Hali buyurtmalar mavjud emas.</div>`;
+        listEl.innerHTML = `<div class="empty-state">${ico("ico-inbox", 28)}<span>Hali buyurtmalar mavjud emas.</span></div>`;
         return;
       }
 
       const typeNames = {
         stars: "Telegram Stars",
+        post_stars: "Post Stars",
         premium: "Telegram Premium",
         gift: "Oddiy Gift",
+        smm: "SMM xizmati",
+        topup: "Hisob to‘ldirish",
         nft_rent: "NFT Gift Ijara",
+        apilarim_rent: "NFT Gift Ijara",
         nft_buy: "NFT Gift Sotuv",
+        apilarim_nft: "NFT Gift Sotuv",
+      };
+      const typeIcons = {
+        stars: "ico-star-fill",
+        post_stars: "ico-star-fill",
+        premium: "ico-premium",
+        gift: "ico-gift",
+        smm: "ico-bolt",
+        topup: "ico-wallet",
+        nft_rent: "ico-clock",
+        apilarim_rent: "ico-clock",
+        nft_buy: "ico-nft",
+        apilarim_nft: "ico-nft",
+      };
+      const statusLabels = {
+        completed: "Bajarildi",
+        success: "Bajarildi",
+        done: "Bajarildi",
+        active: "Faol",
+        pending: "Kutilmoqda",
+        processing: "Jarayonda",
+        review: "Tekshiruvda",
+        partial: "Qisman bajarildi",
+        rejected: "Rad etildi",
+        failed: "Xatolik",
+        error: "Xatolik",
+        api_failed: "Xatolik (qaytarildi)",
+        cancelled: "Bekor qilindi",
+        refunded: "Qaytarildi",
       };
 
       listEl.innerHTML = orders
-        .map((o) => {
-          const title = typeNames[o.type] || o.type || "Buyurtma";
-          const detail =
-            o.params?.nft_name ||
-            (o.params?.username ? `@${o.params.username}` : "") ||
-            o.order_id;
-          const extra =
-            o.type === "stars" && o.params?.amount
-              ? ` · ${formatNum(o.params.amount)} ⭐`
-              : o.type === "nft_rent" && o.params?.days
-                ? ` · ${o.params.days} kun`
-                : "";
-          const isOk = ["success", "done", "completed", "active"].includes(String(o.status));
+        .map((o, idx) => {
+          const title = typeNames[o.kind] || o.kind || "Buyurtma";
+          const iconName = typeIcons[o.kind] || "ico-wallet";
+          const stLower = o.status.toLowerCase();
+          const isOk = ["success", "done", "completed", "active"].includes(stLower);
+          const isPend = ["pending", "processing", "review", "partial"].includes(stLower);
+          const statusCls = isOk ? "" : isPend ? " is-pending" : " is-failed";
+          const statusText = statusLabels[stLower] || o.status || "—";
+          const metaParts = [o.createdAt, o.id ? `#${o.id.slice(-8)}` : ""].filter(Boolean).join(" · ");
           return `
-            <div class="order-row">
-              <div class="order-row-left">
-                <strong>${esc(title)} — ${esc(detail)}${esc(extra)}</strong>
-                <span class="mono">${esc(o.created_at || "")} · #${esc(String(o.order_id || "").slice(-8))}</span>
+            <div class="order-row" data-aos="fade-up" data-aos-delay="${Math.min(idx, 10) * 24}" style="--i:${idx}">
+              <div class="order-row-main">
+                <span class="order-type-ico">${ico(iconName, 16)}</span>
+                <div class="order-row-left">
+                  <strong>${esc(title)} — ${esc(o.title)}${o.extra ? ` · ${esc(o.extra)}` : ""}</strong>
+                  <span class="mono">${esc(metaParts)}</span>
+                </div>
               </div>
               <div class="order-row-right">
-                <strong class="tabular">${formatUzs(o.cost_uzs)}</strong>
-                <span class="order-status-text${isOk ? "" : " is-failed"}">${isOk ? "Bajarildi" : esc(o.status)}</span>
+                <strong class="tabular">${formatUzs(o.amount)}</strong>
+                <span class="order-status-text${statusCls}">${esc(statusText)}</span>
               </div>
             </div>
           `;
         })
         .join("");
+      refreshAOS(listEl);
     } catch (err) {
-      listEl.innerHTML = `<div class="empty-state">${esc(err.message)}</div>`;
+      if (reqSeq !== state.ordersReqSeq) return;
+      listEl.innerHTML = `<div class="empty-state">${ico("ico-alert", 26)}<span>${esc(err.message)}</span></div>`;
     }
   }
 
@@ -2071,6 +2271,9 @@
 
     $("#btn-top-balance")?.addEventListener("click", () => switchView("orders"));
     $("#btn-sheet-close")?.addEventListener("click", closeSheet);
+    $("#action-sheet")?.addEventListener("close", () => {
+      clearInterval(state.tgPollTimer);
+    });
     $("#action-sheet")?.addEventListener("click", (e) => {
       if (e.target === $("#action-sheet")) closeSheet();
     });
@@ -2091,11 +2294,23 @@
     $("#stars-username")?.addEventListener("input", renderStarsSection);
 
     $("#stars-amount-input")?.addEventListener("input", (e) => {
-      const val = Number(e.target.value);
-      if (Number.isFinite(val)) {
-        state.starsAmount = Math.max(1, Math.trunc(val));
-        renderStarsSection();
+      const raw = String(e.target.value || "").trim();
+      if (!raw) return;
+      const val = Number(raw);
+      if (Number.isFinite(val) && val > 0) {
+        const max = Number(state.pricing.stars?.max_amount || 1_000_000);
+        state.starsAmount = Math.min(max, Math.trunc(val));
+        renderStarsSection({ syncInput: false });
       }
+    });
+    $("#stars-amount-input")?.addEventListener("blur", () => {
+      const min = Number(state.pricing.stars?.min_amount || 50);
+      const max = Number(state.pricing.stars?.max_amount || 1_000_000);
+      const raw = Number($("#stars-amount-input").value);
+      state.starsAmount = Number.isFinite(raw)
+        ? Math.min(max, Math.max(min, Math.trunc(raw)))
+        : min;
+      renderStarsSection({ syncInput: true });
     });
     $("#stars-slider")?.addEventListener("input", (e) => {
       state.starsAmount = Number(e.target.value);
@@ -2400,10 +2615,32 @@
     }
   }
 
+  let loaderHidden = false;
+  function hideAppLoader() {
+    if (loaderHidden) return;
+    loaderHidden = true;
+    document.body.classList.remove("is-loading");
+    const loader = $("#app-loader");
+    if (loader) {
+      loader.classList.add("is-leaving");
+      setTimeout(() => loader.remove(), 460);
+    }
+    syncAllGliders(false);
+    refreshAOS();
+  }
+
+  document.body.classList.add("is-loading");
   bindEvents();
   setupInfiniteScroll();
   applyCustomization(false);
   renderBotStatusCard();
   switchView(resolveInitialView());
-  loadBootstrap();
+
+  const minSplashMs = state.custom?.reducedMotion ? 80 : 520;
+  const minDelay = new Promise((r) => setTimeout(r, minSplashMs));
+  const maxTimeout = new Promise((r) => setTimeout(r, 2200));
+  Promise.race([
+    Promise.all([loadBootstrap(), minDelay]),
+    maxTimeout,
+  ]).finally(hideAppLoader);
 })();

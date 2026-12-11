@@ -1,7 +1,13 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 from aiogram.filters import BaseFilter
 from aiogram.types import CallbackQuery, Message
 from config import Config
-from services.text_service import TextService
+
+if TYPE_CHECKING:
+    from services.text_service import TextService
 
 
 class IsAdminFilter(BaseFilter):

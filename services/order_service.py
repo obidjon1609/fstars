@@ -141,10 +141,12 @@ class OrderService:
             return False, "not_configured"
 
         nft_address = str(params.get("nft_address") or order.get("target") or "")
+        sale_price = int(order.get("amount_uzs") or 0) or None
         if order_type == "apilarim_rent":
             resp = await self.apilarim_service.buy_rent(
                 nft_address=nft_address,
                 days=int(order.get("quantity") or params.get("days") or 1),
+                sale_price_uzs=sale_price,
                 idempotency_key=f"bot-{order_uid}",
             )
             action_label = "ijaraga olindi"
@@ -154,6 +156,7 @@ class OrderService:
                 wallet_address=str(params.get("wallet_address") or ""),
                 username=str(params.get("username") or ""),
                 customer_id=f"tg_{int(order['user_id'])}",
+                sale_price_uzs=sale_price,
                 idempotency_key=f"bot-{order_uid}",
             )
             action_label = "sotib olindi"

@@ -248,7 +248,11 @@ async def contest_list_cb(callback: CallbackQuery, contest_repo: ContestReposito
 async def contest_view_cb(
     callback: CallbackQuery, contest_repo: ContestRepository
 ) -> None:
-    contest_id = int(callback.data.rsplit(":", 1)[1])
+    try:
+        contest_id = int(callback.data.rsplit(":", 1)[1])
+    except ValueError:
+        await callback.answer("Noto‘g‘ri konkurs.", show_alert=True)
+        return
     contest = await contest_repo.get(contest_id)
     if not contest:
         await callback.answer("Konkurs topilmadi.", show_alert=True)
@@ -283,7 +287,11 @@ async def contest_finish_cb(
     contest_repo: ContestRepository,
     audit_repo: AuditRepository,
 ) -> None:
-    contest_id = int(callback.data.rsplit(":", 1)[1])
+    try:
+        contest_id = int(callback.data.rsplit(":", 1)[1])
+    except ValueError:
+        await callback.answer("Noto‘g‘ri konkurs.", show_alert=True)
+        return
     contest = await contest_repo.get(contest_id)
     if not contest or contest["status"] != "active":
         await callback.answer("Konkurs topilmadi yoki allaqachon yakunlangan.", show_alert=True)

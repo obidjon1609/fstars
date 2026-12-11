@@ -383,14 +383,18 @@ async def handle_mod_complete(
         if callback.from_user.username
         else str(admin_id)
     )
-    try:
-        await safe_edit_text(
-            callback.message,
-            f"{callback.message.html_text}\n\n{ce('check')} <b>Bajarildi deb belgilandi</b> — {admin_label}",
-            reply_markup=None,
-        )
-    except Exception:
-        pass
+    if callback.message:
+        try:
+            existing_html = getattr(callback.message, "html_text", None) or getattr(
+                callback.message, "caption_html", None
+            ) or ""
+            await safe_edit_text(
+                callback.message,
+                f"{existing_html}\n\n{ce('check')} <b>Bajarildi deb belgilandi</b> — {admin_label}".lstrip(),
+                reply_markup=None,
+            )
+        except Exception:
+            pass
 
     await callback.answer("Buyurtma bajarildi deb belgilandi!")
     try:

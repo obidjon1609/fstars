@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" id="meta-theme-color" content="#FAF6F0">
-  <title>FStars</title>
-  <meta name="description" content="Telegram Stars, Premium, SMM &amp; NFT Rent Mini App">
+  <meta name="theme-color" id="meta-theme-color" content="#F5F4F0">
+  <title>FStars — Telegram Stars, Premium &amp; NFT</title>
+  <meta name="description" content="Telegram Stars, Premium, Giftlar va NFT bozori">
   <meta property="og:title" content="FStars">
-  <meta property="og:description" content="Telegram Stars, Premium, SMM &amp; NFT Rent Mini App">
+  <meta property="og:description" content="Telegram Stars, Premium, Giftlar va NFT bozori">
   <script>
     (function () {
       try {
@@ -28,7 +28,7 @@
         if (cfg.glassStyle) root.setAttribute("data-glass", cfg.glassStyle);
         if (cfg.radius) root.setAttribute("data-radius", cfg.radius);
         if (cfg.density) root.setAttribute("data-density", cfg.density);
-        if (cfg.font) root.setAttribute("data-font", cfg.font);
+        root.setAttribute("data-font", cfg.font === "jakarta" || !cfg.font ? "onest" : cfg.font);
         if (cfg.dockStyle) root.setAttribute("data-dock", cfg.dockStyle);
         root.setAttribute("data-grid", cfg.gridMode || "triple");
         if (cfg.showGlassObjects === false) root.setAttribute("data-objects", "off");
@@ -41,17 +41,184 @@
   </script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=Manrope:wght@500;600;700;800&family=Onest:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="stylesheet" href="/static/styles.css?v=20261209-bot-scrollbar">
+  <link rel="stylesheet" href="/static/styles.css?v=20261211-loader-v5">
 </head>
 <body>
+  <!-- Crisp Vector Icon Sprite (Real Lucide-grade & Telegram Emblem SVGs) -->
+  <svg id="icon-sprite" xmlns="http://www.w3.org/2000/svg" style="display:none;" aria-hidden="true">
+    <defs>
+      <linearGradient id="tg-star-gold" x1="3" y1="2" x2="21" y2="22" gradientUnits="userSpaceOnUse">
+        <stop stop-color="#FBBF24"/>
+        <stop offset="1" stop-color="#D97706"/>
+      </linearGradient>
+      <linearGradient id="tg-prem-grad" x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse">
+        <stop stop-color="#60A5FA"/>
+        <stop offset="1" stop-color="#2563EB"/>
+      </linearGradient>
+    </defs>
+
+    <!-- Telegram Star Filled Emblem -->
+    <symbol id="ico-star-fill" viewBox="0 0 24 24">
+      <path d="M12 2.4l2.75 6.08 6.65.74-4.96 4.5 1.36 6.55L12 16.95l-5.8 3.32 1.36-6.55-4.96-4.5 6.65-.74L12 2.4Z" fill="url(#tg-star-gold)" stroke="#B45309" stroke-opacity="0.35" stroke-width="0.9" stroke-linejoin="round"/>
+    </symbol>
+
+    <!-- Star Outline -->
+    <symbol id="ico-star" viewBox="0 0 24 24" fill="none">
+      <path d="M12 3.1l2.58 5.7 6.23.69-4.65 4.22 1.28 6.14L12 16.74l-5.44 3.11 1.28-6.14L3.19 9.5l6.23-.7L12 3.1Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+    </symbol>
+
+    <!-- Telegram Premium Faceted Gem -->
+    <symbol id="ico-premium" viewBox="0 0 24 24" fill="none">
+      <path d="M6.2 4.5h11.6L21.2 9.4 12 20.2 2.8 9.4 6.2 4.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+      <path d="M2.8 9.4h18.4M8.7 4.5 7.4 9.4 12 20.2 16.6 9.4 15.3 4.5" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+    </symbol>
+
+    <!-- Gift Box -->
+    <symbol id="ico-gift" viewBox="0 0 24 24" fill="none">
+      <rect x="3.5" y="8.2" width="17" height="4.1" rx="1.2" stroke="currentColor" stroke-width="1.8"/>
+      <path d="M5.2 12.3v7a1.5 1.5 0 0 0 1.5 1.5h10.6a1.5 1.5 0 0 0 1.5-1.5v-7M12 8.2v12.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+      <path d="M12 8.2c-2.1 0-3.8-1.15-3.8-2.6 0-1.15.95-2 2.15-1.78 1.05.2 1.65 1.55 1.65 4.38Zm0 0c2.1 0 3.8-1.15 3.8-2.6 0-1.15-.95-2-2.15-1.78-1.05.2-1.65 1.55-1.65 4.38Z" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+
+    <!-- Isometric Cube (NFT) -->
+    <symbol id="ico-nft" viewBox="0 0 24 24" fill="none">
+      <path d="M12 3 20 7.5v9L12 21l-8-4.5v-9L12 3Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+      <path d="M12 12l8-4.5M12 12v9M12 12 4 7.5" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round"/>
+    </symbol>
+
+    <!-- Clock / Rental -->
+    <symbol id="ico-clock" viewBox="0 0 24 24" fill="none">
+      <circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.8"/>
+      <path d="M12 7.5V12l3.2 2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+
+    <!-- TON Diamond -->
+    <symbol id="ico-ton" viewBox="0 0 24 24" fill="none">
+      <path d="M5.4 6.2h13.2c1.1 0 1.8 1.18 1.25 2.14l-6.6 11.44a1.44 1.44 0 0 1-2.5 0L4.15 8.34A1.44 1.44 0 0 1 5.4 6.2Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+      <path d="M12 6.2v14.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+    </symbol>
+
+    <!-- User -->
+    <symbol id="ico-user" viewBox="0 0 24 24" fill="none">
+      <circle cx="12" cy="8.2" r="3.6" stroke="currentColor" stroke-width="1.8"/>
+      <path d="M5.2 19.6c.9-3.3 3.4-4.9 6.8-4.9s5.9 1.6 6.8 4.9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+    </symbol>
+
+    <!-- Wallet -->
+    <symbol id="ico-wallet" viewBox="0 0 24 24" fill="none">
+      <rect x="3.5" y="5.5" width="17" height="13" rx="2.6" stroke="currentColor" stroke-width="1.8"/>
+      <path d="M15.5 12h5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+      <circle cx="16.5" cy="12" r="1" fill="currentColor"/>
+      <path d="M6.5 5.5V4.8A1.8 1.8 0 0 1 8.3 3h8.4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+    </symbol>
+
+    <!-- Palette / Design -->
+    <symbol id="ico-palette" viewBox="0 0 24 24" fill="none">
+      <path d="M12 3.2a8.8 8.8 0 1 0 0 17.6c1.2 0 1.9-.7 1.9-1.7 0-.5-.2-.9-.5-1.3-.3-.4-.4-.7-.4-1.2 0-.9.7-1.6 1.7-1.6h1.8a4.3 4.3 0 0 0 4.3-4.3c0-4.1-4-7.5-8.8-7.5Z" stroke="currentColor" stroke-width="1.8"/>
+      <circle cx="7.8" cy="11" r="1.15" fill="currentColor"/>
+      <circle cx="10.4" cy="7.5" r="1.15" fill="currentColor"/>
+      <circle cx="15" cy="7.8" r="1.15" fill="currentColor"/>
+    </symbol>
+
+    <!-- Sun & Moon -->
+    <symbol id="ico-sun" viewBox="0 0 24 24" fill="none">
+      <circle cx="12" cy="12" r="4.2" stroke="currentColor" stroke-width="1.85"/>
+      <path d="M12 2.5v2.2M12 19.3v2.2M4.7 4.7l1.6 1.6M17.7 17.7l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.7 19.3l1.6-1.6M17.7 6.3l1.6-1.6" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="ico-moon" viewBox="0 0 24 24" fill="none">
+      <path d="M20.2 14.8A8.5 8.5 0 0 1 9.2 3.8a8.6 8.6 0 1 0 11 11Z" stroke="currentColor" stroke-width="1.85" stroke-linejoin="round"/>
+    </symbol>
+
+    <!-- Controls & Actions -->
+    <symbol id="ico-search" viewBox="0 0 24 24" fill="none">
+      <circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="1.85"/>
+      <path d="m16 16 4.5 4.5" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="ico-arrow-right" viewBox="0 0 24 24" fill="none">
+      <path d="M5 12h14m0 0-5.5-5.5M19 12l-5.5 5.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="ico-chevron-right" viewBox="0 0 24 24" fill="none">
+      <path d="m9 6 6 6-6 6" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="ico-plus" viewBox="0 0 24 24" fill="none">
+      <path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="ico-minus" viewBox="0 0 24 24" fill="none">
+      <path d="M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="ico-close" viewBox="0 0 24 24" fill="none">
+      <path d="M6.5 6.5l11 11m0-11-11 11" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="ico-refresh" viewBox="0 0 24 24" fill="none">
+      <path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="ico-check" viewBox="0 0 24 24" fill="none">
+      <path d="M5 12.5 9.5 17 19 7.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="ico-check-circle" viewBox="0 0 24 24" fill="none">
+      <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8"/>
+      <path d="m8.5 12.3 2.4 2.4 4.8-5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="ico-alert" viewBox="0 0 24 24" fill="none">
+      <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8"/>
+      <path d="M12 8v5M12 16.2h.01" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="ico-shield" viewBox="0 0 24 24" fill="none">
+      <path d="M12 3.2 19 6v5.8c0 4.4-3 8.1-7 9.2-4-1.1-7-4.8-7-9.2V6l7-2.8Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+      <path d="m9.2 12.2 2 2 3.8-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="ico-bolt" viewBox="0 0 24 24" fill="none">
+      <path d="M13.2 2.8 5.5 13.4h6l-.7 7.8 7.7-10.6h-6l.7-7.8Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="ico-link" viewBox="0 0 24 24" fill="none">
+      <path d="M10.5 13.5a4.5 4.5 0 0 0 6.36 0l2.4-2.4a4.5 4.5 0 0 0-6.36-6.36l-1.38 1.38" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+      <path d="M13.5 10.5a4.5 4.5 0 0 0-6.36 0l-2.4 2.4a4.5 4.5 0 0 0 6.36 6.36l1.36-1.36" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="ico-external" viewBox="0 0 24 24" fill="none">
+      <path d="M14 4.5h5.5V10M10 14l9.5-9.5M18 13.5v5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6h5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="ico-bot" viewBox="0 0 24 24" fill="none">
+      <rect x="4" y="7" width="16" height="12" rx="3.5" stroke="currentColor" stroke-width="1.8"/>
+      <path d="M12 3.5V7M9 12.5h.01M15 12.5h.01M9.5 16h5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="ico-sliders" viewBox="0 0 24 24" fill="none">
+      <path d="M4 7h16M4 17h16M9 4v6M15 14v6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="ico-inbox" viewBox="0 0 24 24" fill="none">
+      <path d="M4 13.5 6.4 5.8A1.5 1.5 0 0 1 7.8 4.8h8.4a1.5 1.5 0 0 1 1.4 1l2.4 7.7v5A1.5 1.5 0 0 1 18.5 20h-13A1.5 1.5 0 0 1 4 18.5v-5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+      <path d="M4 13.5h4.5l1.5 2.2h4l1.5-2.2H20" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+    </symbol>
+  </svg>
+
+  <!-- Native App Splash Preloader -->
+  <div class="app-loader" id="app-loader" role="status" aria-label="Ilova yuklanmoqda">
+    <div class="loader-stage">
+      <div class="loader-emblem-wrap" aria-hidden="true">
+        <span class="loader-orbit"></span>
+        <span class="loader-badge">
+          <svg viewBox="0 0 24 24" width="30" height="30"><use href="#ico-star-fill"/></svg>
+        </span>
+      </div>
+      <div class="loader-wordmark">
+        <strong>FStars</strong>
+        <span>Telegram Market</span>
+      </div>
+      <div class="loader-track" aria-hidden="true">
+        <span class="loader-bar"></span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Ambient Backdrop + Floating 3D Glass Objects + Architectural Grid -->
   <div class="ambient-canvas" aria-hidden="true">
+    <div class="surface-grid-pattern"></div>
+    <div class="surface-top-wash"></div>
     <div class="ambient-orb orb-warm"></div>
     <div class="ambient-orb orb-pearl"></div>
     <div class="ambient-orb orb-champagne"></div>
 
-    <!-- Figma-crafted 3D Optical Liquid Glass Objects for authentic backdrop refraction -->
     <svg class="figma-glass-obj glass-obj-ring" viewBox="0 0 320 320" fill="none">
       <defs>
         <linearGradient id="fg-ring-fill" x1="36" y1="28" x2="284" y2="292" gradientUnits="userSpaceOnUse">
@@ -107,20 +274,12 @@
   </div>
 
   <div class="app-shell">
-    <!-- Top Bar: 3-Zone Liquid Glass Header -->
+    <!-- Top Bar: Clean 3-Zone Navigation Header -->
     <header class="top-bar">
       <div class="top-bar-inner">
         <a href="#stars" class="brand-lockup" data-nav="stars" aria-label="FStars bosh sahifa">
           <span class="brand-squircle" aria-hidden="true">
-            <svg viewBox="0 0 28 28" width="20" height="20" fill="none">
-              <path d="M14 2.8L17.3 10.4L25.5 11.2L19.3 16.7L21.1 24.8L14 20.5L6.9 24.8L8.7 16.7L2.5 11.2L10.7 10.4L14 2.8Z" fill="url(#creamy-star)" stroke="#B45309" stroke-opacity="0.28" stroke-width="0.9" stroke-linejoin="round"/>
-              <defs>
-                <linearGradient id="creamy-star" x1="4" y1="3" x2="24" y2="25" gradientUnits="userSpaceOnUse">
-                  <stop stop-color="#F59E0B"/>
-                  <stop offset="1" stop-color="#D97706"/>
-                </linearGradient>
-              </defs>
-            </svg>
+            <svg viewBox="0 0 24 24" width="18" height="18"><use href="#ico-star-fill"/></svg>
           </span>
           <span class="brand-copy">
             <strong class="brand-name">FStars</strong>
@@ -143,25 +302,16 @@
         <!-- Right Utility Cluster -->
         <div class="top-utilities">
           <button type="button" class="glass-icon-btn" id="btn-quick-scheme" aria-label="Kungi yoki tungi rejimni almashtirish" title="Kun / Tun">
-            <svg class="icon-sun" viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
-              <circle cx="12" cy="12" r="4.2" stroke="currentColor" stroke-width="1.9"/>
-              <path d="M12 2.5v2.2M12 19.3v2.2M4.7 4.7l1.6 1.6M17.7 17.7l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.7 19.3l1.6-1.6M17.7 6.3l1.6-1.6" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
-            </svg>
-            <svg class="icon-moon" viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true" hidden>
-              <path d="M20.2 14.8A8.5 8.5 0 0 1 9.2 3.8a8.6 8.6 0 1 0 11 11Z" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/>
-            </svg>
+            <svg class="icon-sun" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><use href="#ico-sun"/></svg>
+            <svg class="icon-moon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" hidden><use href="#ico-moon"/></svg>
           </button>
 
           <button type="button" class="glass-icon-btn" id="btn-quick-design" data-nav="design" aria-label="Webapp dizayni va sozlamalar" title="Webapp Dizayni">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
-              <path d="M12 3.2a8.8 8.8 0 1 0 0 17.6c1.2 0 1.9-.7 1.9-1.7 0-.5-.2-.9-.5-1.3-.3-.4-.4-.7-.4-1.2 0-.9.7-1.6 1.7-1.6h1.8a4.3 4.3 0 0 0 4.3-4.3c0-4.1-4-7.5-8.8-7.5Z" stroke="currentColor" stroke-width="1.8"/>
-              <circle cx="7.8" cy="11" r="1.1" fill="currentColor"/>
-              <circle cx="10.4" cy="7.5" r="1.1" fill="currentColor"/>
-              <circle cx="15" cy="7.8" r="1.1" fill="currentColor"/>
-            </svg>
+            <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><use href="#ico-palette"/></svg>
           </button>
 
           <button type="button" class="glass-balance-btn" id="btn-top-balance" aria-label="API balans va buyurtmalar">
+            <svg class="balance-ico" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><use href="#ico-wallet"/></svg>
             <span class="balance-label">Balans</span>
             <strong class="balance-value tabular" id="top-balance-value">— so‘m</strong>
           </button>
@@ -170,7 +320,7 @@
     </header>
 
     <main class="main-stage" id="main-stage">
-      <!-- Mobile NFT Mode Switcher (only shown on <1024px when viewing rent or nft) -->
+      <!-- Mobile NFT Mode Switcher -->
       <div class="mobile-nft-switcher" id="mobile-nft-switcher" hidden>
         <div class="segmented-control glass-pill-track" role="tablist" aria-label="NFT bo‘limlari">
           <span class="seg-glider" aria-hidden="true"></span>
@@ -181,25 +331,37 @@
 
       <!-- SECTION 1: TELEGRAM STARS -->
       <section class="view-section is-active" id="view-stars" aria-labelledby="heading-stars">
-        <div class="section-intro">
+        <div class="section-intro" data-aos="fade-up">
           <div class="section-intro-copy">
-            <p class="kicker">Tezkor yetkazish · 50 – 1 000 000 ⭐</p>
+            <p class="kicker">
+              <svg class="svg-ico" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><use href="#ico-bolt"/></svg>
+              <span>Tezkor yetkazish · 50 – 1 000 000 Stars</span>
+            </p>
             <h1 id="heading-stars" class="section-title">Telegram Stars</h1>
             <p class="section-desc">Istalgan Telegram foydalanuvchisiga komissiyasiz, bir necha soniyada Stars yuboring.</p>
           </div>
           <div class="rate-readout glass-surface-subtle">
             <span class="rate-caption">Joriy kurs</span>
-            <strong class="rate-figure tabular" id="stars-unit-rate">190 so‘m / 1 ⭐</strong>
+            <strong class="rate-figure tabular">
+              <span id="stars-unit-rate">190 so‘m</span>
+              <span class="rate-unit-badge">
+                <span>/ 1</span>
+                <svg class="svg-ico" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><use href="#ico-star-fill"/></svg>
+              </span>
+            </strong>
           </div>
         </div>
 
         <div class="stars-layout">
           <!-- Left Configurator -->
-          <div class="glass-card configurator-card">
+          <div class="glass-card configurator-card" data-aos="fade-up" data-aos-delay="50">
             <div class="field-block">
               <div class="field-top">
                 <label for="stars-username" class="field-label">Qabul qiluvchi (@username)</label>
-                <button type="button" class="text-action-btn" id="btn-stars-self">O‘zimga</button>
+                <button type="button" class="text-action-btn" id="btn-stars-self">
+                  <svg class="svg-ico" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><use href="#ico-user"/></svg>
+                  <span>O‘zimga</span>
+                </button>
               </div>
               <div class="glass-input-wrap">
                 <span class="input-prefix" aria-hidden="true">@</span>
@@ -212,7 +374,10 @@
                   autocapitalize="none"
                   spellcheck="false"
                 >
-                <button type="button" class="input-verify-btn" id="btn-stars-lookup">Tekshirish</button>
+                <button type="button" class="input-verify-btn" id="btn-stars-lookup">
+                  <svg class="svg-ico" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><use href="#ico-search"/></svg>
+                  <span>Tekshirish</span>
+                </button>
               </div>
               <div class="recipient-preview" id="stars-recipient-preview" hidden></div>
             </div>
@@ -222,11 +387,13 @@
             <div class="field-block">
               <div class="field-top">
                 <label for="stars-amount-input" class="field-label">Stars miqdori</label>
-                <span class="field-meta tabular" id="stars-limits-hint">Min: 50 ⭐ · Max: 1 000 000 ⭐</span>
+                <span class="field-meta tabular" id="stars-limits-hint">Min: 50 · Max: 1 000 000 Stars</span>
               </div>
 
               <div class="amount-stepper-row">
-                <button type="button" class="stepper-circle" id="btn-stars-minus" aria-label="Stars kamaytirish">−</button>
+                <button type="button" class="stepper-circle" id="btn-stars-minus" aria-label="Stars kamaytirish">
+                  <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><use href="#ico-minus"/></svg>
+                </button>
                 <div class="amount-display-wrap">
                   <input
                     id="stars-amount-input"
@@ -237,9 +404,13 @@
                     max="1000000"
                     value="100"
                   >
-                  <span class="amount-unit">⭐</span>
+                  <span class="amount-unit" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="20" height="20"><use href="#ico-star-fill"/></svg>
+                  </span>
                 </div>
-                <button type="button" class="stepper-circle" id="btn-stars-plus" aria-label="Stars ko‘paytirish">+</button>
+                <button type="button" class="stepper-circle" id="btn-stars-plus" aria-label="Stars ko‘paytirish">
+                  <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><use href="#ico-plus"/></svg>
+                </button>
               </div>
 
               <div id="stars-presets-block">
@@ -256,27 +427,27 @@
 
                 <div class="preset-grid" id="stars-presets" role="group" aria-label="Tezkor miqdorlar">
                   <button type="button" class="preset-tile" data-stars="50">
-                    <strong class="tabular">50 ⭐</strong>
+                    <strong class="tabular">50 <svg class="svg-ico" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><use href="#ico-star-fill"/></svg></strong>
                     <span class="tabular" data-preset-price="50">—</span>
                   </button>
                   <button type="button" class="preset-tile is-selected" data-stars="100">
-                    <strong class="tabular">100 ⭐</strong>
+                    <strong class="tabular">100 <svg class="svg-ico" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><use href="#ico-star-fill"/></svg></strong>
                     <span class="tabular" data-preset-price="100">—</span>
                   </button>
                   <button type="button" class="preset-tile" data-stars="250">
-                    <strong class="tabular">250 ⭐</strong>
+                    <strong class="tabular">250 <svg class="svg-ico" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><use href="#ico-star-fill"/></svg></strong>
                     <span class="tabular" data-preset-price="250">—</span>
                   </button>
                   <button type="button" class="preset-tile" data-stars="500">
-                    <strong class="tabular">500 ⭐</strong>
+                    <strong class="tabular">500 <svg class="svg-ico" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><use href="#ico-star-fill"/></svg></strong>
                     <span class="tabular" data-preset-price="500">—</span>
                   </button>
                   <button type="button" class="preset-tile" data-stars="1000">
-                    <strong class="tabular">1 000 ⭐</strong>
+                    <strong class="tabular">1 000 <svg class="svg-ico" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><use href="#ico-star-fill"/></svg></strong>
                     <span class="tabular" data-preset-price="1000">—</span>
                   </button>
                   <button type="button" class="preset-tile" data-stars="2500">
-                    <strong class="tabular">2 500 ⭐</strong>
+                    <strong class="tabular">2 500 <svg class="svg-ico" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><use href="#ico-star-fill"/></svg></strong>
                     <span class="tabular" data-preset-price="2500">—</span>
                   </button>
                 </div>
@@ -285,7 +456,7 @@
           </div>
 
           <!-- Right Checkout Summary -->
-          <aside class="glass-card checkout-summary-card">
+          <aside class="glass-card checkout-summary-card" data-aos="fade-up" data-aos-delay="110">
             <h2 class="card-heading">Buyurtma tafsiloti</h2>
 
             <dl class="summary-list">
@@ -299,10 +470,13 @@
               </div>
               <div class="summary-row">
                 <dt>Miqdor</dt>
-                <dd id="stars-summary-qty" class="tabular">100 ⭐</dd>
+                <dd class="tabular summary-val-with-ico">
+                  <span id="stars-summary-qty">100</span>
+                  <svg class="svg-ico" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><use href="#ico-star-fill"/></svg>
+                </dd>
               </div>
               <div class="summary-row">
-                <dt>1 ⭐ narxi</dt>
+                <dt>1 Stars narxi</dt>
                 <dd id="stars-summary-unit" class="tabular">190 so‘m</dd>
               </div>
             </dl>
@@ -316,31 +490,38 @@
 
             <button type="button" class="btn-obsidian btn-full" id="btn-buy-stars">
               <span>Stars yuborish</span>
-              <svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true">
-                <path d="M4.5 10h11m0 0-4-4m4 4-4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
+              <svg class="svg-ico svg-ico-arrow" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><use href="#ico-arrow-right"/></svg>
             </button>
 
-            <p class="checkout-footnote">To‘lov API balansidan avtomatik yechiladi va Stars darhol akkauntga tushadi.</p>
+            <p class="checkout-footnote">
+              <svg class="svg-ico" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><use href="#ico-shield"/></svg>
+              <span>To‘lov API balansidan avtomatik yechiladi va darhol tushadi.</span>
+            </p>
           </aside>
         </div>
       </section>
 
       <!-- SECTION 2: TELEGRAM PREMIUM -->
       <section class="view-section" id="view-premium" aria-labelledby="heading-premium" hidden>
-        <div class="section-intro">
+        <div class="section-intro" data-aos="fade-up">
           <div class="section-intro-copy">
-            <p class="kicker">Rasmiy obuna · 3, 6 yoki 12 oy</p>
+            <p class="kicker">
+              <svg class="svg-ico" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><use href="#ico-premium"/></svg>
+              <span>Rasmiy obuna · 3, 6 yoki 12 oy</span>
+            </p>
             <h1 id="heading-premium" class="section-title">Telegram Premium</h1>
             <p class="section-desc">O‘zingizga yoki yaqinlaringizga tezkor Telegram Premium sovg‘a qiling.</p>
           </div>
         </div>
 
         <div class="premium-layout">
-          <div class="glass-card premium-recipient-bar">
+          <div class="glass-card premium-recipient-bar" data-aos="fade-up" data-aos-delay="40">
             <div class="field-top">
               <label for="premium-username" class="field-label">Kimga yuboriladi? (@username)</label>
-              <button type="button" class="text-action-btn" id="btn-premium-self">O‘zimga</button>
+              <button type="button" class="text-action-btn" id="btn-premium-self">
+                <svg class="svg-ico" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><use href="#ico-user"/></svg>
+                <span>O‘zimga</span>
+              </button>
             </div>
             <div class="glass-input-wrap">
               <span class="input-prefix" aria-hidden="true">@</span>
@@ -353,30 +534,37 @@
                 autocapitalize="none"
                 spellcheck="false"
               >
-              <button type="button" class="input-verify-btn" id="btn-premium-lookup">Tekshirish</button>
+              <button type="button" class="input-verify-btn" id="btn-premium-lookup">
+                <svg class="svg-ico" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><use href="#ico-search"/></svg>
+                <span>Tekshirish</span>
+              </button>
             </div>
             <div class="recipient-preview" id="premium-recipient-preview" hidden></div>
           </div>
 
           <div class="premium-tiers-grid" id="premium-tiers-grid"></div>
 
-          <div class="glass-card premium-checkout-bar">
+          <div class="glass-card premium-checkout-bar" data-aos="fade-up" data-aos-delay="100">
             <div class="premium-selected-meta">
               <span class="meta-caption" id="premium-selected-label">Tanlangan tarif: 3 oylik Premium</span>
               <strong class="meta-price tabular" id="premium-selected-price">150 000 so‘m</strong>
             </div>
             <button type="button" class="btn-obsidian" id="btn-buy-premium">
               <span>Premium faollashtirish</span>
+              <svg class="svg-ico svg-ico-arrow" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><use href="#ico-arrow-right"/></svg>
             </button>
           </div>
         </div>
       </section>
 
-      <!-- SECTION 3: ODDIY GIFTLAR (REGULAR GIFTS) -->
+      <!-- SECTION 3: ODDIY GIFTLAR -->
       <section class="view-section" id="view-gifts" aria-labelledby="heading-gifts" hidden>
-        <div class="section-intro">
+        <div class="section-intro" data-aos="fade-up">
           <div class="section-intro-copy">
-            <p class="kicker">Jonli Telegram katalogi · Izoh &amp; anonim rejim</p>
+            <p class="kicker">
+              <svg class="svg-ico" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><use href="#ico-gift"/></svg>
+              <span>Jonli Telegram katalogi · Izoh &amp; anonim rejim</span>
+            </p>
             <h1 id="heading-gifts" class="section-title">Oddiy Giftlar</h1>
             <p class="section-desc">Profil bezagi va tabriklar uchun original Telegram sovg‘alari.</p>
           </div>
@@ -392,11 +580,14 @@
         <div class="catalog-grid gifts-grid" id="gifts-grid"></div>
       </section>
 
-      <!-- SECTION 4: NFT GIFT IJARA (RENTAL MARKETPLACE) -->
+      <!-- SECTION 4: NFT GIFT IJARA -->
       <section class="view-section" id="view-rent" aria-labelledby="heading-rent" hidden>
-        <div class="section-intro">
+        <div class="section-intro" data-aos="fade-up">
           <div class="section-intro-copy">
-            <p class="kicker">Collectible Gift ijara · TON blokcheyn</p>
+            <p class="kicker">
+              <svg class="svg-ico" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><use href="#ico-ton"/></svg>
+              <span>Collectible Gift ijara · TON blokcheyn</span>
+            </p>
             <h1 id="heading-rent" class="section-title">NFT Gift Ijara</h1>
             <p class="section-desc">Noyob Telegram kolleksiya giftlarini qulay kunlik narxda ijaraga oling va profilingizga qo‘ying.</p>
           </div>
@@ -415,10 +606,7 @@
 
           <div class="glass-card filter-toolbar">
             <div class="filter-search-wrap">
-              <svg class="search-ico" viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true">
-                <circle cx="9" cy="9" r="5.5" stroke="currentColor" stroke-width="1.7"/>
-                <path d="m13.5 13.5 3.5 3.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
-              </svg>
+              <svg class="search-ico" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><use href="#ico-search"/></svg>
               <input id="rent-search" class="toolbar-input" type="search" placeholder="Gift nomi yoki raqami (#1234)...">
             </div>
 
@@ -457,7 +645,10 @@
               <p class="card-sub">Ijaraga olingan NFT Gift’ni Fragment’ga kirmasdan to‘g‘ridan-to‘g‘ri Telegram profilingizda aks ettiring.</p>
             </div>
             <div class="tg-connect-actions" id="tg-connect-actions">
-              <button type="button" class="btn-obsidian" id="btn-tg-connect">Telegram ulash</button>
+              <button type="button" class="btn-obsidian" id="btn-tg-connect">
+                <svg class="svg-ico" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><use href="#ico-link"/></svg>
+                <span>Telegram ulash</span>
+              </button>
             </div>
           </div>
 
@@ -465,11 +656,14 @@
         </div>
       </section>
 
-      <!-- SECTION 5: NFT GIFT SOTUV (PERMANENT SALES) -->
+      <!-- SECTION 5: NFT GIFT SOTUV -->
       <section class="view-section" id="view-nft" aria-labelledby="heading-nft" hidden>
-        <div class="section-intro">
+        <div class="section-intro" data-aos="fade-up">
           <div class="section-intro-copy">
-            <p class="kicker">Doimiy egalik · 125+ NFT kolleksiya</p>
+            <p class="kicker">
+              <svg class="svg-ico" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><use href="#ico-nft"/></svg>
+              <span>Doimiy egalik · 125+ NFT kolleksiya</span>
+            </p>
             <h1 id="heading-nft" class="section-title">NFT Gift Sotuv</h1>
             <p class="section-desc">Collectible Telegram NFT giftlarni to‘liq egalik huquqi bilan hamyonga yoki profilga sotib oling.</p>
           </div>
@@ -494,10 +688,7 @@
 
           <div class="glass-card filter-toolbar">
             <div class="filter-search-wrap">
-              <svg class="search-ico" viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true">
-                <circle cx="9" cy="9" r="5.5" stroke="currentColor" stroke-width="1.7"/>
-                <path d="m13.5 13.5 3.5 3.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
-              </svg>
+              <svg class="search-ico" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><use href="#ico-search"/></svg>
               <input id="nft-search" class="toolbar-input" type="search" placeholder="Kolleksiya yoki gift nomi...">
             </div>
 
@@ -522,10 +713,7 @@
         <div id="nft-collections-pane" hidden>
           <div class="glass-card filter-toolbar">
             <div class="filter-search-wrap">
-              <svg class="search-ico" viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true">
-                <circle cx="9" cy="9" r="5.5" stroke="currentColor" stroke-width="1.7"/>
-                <path d="m13.5 13.5 3.5 3.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
-              </svg>
+              <svg class="search-ico" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><use href="#ico-search"/></svg>
               <input id="nft-col-search" class="toolbar-input" type="search" placeholder="125+ kolleksiya ichidan qidirish...">
             </div>
             <div class="filter-selects">
@@ -546,18 +734,24 @@
 
       <!-- SECTION 6: KABINET & BUYURTMALAR -->
       <section class="view-section" id="view-orders" aria-labelledby="heading-orders" hidden>
-        <div class="section-intro">
+        <div class="section-intro" data-aos="fade-up">
           <div class="section-intro-copy">
-            <p class="kicker">Hisob · API balans &amp; buyurtmalar</p>
+            <p class="kicker">
+              <svg class="svg-ico" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><use href="#ico-user"/></svg>
+              <span>Hisob · API balans &amp; buyurtmalar</span>
+            </p>
             <h1 id="heading-orders" class="section-title">Kabinet va Buyurtmalar</h1>
             <p class="section-desc">Barcha Stars, Premium, Gift va NFT xaridlaringiz tarixi bir joyda.</p>
           </div>
-          <button type="button" class="btn-glass" id="btn-refresh-orders">Yangilash</button>
+          <button type="button" class="btn-glass" id="btn-refresh-orders">
+            <svg class="svg-ico" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><use href="#ico-refresh"/></svg>
+            <span>Yangilash</span>
+          </button>
         </div>
 
         <div class="cabinet-grid">
           <div class="cabinet-side">
-            <div class="glass-card profile-wallet-card">
+            <div class="glass-card profile-wallet-card" data-aos="fade-up" data-aos-delay="40">
               <div class="profile-row">
                 <div class="profile-avatar" id="profile-avatar">F</div>
                 <div class="profile-identity">
@@ -573,7 +767,10 @@
                 </div>
                 <div class="wallet-metric">
                   <span>Stars imkoniyati</span>
-                  <strong class="tabular" id="cabinet-stars-afford">— ⭐</strong>
+                  <strong class="tabular metric-inline">
+                    <span id="cabinet-stars-afford">—</span>
+                    <svg class="svg-ico" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><use href="#ico-star-fill"/></svg>
+                  </strong>
                 </div>
                 <div class="wallet-metric">
                   <span>Faol ijaralar</span>
@@ -582,29 +779,37 @@
               </div>
             </div>
 
-            <button type="button" class="glass-card design-entry-card" data-nav="design">
-              <div class="design-entry-copy" style="text-align:left;">
-                <strong>Webapp Dizayni va Sozlamalar</strong>
-                <span id="cabinet-design-summary">Creamy Liquid · Kungi rejim</span>
+            <button type="button" class="glass-card design-entry-card" data-nav="design" data-aos="fade-up" data-aos-delay="80">
+              <div class="design-entry-left">
+                <span class="entry-icon-badge" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="18" height="18"><use href="#ico-palette"/></svg>
+                </span>
+                <div class="design-entry-copy">
+                  <strong>Webapp Dizayni va Sozlamalar</strong>
+                  <span id="cabinet-design-summary">Qaymoq Stone · Kungi rejim</span>
+                </div>
               </div>
-              <svg viewBox="0 0 20 20" width="20" height="20" fill="none" aria-hidden="true">
-                <path d="M7.5 4.5 13 10l-5.5 5.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><use href="#ico-chevron-right"/></svg>
             </button>
 
-            <div class="glass-card bot-connect-card" id="cabinet-bot-card">
+            <div class="glass-card bot-connect-card" id="cabinet-bot-card" data-aos="fade-up" data-aos-delay="120">
               <div class="bot-connect-head">
-                <div class="design-entry-copy">
-                  <strong id="bot-card-title">Telegram Bot</strong>
-                  <span id="bot-card-subtitle">Holat tekshirilmoqda...</span>
+                <div class="design-entry-left">
+                  <span class="entry-icon-badge" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="18" height="18"><use href="#ico-bot"/></svg>
+                  </span>
+                  <div class="design-entry-copy">
+                    <strong id="bot-card-title">Telegram Bot</strong>
+                    <span id="bot-card-subtitle">Holat tekshirilmoqda...</span>
+                  </div>
                 </div>
-                <span class="field-meta" id="bot-card-badge">—</span>
+                <span class="status-pill" id="bot-card-badge">—</span>
               </div>
               <div class="bot-connect-actions" id="bot-card-actions" hidden></div>
             </div>
           </div>
 
-          <div class="glass-card orders-panel">
+          <div class="glass-card orders-panel" data-aos="fade-up" data-aos-delay="100">
             <div class="orders-panel-header">
               <h2 class="card-heading">So‘nggi buyurtmalar</h2>
               <span class="field-meta tabular" id="orders-total-count">0 ta</span>
@@ -616,19 +821,25 @@
 
       <!-- SECTION 7: WEBAPP DIZAYNI (CUSTOMIZATION STUDIO) -->
       <section class="view-section" id="view-design" aria-labelledby="heading-design" hidden>
-        <div class="section-intro">
+        <div class="section-intro" data-aos="fade-up">
           <div class="section-intro-copy">
-            <p class="kicker">Shaxsiylashtirish · Kun va Tun</p>
+            <p class="kicker">
+              <svg class="svg-ico" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><use href="#ico-sliders"/></svg>
+              <span>Shaxsiylashtirish · Kun va Tun</span>
+            </p>
             <h1 id="heading-design" class="section-title">Webapp Dizayni</h1>
-            <p class="section-desc">Kungi yoki tungi rejim, rang mavzusi, shisha effekti, navigatsiya va funksiyalarni o‘zingizga moslang.</p>
+            <p class="section-desc">Kungi yoki tungi rejim, rang palitrasi, shrift, navigatsiya va bo‘limlarni o‘zingizga moslang.</p>
           </div>
-          <button type="button" class="btn-glass" id="btn-reset-design">Standartga qaytarish</button>
+          <button type="button" class="btn-glass" id="btn-reset-design">
+            <svg class="svg-ico" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><use href="#ico-refresh"/></svg>
+            <span>Standartga qaytarish</span>
+          </button>
         </div>
 
-        <div class="glass-card design-preview-banner">
+        <div class="glass-card design-preview-banner" data-aos="fade-up" data-aos-delay="40">
           <div class="design-preview-info">
-            <strong id="design-live-summary">Creamy Liquid · Kungi rejim</strong>
-            <span id="design-live-sub">Liquid Glass · Suzuvchi navbar · Barcha bo‘limlar faol</span>
+            <strong id="design-live-summary">Qaymoq Stone · Kungi rejim</strong>
+            <span id="design-live-sub">Tactile Card · Suzuvchi navbar · 5/5 bo‘lim faol</span>
           </div>
           <button type="button" class="btn-obsidian" id="btn-studio-toggle-scheme">
             <span id="btn-studio-scheme-label">Tungi rejimga o‘tish</span>
@@ -637,11 +848,11 @@
 
         <div class="design-studio-grid">
           <!-- CARD 1: DAY/NIGHT & PRESET THEMES -->
-          <div class="glass-card">
+          <div class="glass-card" data-aos="fade-up" data-aos-delay="60">
             <div class="design-card-head">
               <div>
                 <h2 class="card-heading">Rejim va Rang Mavzusi</h2>
-                <p class="card-sub">Kun, tun va tayyor premium palitralarni tanlang.</p>
+                <p class="card-sub">Kun, tun va tayyor palitralarni tanlang.</p>
               </div>
             </div>
 
@@ -659,73 +870,73 @@
               <span class="field-label">Dizayn mavzulari (6 xil)</span>
               <div class="theme-preset-grid" id="studio-theme-grid">
                 <button type="button" class="theme-preset-card is-selected" data-theme-id="creamy">
-                  <div class="theme-swatch-preview" style="background:linear-gradient(135deg,#FAF6F0,#EAD8BE);">
-                    <div class="theme-swatch-mini-card" style="background:rgba(255,253,249,0.78);">
-                      <span class="theme-swatch-dot" style="background:#1C1917;"></span>
+                  <div class="theme-swatch-preview" style="background:linear-gradient(135deg,#F5F4F0,#E6DFD2);">
+                    <div class="theme-swatch-mini-card" style="background:#FFFFFF;">
+                      <span class="theme-swatch-dot" style="background:#141416;"></span>
                       <span class="theme-swatch-dot" style="background:#D97706;"></span>
                     </div>
                   </div>
                   <div class="theme-preset-meta">
-                    <strong>Creamy Liquid</strong>
-                    <span>Qaymoq &amp; espresso</span>
+                    <strong>Qaymoq Stone</strong>
+                    <span>Issiq tosh &amp; grafit</span>
                   </div>
                 </button>
 
                 <button type="button" class="theme-preset-card" data-theme-id="ios_frost">
-                  <div class="theme-swatch-preview" style="background:linear-gradient(135deg,#F2F5FA,#CFE2FF);">
-                    <div class="theme-swatch-mini-card" style="background:rgba(255,255,255,0.82);">
-                      <span class="theme-swatch-dot" style="background:#007AFF;"></span>
+                  <div class="theme-swatch-preview" style="background:linear-gradient(135deg,#F4F6FA,#DCE6F7);">
+                    <div class="theme-swatch-mini-card" style="background:#FFFFFF;">
+                      <span class="theme-swatch-dot" style="background:#0066FF;"></span>
                       <span class="theme-swatch-dot" style="background:#0F172A;"></span>
                     </div>
                   </div>
                   <div class="theme-preset-meta">
-                    <strong>iOS Frost</strong>
-                    <span>Sof muz &amp; Apple ko‘k</span>
+                    <strong>Nordic Slate</strong>
+                    <span>Muz oq &amp; kobalt</span>
                   </div>
                 </button>
 
                 <button type="button" class="theme-preset-card" data-theme-id="emerald_jade">
-                  <div class="theme-swatch-preview" style="background:linear-gradient(135deg,#F1F7F4,#BFEAD4);">
-                    <div class="theme-swatch-mini-card" style="background:rgba(252,255,253,0.8);">
+                  <div class="theme-swatch-preview" style="background:linear-gradient(135deg,#F2F6F4,#D2E8DD);">
+                    <div class="theme-swatch-mini-card" style="background:#FFFFFF;">
                       <span class="theme-swatch-dot" style="background:#0F766E;"></span>
                       <span class="theme-swatch-dot" style="background:#10B981;"></span>
                     </div>
                   </div>
                   <div class="theme-preset-meta">
-                    <strong>Zumrad Jade</strong>
-                    <span>Tabiiy yashil shisha</span>
+                    <strong>Zumrad Mint</strong>
+                    <span>Tabiiy yashil ohang</span>
                   </div>
                 </button>
 
                 <button type="button" class="theme-preset-card" data-theme-id="ocean_cobalt">
-                  <div class="theme-swatch-preview" style="background:linear-gradient(135deg,#EEF5FB,#B8E0FC);">
-                    <div class="theme-swatch-mini-card" style="background:rgba(251,254,255,0.82);">
+                  <div class="theme-swatch-preview" style="background:linear-gradient(135deg,#F0F5FA,#D0E4F7);">
+                    <div class="theme-swatch-mini-card" style="background:#FFFFFF;">
                       <span class="theme-swatch-dot" style="background:#0284C7;"></span>
-                      <span class="theme-swatch-dot" style="background:#38BDF8;"></span>
+                      <span class="theme-swatch-dot" style="background:#0EA5E9;"></span>
                     </div>
                   </div>
                   <div class="theme-preset-meta">
-                    <strong>Okean Shisha</strong>
-                    <span>Moviy kristall</span>
+                    <strong>Okean Ko‘k</strong>
+                    <span>Toza dengiz rangi</span>
                   </div>
                 </button>
 
                 <button type="button" class="theme-preset-card" data-theme-id="rose_velvet">
-                  <div class="theme-swatch-preview" style="background:linear-gradient(135deg,#FBF3F5,#FBC8D4);">
-                    <div class="theme-swatch-mini-card" style="background:rgba(255,251,252,0.82);">
+                  <div class="theme-swatch-preview" style="background:linear-gradient(135deg,#FAF3F4,#F2D5DC);">
+                    <div class="theme-swatch-mini-card" style="background:#FFFFFF;">
                       <span class="theme-swatch-dot" style="background:#BE123C;"></span>
-                      <span class="theme-swatch-dot" style="background:#FB7185;"></span>
+                      <span class="theme-swatch-dot" style="background:#E11D48;"></span>
                     </div>
                   </div>
                   <div class="theme-preset-meta">
-                    <strong>Atirgul Pearl</strong>
-                    <span>Marjon &amp; silk</span>
+                    <strong>Marjon Silk</strong>
+                    <span>Mayin atirgul ohangi</span>
                   </div>
                 </button>
 
                 <button type="button" class="theme-preset-card" data-theme-id="monochrome">
-                  <div class="theme-swatch-preview" style="background:linear-gradient(135deg,#FFFFFF,#D4D4D8);">
-                    <div class="theme-swatch-mini-card" style="background:rgba(255,255,255,0.86);">
+                  <div class="theme-swatch-preview" style="background:linear-gradient(135deg,#F5F5F6,#DCDCE0);">
+                    <div class="theme-swatch-mini-card" style="background:#FFFFFF;">
                       <span class="theme-swatch-dot" style="background:#09090B;"></span>
                       <span class="theme-swatch-dot" style="background:#71717A;"></span>
                     </div>
@@ -741,56 +952,56 @@
             <div class="studio-group">
               <span class="field-label">Tugma va aksent rangi</span>
               <div class="accent-swatch-row" id="studio-accent-row">
-                <button type="button" class="accent-dot-btn is-selected" data-accent-id="auto" style="background:conic-gradient(#1C1917,#D97706,#007AFF,#10B981,#E11D48,#7C3AED);" aria-label="Mavzu bo‘yicha avto aksent" title="Avto">
-                  <svg viewBox="0 0 16 16" width="16" height="16" fill="none"><path d="M3.5 8.5 6.5 11.5 12.5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <button type="button" class="accent-dot-btn is-selected" data-accent-id="auto" style="background:conic-gradient(#141416,#D97706,#0066FF,#0F766E,#BE123C,#6D28D9);" aria-label="Mavzu bo‘yicha avto aksent" title="Avto">
+                  <svg viewBox="0 0 24 24" width="14" height="14"><use href="#ico-check"/></svg>
                 </button>
-                <button type="button" class="accent-dot-btn" data-accent-id="obsidian" style="background:#1C1917;" aria-label="Obsidian aksent" title="Obsidian">
-                  <svg viewBox="0 0 16 16" width="16" height="16" fill="none"><path d="M3.5 8.5 6.5 11.5 12.5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <button type="button" class="accent-dot-btn" data-accent-id="obsidian" style="background:#141416;" aria-label="Obsidian aksent" title="Obsidian">
+                  <svg viewBox="0 0 24 24" width="14" height="14"><use href="#ico-check"/></svg>
                 </button>
                 <button type="button" class="accent-dot-btn" data-accent-id="amber" style="background:#D97706;" aria-label="Kehribar aksent" title="Kehribar">
-                  <svg viewBox="0 0 16 16" width="16" height="16" fill="none"><path d="M3.5 8.5 6.5 11.5 12.5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  <svg viewBox="0 0 24 24" width="14" height="14"><use href="#ico-check"/></svg>
                 </button>
-                <button type="button" class="accent-dot-btn" data-accent-id="blue" style="background:#007AFF;" aria-label="Ko‘k aksent" title="iOS Ko‘k">
-                  <svg viewBox="0 0 16 16" width="16" height="16" fill="none"><path d="M3.5 8.5 6.5 11.5 12.5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <button type="button" class="accent-dot-btn" data-accent-id="blue" style="background:#0066FF;" aria-label="Ko‘k aksent" title="Kobalt">
+                  <svg viewBox="0 0 24 24" width="14" height="14"><use href="#ico-check"/></svg>
                 </button>
                 <button type="button" class="accent-dot-btn" data-accent-id="emerald" style="background:#0F766E;" aria-label="Zumrad aksent" title="Zumrad">
-                  <svg viewBox="0 0 16 16" width="16" height="16" fill="none"><path d="M3.5 8.5 6.5 11.5 12.5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  <svg viewBox="0 0 24 24" width="14" height="14"><use href="#ico-check"/></svg>
                 </button>
-                <button type="button" class="accent-dot-btn" data-accent-id="rose" style="background:#E11D48;" aria-label="Atirgul aksent" title="Atirgul">
-                  <svg viewBox="0 0 16 16" width="16" height="16" fill="none"><path d="M3.5 8.5 6.5 11.5 12.5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <button type="button" class="accent-dot-btn" data-accent-id="rose" style="background:#BE123C;" aria-label="Atirgul aksent" title="Atirgul">
+                  <svg viewBox="0 0 24 24" width="14" height="14"><use href="#ico-check"/></svg>
                 </button>
-                <button type="button" class="accent-dot-btn" data-accent-id="violet" style="background:#7C3AED;" aria-label="Binafsha aksent" title="Binafsha">
-                  <svg viewBox="0 0 16 16" width="16" height="16" fill="none"><path d="M3.5 8.5 6.5 11.5 12.5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <button type="button" class="accent-dot-btn" data-accent-id="violet" style="background:#6D28D9;" aria-label="Binafsha aksent" title="Binafsha">
+                  <svg viewBox="0 0 24 24" width="14" height="14"><use href="#ico-check"/></svg>
                 </button>
               </div>
             </div>
           </div>
 
-          <!-- CARD 2: GLASS MATERIAL & GEOMETRY -->
-          <div class="glass-card">
+          <!-- CARD 2: SURFACE, FONT & GEOMETRY -->
+          <div class="glass-card" data-aos="fade-up" data-aos-delay="100">
             <div class="design-card-head">
               <div>
-                <h2 class="card-heading">Shisha, Shrift va Geometriya</h2>
-                <p class="card-sub">Optik qatlam, burchaklar va matn uslubini boshqaring.</p>
+                <h2 class="card-heading">Yuzalar, Shrift va Geometriya</h2>
+                <p class="card-sub">Kartochka uslubi, burchaklar va shriftni boshqaring.</p>
               </div>
             </div>
 
             <div class="studio-group">
-              <span class="field-label">Shisha materiali</span>
+              <span class="field-label">Kartochka uslubi</span>
               <div class="segmented-control glass-pill-track is-full cols-3" id="studio-glass-tabs">
                 <span class="seg-glider" aria-hidden="true"></span>
-                <button type="button" class="seg-btn is-active" data-glass-style="liquid">Liquid Glass</button>
-                <button type="button" class="seg-btn" data-glass-style="matte">Matte Frost</button>
-                <button type="button" class="seg-btn" data-glass-style="solid">Minimal</button>
+                <button type="button" class="seg-btn is-active" data-glass-style="solid">Tactile</button>
+                <button type="button" class="seg-btn" data-glass-style="matte">Frost</button>
+                <button type="button" class="seg-btn" data-glass-style="liquid">Glass</button>
               </div>
             </div>
 
             <div class="studio-group">
               <div class="field-top">
-                <label for="studio-blur-slider" class="field-label">Shisha xiraligi (Blur)</label>
-                <span class="field-meta tabular" id="studio-blur-val">32 px</span>
+                <label for="studio-blur-slider" class="field-label">Panel xiraligi (Blur)</label>
+                <span class="field-meta tabular" id="studio-blur-val">18 px</span>
               </div>
-              <input id="studio-blur-slider" class="ios-slider" type="range" min="8" max="44" step="2" value="32">
+              <input id="studio-blur-slider" class="ios-slider" type="range" min="8" max="44" step="2" value="24">
             </div>
 
             <div class="studio-group">
@@ -798,7 +1009,7 @@
               <div class="segmented-control glass-pill-track is-full cols-3" id="studio-radius-tabs">
                 <span class="seg-glider" aria-hidden="true"></span>
                 <button type="button" class="seg-btn" data-radius-style="sharp">Ixcham</button>
-                <button type="button" class="seg-btn is-active" data-radius-style="standard">iOS</button>
+                <button type="button" class="seg-btn is-active" data-radius-style="standard">Standart</button>
                 <button type="button" class="seg-btn" data-radius-style="soft">Yumshoq</button>
               </div>
             </div>
@@ -807,9 +1018,9 @@
               <span class="field-label">Shrift va o‘lcham</span>
               <div class="segmented-control glass-pill-track is-full cols-3" id="studio-font-tabs">
                 <span class="seg-glider" aria-hidden="true"></span>
-                <button type="button" class="seg-btn is-active" data-font-style="jakarta">Jakarta</button>
-                <button type="button" class="seg-btn" data-font-style="system">Apple SF</button>
-                <button type="button" class="seg-btn" data-font-style="mono">Mono</button>
+                <button type="button" class="seg-btn is-active" data-font-style="onest">Onest</button>
+                <button type="button" class="seg-btn" data-font-style="manrope">Manrope</button>
+                <button type="button" class="seg-btn" data-font-style="mono">IBM Mono</button>
               </div>
               <div class="segmented-control glass-pill-track is-full cols-3" id="studio-density-tabs" style="margin-top:4px;">
                 <span class="seg-glider" aria-hidden="true"></span>
@@ -823,7 +1034,7 @@
               <div class="studio-switches-stack">
                 <label class="switch-row">
                   <div class="switch-row-copy">
-                    <strong>Figma 3D shisha obyektlar</strong>
+                    <strong>3D shisha obyektlar</strong>
                     <span>Fonda suzuvchi optik shisha shakllarni ko‘rsatish</span>
                   </div>
                   <input id="tog-glass-objects" class="ios-switch" type="checkbox" checked>
@@ -832,7 +1043,7 @@
                 <label class="switch-row">
                   <div class="switch-row-copy">
                     <strong>Sokin animatsiya rejimi</strong>
-                    <span>Prujinali glider va effektlarni yengillashtirish</span>
+                    <span>O‘tishlar va glider harakatini yengillashtirish</span>
                   </div>
                   <input id="tog-reduced-motion" class="ios-switch" type="checkbox">
                 </label>
@@ -841,7 +1052,7 @@
           </div>
 
           <!-- CARD 3: NAVIGATION & LAYOUT -->
-          <div class="glass-card">
+          <div class="glass-card" data-aos="fade-up" data-aos-delay="140">
             <div class="design-card-head">
               <div>
                 <h2 class="card-heading">Navigatsiya va Ko‘rinish</h2>
@@ -884,7 +1095,7 @@
           </div>
 
           <!-- CARD 4: FEATURES & MODULES CUSTOMIZATION -->
-          <div class="glass-card">
+          <div class="glass-card" data-aos="fade-up" data-aos-delay="180">
             <div class="design-card-head">
               <div>
                 <h2 class="card-heading">Funksiyalar va Bo‘limlar</h2>
@@ -951,7 +1162,7 @@
                 <label class="switch-row">
                   <div class="switch-row-copy">
                     <strong>Stars tezkor tugma va slayderi</strong>
-                    <span>50–2500 ⭐ tezkor tanlov plitalarini ko‘rsatish</span>
+                    <span>50–2500 Stars tezkor tanlov plitalarini ko‘rsatish</span>
                   </div>
                   <input id="tog-stars-presets" class="ios-switch" type="checkbox" checked>
                 </label>
@@ -978,56 +1189,40 @@
       </section>
     </main>
 
-    <!-- Mobile Floating Liquid Glass Bottom Dock -->
+    <!-- Mobile Floating Bottom Dock -->
     <nav class="mobile-dock" id="mobile-dock" aria-label="Mobil navigatsiya">
       <span class="dock-glider" id="mobile-dock-glider" aria-hidden="true"></span>
       <button type="button" class="dock-btn is-active" data-nav="stars">
-        <svg viewBox="0 0 24 24" width="21" height="21" fill="none" aria-hidden="true">
-          <path d="M12 3.2l2.6 5.8 6.3.7-4.7 4.2 1.3 6.2L12 16.9l-5.5 3.2 1.3-6.2-4.7-4.2 6.3-.7L12 3.2Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
-        </svg>
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><use href="#ico-star"/></svg>
         <span>Stars</span>
       </button>
       <button type="button" class="dock-btn" data-nav="premium">
-        <svg viewBox="0 0 24 24" width="21" height="21" fill="none" aria-hidden="true">
-          <path d="M4.5 9.2 9 4.5h6l4.5 4.7L12 19.8 4.5 9.2Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
-          <path d="M4.5 9.2h15" stroke="currentColor" stroke-width="1.6"/>
-        </svg>
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><use href="#ico-premium"/></svg>
         <span>Premium</span>
       </button>
       <button type="button" class="dock-btn" data-nav="gifts">
-        <svg viewBox="0 0 24 24" width="21" height="21" fill="none" aria-hidden="true">
-          <rect x="4" y="8.5" width="16" height="4" rx="1.2" stroke="currentColor" stroke-width="1.8"/>
-          <path d="M5.5 12.5v6.8a1.2 1.2 0 0 0 1.2 1.2h10.6a1.2 1.2 0 0 0 1.2-1.2v-6.8M12 8.5v12M12 8.5c-1.8 0-3.5-1.1-3.5-2.6 0-1.2 1.1-2 2.2-1.7 1 .3 1.3 1.8 1.3 4.3Zm0 0c1.8 0 3.5-1.1 3.5-2.6 0-1.2-1.1-2-2.2-1.7-1 .3-1.3 1.8-1.3 4.3Z" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
-        </svg>
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><use href="#ico-gift"/></svg>
         <span>Giftlar</span>
       </button>
       <button type="button" class="dock-btn" data-nav="rent" id="dock-nft-btn">
-        <svg viewBox="0 0 24 24" width="21" height="21" fill="none" aria-hidden="true">
-          <path d="M12 3.5 19.5 7.8v8.4L12 20.5l-7.5-4.3V7.8L12 3.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
-          <path d="M12 12l7.5-4.2M12 12v8.5M12 12 4.5 7.8" stroke="currentColor" stroke-width="1.6"/>
-        </svg>
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><use href="#ico-nft"/></svg>
         <span>NFT</span>
       </button>
       <button type="button" class="dock-btn" data-nav="orders">
-        <svg viewBox="0 0 24 24" width="21" height="21" fill="none" aria-hidden="true">
-          <circle cx="12" cy="8.3" r="3.4" stroke="currentColor" stroke-width="1.8"/>
-          <path d="M5.5 19.5c.8-3.2 3.3-4.8 6.5-4.8s5.7 1.6 6.5 4.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-        </svg>
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><use href="#ico-user"/></svg>
         <span>Kabinet</span>
       </button>
     </nav>
   </div>
 
-  <!-- Native Liquid Glass Sheet Dialog -->
+  <!-- Native Sheet Dialog -->
   <dialog class="glass-sheet" id="action-sheet" aria-modal="true">
     <div class="sheet-shell">
       <div class="sheet-handle" aria-hidden="true"></div>
       <div class="sheet-header">
         <h2 class="sheet-title" id="sheet-title">Xarid</h2>
         <button type="button" class="sheet-close" id="btn-sheet-close" aria-label="Yopish">
-          <svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true">
-            <path d="M5.5 5.5l9 9m0-9l-9 9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-          </svg>
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><use href="#ico-close"/></svg>
         </button>
       </div>
       <div class="sheet-body" id="sheet-body"></div>
@@ -1036,6 +1231,6 @@
 
   <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
 
-  <script src="/static/app.js?v=20261209-bot-scrollbar"></script>
+  <script src="/static/app.js?v=20261211-loader-v5"></script>
 </body>
 </html>

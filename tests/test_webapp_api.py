@@ -229,6 +229,17 @@ class WebAppApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(page.status, 200)
         html_body = await page.text()
         self.assertIn("FStars", html_body)
+        self.assertIn("icon-sprite", html_body)
+        self.assertIn("Onest", html_body)
+
+        v2_boot = await self.client.get("/api/v2/bootstrap?tz=Asia/Tashkent", headers=self._headers())
+        self.assertEqual(v2_boot.status, 200)
+        v2_json = await v2_boot.json()
+        self.assertTrue(v2_json["ok"])
+        self.assertIsInstance(v2_json["pricing"], dict)
+        self.assertGreater(v2_json["pricing"]["stars"]["unit_uzs"], 0)
+        self.assertTrue(v2_json["bot"]["connected"])
+        self.assertEqual(v2_json["bot"]["bot_username"], "fstars_uz_bot")
 
         unauth = await self.client.get("/api/bootstrap")
         self.assertEqual(unauth.status, 401)

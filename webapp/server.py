@@ -75,6 +75,23 @@ logger = logging.getLogger(__name__)
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 MAX_RECEIPT_BYTES = 8 * 1024 * 1024  # 8 MB
 
+APP_CONFIG = web.AppKey("config", Config)
+APP_DB = web.AppKey("db", DatabaseManager)
+APP_USER_REPO = web.AppKey("user_repo", UserRepository)
+APP_PRODUCT_REPO = web.AppKey("product_repo", ProductRepository)
+APP_ORDER_REPO = web.AppKey("order_repo", OrderRepository)
+APP_AUDIT_REPO = web.AppKey("audit_repo", AuditRepository)
+APP_TEXT_SERVICE = web.AppKey("text_service", TextService)
+APP_GIFTER_SERVICE = web.AppKey("gifter_service", GifterService)
+APP_BOT = web.AppKey("bot", Bot)
+APP_ORDER_SERVICE = web.AppKey("order_service", OrderService)
+APP_REFERRAL_SERVICE = web.AppKey("referral_service", ReferralService)
+APP_TON_SERVICE = web.AppKey("ton_service", TonService)
+APP_APILARIM_SERVICE = web.AppKey("apilarim_service", ApilarimService)
+APP_STARTED_AT = web.AppKey("started_at", float)
+APP_BOT_STATE = web.AppKey("bot_state", dict)
+APP_WRITE_LIMITER = web.AppKey("write_limiter", RateLimiter)
+
 ORDER_STATUS_LABELS: dict[str, str] = {
     "pending": "To‘lov kutilmoqda",
     "processing": "Jarayonda",
@@ -119,16 +136,18 @@ def _admin_ids(config: Config) -> tuple[int, ...]:
 
 
 async def _get_bot_username(app: web.Application) -> str:
-    cached = app.get("bot_username")
-    if cached is not None:
+    bot_state: dict[str, Any] = app[APP_BOT_STATE]
+    cached = bot_state.get("username")
+    if cached:
         return str(cached)
-    bot: Bot = app["bot"]
+    bot: Bot = app[APP_BOT]
     try:
         me = await bot.get_me()
-        username = me.username or ""
+        username = (me.username or "").strip()
     except Exception:
         username = ""
-    app["bot_username"] = username
+    if username:
+        bot_state["username"] = username
     return username
 
 
@@ -142,12 +161,12 @@ def _authenticate(request: web.Request) -> TelegramAuthUser:
         dev_user = get_dev_fallback_user(request.remote)
         if dev_user is not None:
             return dev_user
-    config: Config = request.app["config"]
+    config: Config = request.app[APP_CONFIG]
     return verify_telegram_init_data(init_data, config.bot_token)
 
 
 def _enforce_rate_limit(
-    request: web.Request, user_id: int, scope: str, limiter_key: str = "write_limiter"
+    request: web.Request, user_id: int, scope: str, limiter_key: web.AppKey[RateLimiter] = APP_WRITE_LIMITER
 ) -> None:
     limiter: RateLimiter = request.app[limiter_key]
     if not limiter.check(f"{scope}:{user_id}"):
@@ -173,13 +192,13 @@ async def _fulfill_paid_order(
     order: dict[str, Any],
     method_label: str,
 ) -> dict[str, Any]:
-    bot: Bot = app["bot"]
-    config: Config = app["config"]
-    order_repo: OrderRepository = app["order_repo"]
-    user_repo: UserRepository = app["user_repo"]
-    order_service: OrderService = app["order_service"]
-    referral_service: ReferralService = app["referral_service"]
-    text_service: TextService = app["text_service"]
+    bot: Bot = app[APP_BOT]
+    config: Config = app[APP_CONFIG]
+    order_repo: OrderRepository = app[APP_ORDER_REPO]
+    user_repo: UserRepository = app[APP_USER_REPO]
+    order_service: OrderService = app[APP_ORDER_SERVICE]
+    referral_service: ReferralService = app[APP_REFERRAL_SERVICE]
+    text_service: TextService = app[APP_TEXT_SERVICE]
 
     order_uid = str(order["order_uid"])
     order_type = str(order["order_type"])
@@ -309,11 +328,11 @@ async def handle_index(request: web.Request) -> web.StreamResponse:
 
 
 async def handle_health(request: web.Request) -> web.Response:
-    db: DatabaseManager = request.app["db"]
+    db: DatabaseManager = request.app[APP_DB]
     conn = db.get_connection()
     await conn.execute("SELECT 1")
     theme = resolve_timezone_theme(request.query.get("tz"))
-    started_at = float(request.app["started_at"])
+    started_at = float(request.app[APP_STARTED_AT])
     return web.json_response(
         {
             "ok": True,
@@ -328,10 +347,10 @@ async def handle_health(request: web.Request) -> web.Response:
 
 async def handle_bootstrap(request: web.Request) -> web.Response:
     auth_user = _authenticate(request)
-    user_repo: UserRepository = request.app["user_repo"]
-    order_repo: OrderRepository = request.app["order_repo"]
-    text_service: TextService = request.app["text_service"]
-    config: Config = request.app["config"]
+    user_repo: UserRepository = request.app[APP_USER_REPO]
+    order_repo: OrderRepository = request.app[APP_ORDER_REPO]
+    text_service: TextService = request.app[APP_TEXT_SERVICE]
+    config: Config = request.app[APP_CONFIG]
 
     (user, _), pending_orders, bot_username = await asyncio.gather(
         user_repo.get_or_create(
@@ -399,8 +418,8 @@ async def handle_bootstrap(request: web.Request) -> web.Response:
 
 async def handle_catalog(request: web.Request) -> web.Response:
     _authenticate(request)
-    product_repo: ProductRepository = request.app["product_repo"]
-    text_service: TextService = request.app["text_service"]
+    product_repo: ProductRepository = request.app[APP_PRODUCT_REPO]
+    text_service: TextService = request.app[APP_TEXT_SERVICE]
 
     stars_rate = text_service.get_int_setting("stars_uzs_rate", 250)
     ton_rate = text_service.get_int_setting("ton_uzs_rate", 35000)
@@ -445,8 +464,8 @@ async def handle_catalog(request: web.Request) -> web.Response:
 
 async def handle_list_orders(request: web.Request) -> web.Response:
     auth_user = _authenticate(request)
-    order_repo: OrderRepository = request.app["order_repo"]
-    text_service: TextService = request.app["text_service"]
+    order_repo: OrderRepository = request.app[APP_ORDER_REPO]
+    text_service: TextService = request.app[APP_TEXT_SERVICE]
 
     orders = await order_repo.get_user_orders(auth_user.user_id, limit=30)
     return web.json_response(
@@ -462,8 +481,8 @@ async def _build_payment_payload(
     order: dict[str, Any],
     payment_method: str,
 ) -> dict[str, Any]:
-    bot: Bot = app["bot"]
-    text_service: TextService = app["text_service"]
+    bot: Bot = app[APP_BOT]
+    text_service: TextService = app[APP_TEXT_SERVICE]
     order_uid = str(order["order_uid"])
     amount_uzs = int(order["amount_uzs"])
     stars_rate = text_service.get_int_setting("stars_uzs_rate", 250)
@@ -522,10 +541,10 @@ async def handle_create_order(request: web.Request) -> web.Response:
     _enforce_rate_limit(request, auth_user.user_id, "create_order")
     body = await _read_json_body(request)
 
-    user_repo: UserRepository = request.app["user_repo"]
-    product_repo: ProductRepository = request.app["product_repo"]
-    order_repo: OrderRepository = request.app["order_repo"]
-    text_service: TextService = request.app["text_service"]
+    user_repo: UserRepository = request.app[APP_USER_REPO]
+    product_repo: ProductRepository = request.app[APP_PRODUCT_REPO]
+    order_repo: OrderRepository = request.app[APP_ORDER_REPO]
+    text_service: TextService = request.app[APP_TEXT_SERVICE]
 
     user, _ = await user_repo.get_or_create(
         user_id=auth_user.user_id,
@@ -603,11 +622,8 @@ async def handle_create_order(request: web.Request) -> web.Response:
         item_title=item_title,
     )
     if payment_method == "balance":
-        paid, _ = await asyncio.gather(
-            user_repo.pay_order_from_balance(order_uid, auth_user.user_id, amount_uzs),
-            log_order_created(
-                request.app["bot"], request.app["config"], order, auth_user, text_service
-            ),
+        paid = await user_repo.pay_order_from_balance(
+            order_uid, auth_user.user_id, amount_uzs
         )
         if not paid:
             await order_repo.cancel_pending_order(order_uid, auth_user.user_id)
@@ -616,7 +632,14 @@ async def handle_create_order(request: web.Request) -> web.Response:
                 "Balansdan yechishda xatolik yuz berdi (mablag‘ yetarli emas).",
                 status=409,
             )
-        updated_order = await _fulfill_paid_order(request.app, order, "Balans")
+        paid_order = await order_repo.get_by_uid(order_uid) or {
+            **order,
+            "payment_method": "balance",
+        }
+        await log_order_created(
+            request.app[APP_BOT], request.app[APP_CONFIG], paid_order, auth_user, text_service
+        )
+        updated_order = await _fulfill_paid_order(request.app, paid_order, "Balans")
         fresh_user = await user_repo.get_by_id(auth_user.user_id)
         return web.json_response(
             {
@@ -629,7 +652,7 @@ async def handle_create_order(request: web.Request) -> web.Response:
 
     _, payment_info = await asyncio.gather(
         log_order_created(
-            request.app["bot"], request.app["config"], order, auth_user, text_service
+            request.app[APP_BOT], request.app[APP_CONFIG], order, auth_user, text_service
         ),
         _build_payment_payload(request.app, order, payment_method),
     )
@@ -644,7 +667,7 @@ async def handle_create_order(request: web.Request) -> web.Response:
 
 async def _load_user_order(request: web.Request, auth_user: TelegramAuthUser) -> dict[str, Any]:
     order_uid = request.match_info["order_uid"]
-    order_repo: OrderRepository = request.app["order_repo"]
+    order_repo: OrderRepository = request.app[APP_ORDER_REPO]
     order = await order_repo.get_by_uid(order_uid)
     if not order or int(order["user_id"]) != auth_user.user_id:
         raise ApiError("order_not_found", "Buyurtma topilmadi.", status=404)
@@ -660,8 +683,8 @@ async def handle_pay_order_balance(request: web.Request) -> web.Response:
     if order.get("receipt_file_id"):
         raise ApiError("receipt_already_sent", "Chek allaqachon yuborilgan.")
 
-    user_repo: UserRepository = request.app["user_repo"]
-    text_service: TextService = request.app["text_service"]
+    user_repo: UserRepository = request.app[APP_USER_REPO]
+    text_service: TextService = request.app[APP_TEXT_SERVICE]
     amount_uzs = int(order["amount_uzs"])
     paid = await user_repo.pay_order_from_balance(
         order["order_uid"], auth_user.user_id, amount_uzs
@@ -700,10 +723,10 @@ async def handle_verify_order_ton(request: web.Request) -> web.Response:
     if order["status"] != "pending":
         raise ApiError("already_processed", "Buyurtma allaqachon tasdiqlangan.")
 
-    text_service: TextService = request.app["text_service"]
-    ton_service: TonService = request.app["ton_service"]
-    order_repo: OrderRepository = request.app["order_repo"]
-    user_repo: UserRepository = request.app["user_repo"]
+    text_service: TextService = request.app[APP_TEXT_SERVICE]
+    ton_service: TonService = request.app[APP_TON_SERVICE]
+    order_repo: OrderRepository = request.app[APP_ORDER_REPO]
+    user_repo: UserRepository = request.app[APP_USER_REPO]
 
     wallet = _get_ton_wallet(text_service)
     if not wallet:
@@ -843,10 +866,10 @@ async def handle_upload_receipt(request: web.Request) -> web.Response:
         )
     ext, is_photo = detected
 
-    order_repo: OrderRepository = request.app["order_repo"]
-    text_service: TextService = request.app["text_service"]
-    config: Config = request.app["config"]
-    bot: Bot = request.app["bot"]
+    order_repo: OrderRepository = request.app[APP_ORDER_REPO]
+    text_service: TextService = request.app[APP_TEXT_SERVICE]
+    config: Config = request.app[APP_CONFIG]
+    bot: Bot = request.app[APP_BOT]
     order_uid = str(order["order_uid"])
 
     digest = f"webapp_{hashlib.sha256(file_bytes).hexdigest()[:40]}"
@@ -945,7 +968,7 @@ async def handle_cancel_order(request: web.Request) -> web.Response:
             "receipt_already_sent",
             "Chek yuborilgan buyurtmani bekor qilib bo‘lmaydi.",
         )
-    order_repo: OrderRepository = request.app["order_repo"]
+    order_repo: OrderRepository = request.app[APP_ORDER_REPO]
     cancelled = await order_repo.cancel_pending_order(order["order_uid"], auth_user.user_id)
     if not cancelled:
         raise ApiError("invalid_state", "Buyurtmani bekor qilib bo‘lmaydi.")
@@ -954,7 +977,7 @@ async def handle_cancel_order(request: web.Request) -> web.Response:
 
 async def handle_leaderboard(request: web.Request) -> web.Response:
     auth_user = _authenticate(request)
-    user_repo: UserRepository = request.app["user_repo"]
+    user_repo: UserRepository = request.app[APP_USER_REPO]
     top = await user_repo.get_top_spenders(limit=10)
     items = []
     for idx, row in enumerate(top, start=1):
@@ -975,7 +998,7 @@ async def handle_leaderboard(request: web.Request) -> web.Response:
 
 def _require_admin(request: web.Request) -> TelegramAuthUser:
     auth_user = _authenticate(request)
-    config: Config = request.app["config"]
+    config: Config = request.app[APP_CONFIG]
     if auth_user.user_id not in _admin_ids(config):
         raise ApiError("forbidden", "Bu bo‘lim faqat administratorlar uchun.", status=403)
     return auth_user
@@ -1004,9 +1027,9 @@ def _serialize_admin_order(order: dict[str, Any]) -> dict[str, Any]:
 
 async def handle_admin_overview(request: web.Request) -> web.Response:
     _require_admin(request)
-    order_repo: OrderRepository = request.app["order_repo"]
-    user_repo: UserRepository = request.app["user_repo"]
-    product_repo: ProductRepository = request.app["product_repo"]
+    order_repo: OrderRepository = request.app[APP_ORDER_REPO]
+    user_repo: UserRepository = request.app[APP_USER_REPO]
+    product_repo: ProductRepository = request.app[APP_PRODUCT_REPO]
 
     counts, stats, users_count, products = await asyncio.gather(
         order_repo.get_status_counts(),
@@ -1034,7 +1057,7 @@ async def handle_admin_overview(request: web.Request) -> web.Response:
 
 async def handle_admin_orders(request: web.Request) -> web.Response:
     _require_admin(request)
-    order_repo: OrderRepository = request.app["order_repo"]
+    order_repo: OrderRepository = request.app[APP_ORDER_REPO]
 
     status = (request.query.get("status") or "").strip()
     if status and status not in ORDER_STATUS_LABELS:
@@ -1062,14 +1085,14 @@ async def handle_admin_order_action(request: web.Request) -> web.Response:
         raise ApiError("invalid_action", "Noto‘g‘ri amal.", status=404)
 
     app = request.app
-    bot: Bot = app["bot"]
-    config: Config = app["config"]
-    order_repo: OrderRepository = app["order_repo"]
-    user_repo: UserRepository = app["user_repo"]
-    audit_repo: AuditRepository = app["audit_repo"]
-    order_service: OrderService = app["order_service"]
-    referral_service: ReferralService = app["referral_service"]
-    text_service: TextService = app["text_service"]
+    bot: Bot = app[APP_BOT]
+    config: Config = app[APP_CONFIG]
+    order_repo: OrderRepository = app[APP_ORDER_REPO]
+    user_repo: UserRepository = app[APP_USER_REPO]
+    audit_repo: AuditRepository = app[APP_AUDIT_REPO]
+    order_service: OrderService = app[APP_ORDER_SERVICE]
+    referral_service: ReferralService = app[APP_REFERRAL_SERVICE]
+    text_service: TextService = app[APP_TEXT_SERVICE]
 
     order = await order_repo.get_by_uid(order_uid)
     if not order:
@@ -1227,7 +1250,7 @@ async def handle_admin_order_action(request: web.Request) -> web.Response:
 
 async def handle_admin_users(request: web.Request) -> web.Response:
     _require_admin(request)
-    user_repo: UserRepository = request.app["user_repo"]
+    user_repo: UserRepository = request.app[APP_USER_REPO]
     query = (request.query.get("q") or "").strip()[:64]
     users = await user_repo.search(query, limit=50)
     return web.json_response(
@@ -1251,7 +1274,7 @@ async def handle_admin_users(request: web.Request) -> web.Response:
 
 async def handle_admin_products(request: web.Request) -> web.Response:
     _require_admin(request)
-    product_repo: ProductRepository = request.app["product_repo"]
+    product_repo: ProductRepository = request.app[APP_PRODUCT_REPO]
     products = await product_repo.get_all()
     return web.json_response(
         {
@@ -1285,8 +1308,8 @@ async def handle_admin_product_create(request: web.Request) -> web.Response:
     )
     api_code = str(body.get("api_code") or "").strip()[:64] or None
 
-    product_repo: ProductRepository = request.app["product_repo"]
-    audit_repo: AuditRepository = request.app["audit_repo"]
+    product_repo: ProductRepository = request.app[APP_PRODUCT_REPO]
+    audit_repo: AuditRepository = request.app[APP_AUDIT_REPO]
     product_id = await product_repo.create_product(
         category=category, title=title, price_uzs=price_uzs, api_code=api_code
     )
@@ -1307,8 +1330,8 @@ async def handle_admin_product_create(request: web.Request) -> web.Response:
 async def handle_admin_product_toggle(request: web.Request) -> web.Response:
     admin_user = _require_admin(request)
     product_id = parse_positive_int(request.match_info["product_id"], "Mahsulot ID")
-    product_repo: ProductRepository = request.app["product_repo"]
-    audit_repo: AuditRepository = request.app["audit_repo"]
+    product_repo: ProductRepository = request.app[APP_PRODUCT_REPO]
+    audit_repo: AuditRepository = request.app[APP_AUDIT_REPO]
     is_active = await product_repo.toggle_active(product_id)
     product = await product_repo.get_by_id(product_id)
     if product is None:
@@ -1340,8 +1363,8 @@ async def handle_admin_product_price(request: web.Request) -> web.Response:
     price_uzs = parse_positive_int(
         body.get("price_uzs"), "Narx", minimum=100, maximum=MAX_ORDER_UZS
     )
-    product_repo: ProductRepository = request.app["product_repo"]
-    audit_repo: AuditRepository = request.app["audit_repo"]
+    product_repo: ProductRepository = request.app[APP_PRODUCT_REPO]
+    audit_repo: AuditRepository = request.app[APP_AUDIT_REPO]
     product = await product_repo.get_by_id(product_id)
     if product is None:
         raise ApiError("product_not_found", "Mahsulot topilmadi.", status=404)
@@ -1422,7 +1445,7 @@ def _validate_admin_setting(key: str, raw_value: Any) -> str:
 
 async def handle_admin_settings_get(request: web.Request) -> web.Response:
     _require_admin(request)
-    text_service: TextService = request.app["text_service"]
+    text_service: TextService = request.app[APP_TEXT_SERVICE]
     allowed = (
         set(ADMIN_SETTING_INT_RANGES)
         | ADMIN_SETTING_BOOL_KEYS
@@ -1449,9 +1472,9 @@ async def handle_admin_settings_set(request: web.Request) -> web.Response:
     if len(values) > 30:
         raise ApiError("invalid_payload", "Juda ko‘p sozlama yuborildi.")
 
-    text_service: TextService = request.app["text_service"]
-    audit_repo: AuditRepository = request.app["audit_repo"]
-    product_repo: ProductRepository = request.app["product_repo"]
+    text_service: TextService = request.app[APP_TEXT_SERVICE]
+    audit_repo: AuditRepository = request.app[APP_AUDIT_REPO]
+    product_repo: ProductRepository = request.app[APP_PRODUCT_REPO]
     old_star_rate = (
         text_service.get_int_setting("stars_uzs_rate", 250)
         if "stars_uzs_rate" in {str(k) for k in values.keys()}
@@ -1479,7 +1502,7 @@ async def handle_admin_settings_set(request: web.Request) -> web.Response:
 
 
 def _apilarim(request: web.Request) -> ApilarimService:
-    return request.app["apilarim_service"]
+    return request.app[APP_APILARIM_SERVICE]
 
 
 APILARIM_SERVICE_TOGGLES = {
@@ -1492,7 +1515,7 @@ APILARIM_SERVICE_TOGGLES = {
 
 
 def _require_apilarim_service(request: web.Request, service: str) -> None:
-    text_service: TextService = request.app["text_service"]
+    text_service: TextService = request.app[APP_TEXT_SERVICE]
     key = APILARIM_SERVICE_TOGGLES[service]
     if text_service.get_setting(key, "1") != "1":
         raise ApiError(
@@ -1587,17 +1610,39 @@ def _scale_price_fields(node: Any, factor: float) -> Any:
 
 def _apply_bot_pricing(
     pricing_data: dict[str, Any] | None, text_service: TextService
-) -> dict[str, Any] | None:
-    """Merge bot admin price settings into the upstream pricing payload."""
-    if not isinstance(pricing_data, dict):
-        return pricing_data
-    data = dict(pricing_data)
+) -> dict[str, Any]:
+    """Merge bot admin price settings into the upstream pricing payload (with local fallback)."""
     factor = _price_markup_factor(text_service)
+    star_price = text_service.get_int_setting("post_star_price_uzs", 250)
+    ton_rate = text_service.get_int_setting("ton_uzs_rate", 35000)
+    markup_percent = text_service.get_int_setting("price_markup_percent", 20)
 
+    if not isinstance(pricing_data, dict):
+        return {
+            "stars": {
+                "unit_uzs": star_price if star_price > 0 else 250,
+                "min_amount": 50,
+                "max_amount": 1_000_000,
+            },
+            "premium": [
+                {"months": 3, "price_uzs": _marked_price(125_000, factor)},
+                {"months": 6, "price_uzs": _marked_price(200_000, factor)},
+                {"months": 12, "price_uzs": _marked_price(350_000, factor)},
+            ],
+            "nft_rent": {
+                "ton_rate_uzs": ton_rate if ton_rate > 0 else 35000,
+                "markup_percent": markup_percent,
+            },
+            "nft_buy": {
+                "ton_rate_uzs": ton_rate if ton_rate > 0 else 35000,
+                "markup_percent": markup_percent,
+            },
+        }
+
+    data = dict(pricing_data)
     stars = data.get("stars")
     if isinstance(stars, dict):
         stars = dict(stars)
-        star_price = text_service.get_int_setting("post_star_price_uzs", 0)
         if star_price > 0:
             stars["unit_uzs"] = star_price
         data["stars"] = stars
@@ -1606,8 +1651,6 @@ def _apply_bot_pricing(
     if isinstance(premium, list):
         data["premium"] = [_scale_price_fields(t, factor) for t in premium]
 
-    ton_rate = text_service.get_int_setting("ton_uzs_rate", 0)
-    markup_percent = text_service.get_int_setting("price_markup_percent", 20)
     for key in ("nft_rent", "nft_buy"):
         section = data.get(key)
         if isinstance(section, dict):
@@ -1655,8 +1698,8 @@ def _extract_quote_cost(resp: dict[str, Any]) -> int | None:
 async def _notify_v2_user(
     app: web.Application, user_id: int, title: str, summary: str
 ) -> None:
-    bot: Bot = app["bot"]
-    config: Config = app["config"]
+    bot: Bot = app[APP_BOT]
+    config: Config = app[APP_CONFIG]
     if not config.bot_token or user_id <= 0:
         return
     text = f"✅ <b>{html.escape(title)}</b>\n{html.escape(summary)}"
@@ -1678,7 +1721,7 @@ async def _notify_v2_user(
 
 
 async def _v2_bot_status(app: web.Application) -> dict[str, Any]:
-    config: Config = app["config"]
+    config: Config = app[APP_CONFIG]
     username = await _get_bot_username(app)
     webapp_url = (config.webapp_url or "").strip()
     return {
@@ -1697,8 +1740,8 @@ async def _v2_bot_status(app: web.Application) -> dict[str, Any]:
 async def handle_v2_bootstrap(request: web.Request) -> web.Response:
     auth_user = _authenticate(request)
     apilarim = _apilarim(request)
-    user_repo: UserRepository = request.app["user_repo"]
-    text_service: TextService = request.app["text_service"]
+    user_repo: UserRepository = request.app[APP_USER_REPO]
+    text_service: TextService = request.app[APP_TEXT_SERVICE]
 
     (user, _), pricing_resp, balance_resp, status_resp, bot_status = (
         await asyncio.gather(
@@ -1725,7 +1768,7 @@ async def handle_v2_bootstrap(request: web.Request) -> web.Response:
         services = svc if isinstance(svc, dict) else {}
 
     theme = resolve_timezone_theme(request.query.get("tz"))
-    config: Config = request.app["config"]
+    config: Config = request.app[APP_CONFIG]
     return web.json_response(
         {
             "ok": True,
@@ -1735,6 +1778,7 @@ async def handle_v2_bootstrap(request: web.Request) -> web.Response:
                 "full_name": user.get("full_name") or auth_user.full_name,
                 "photo_url": auth_user.photo_url,
                 "is_premium": bool(auth_user.is_premium),
+                "is_admin": auth_user.user_id in _admin_ids(config),
                 "customer_id": f"tg_{auth_user.user_id}",
                 "local_balance": round(float(user.get("balance") or 0)),
             },
@@ -1754,8 +1798,8 @@ async def handle_v2_bot_status(request: web.Request) -> web.Response:
 
 async def handle_v2_bot_sync(request: web.Request) -> web.Response:
     _require_admin(request)
-    config: Config = request.app["config"]
-    bot: Bot = request.app["bot"]
+    config: Config = request.app[APP_CONFIG]
+    bot: Bot = request.app[APP_BOT]
     app_url = ""
     webapp_url = (config.webapp_url or "").strip()
     if webapp_url.startswith("https://"):
@@ -1777,7 +1821,7 @@ async def handle_v2_bot_sync(request: web.Request) -> web.Response:
 async def handle_v2_pricing(request: web.Request) -> web.Response:
     _authenticate(request)
     apilarim = _apilarim(request)
-    text_service: TextService = request.app["text_service"]
+    text_service: TextService = request.app[APP_TEXT_SERVICE]
     force = request.query.get("refresh") == "1"
     pricing_resp, status_resp = await asyncio.gather(
         apilarim.get_pricing(force), apilarim.get_services_status()
@@ -1836,7 +1880,7 @@ async def handle_v2_stars_buy(request: web.Request) -> web.Response:
     body = await _read_json_body(request)
     username = _clean_telegram_username(body.get("username"))
     amount = parse_positive_int(body.get("amount"), "Stars miqdori", 50, 1_000_000)
-    text_service: TextService = request.app["text_service"]
+    text_service: TextService = request.app[APP_TEXT_SERVICE]
     star_price = text_service.get_int_setting("post_star_price_uzs", 0)
     sale_price = (
         amount * star_price if star_price > 0 else _sale_price_uzs(body)
@@ -1891,7 +1935,7 @@ async def handle_v2_premium_buy(request: web.Request) -> web.Response:
 async def handle_v2_gifts(request: web.Request) -> web.Response:
     _authenticate(request)
     _require_apilarim_service(request, "gifts")
-    text_service: TextService = request.app["text_service"]
+    text_service: TextService = request.app[APP_TEXT_SERVICE]
     data = await _apilarim(request).get_gifts(request.query.get("refresh") == "1")
     return _send_upstream_result(_marked_upstream(data, text_service))
 
@@ -1929,7 +1973,7 @@ async def handle_v2_gift_buy(request: web.Request) -> web.Response:
 async def handle_v2_rent_collections(request: web.Request) -> web.Response:
     _authenticate(request)
     _require_apilarim_service(request, "rent")
-    text_service: TextService = request.app["text_service"]
+    text_service: TextService = request.app[APP_TEXT_SERVICE]
     data = await _apilarim(request).get_rent_collections(
         request.query.get("refresh") == "1"
     )
@@ -1942,7 +1986,7 @@ async def handle_v2_rent_attributes(request: web.Request) -> web.Response:
     collection_address = str(request.query.get("collection_address") or "").strip()
     if not collection_address:
         raise ApiError("VALIDATION_ERROR", "collection_address parametri kerak.")
-    text_service: TextService = request.app["text_service"]
+    text_service: TextService = request.app[APP_TEXT_SERVICE]
     data = await _apilarim(request).get_rent_attributes(collection_address)
     return _send_upstream_result(_marked_upstream(data, text_service))
 
@@ -1963,7 +2007,7 @@ async def handle_v2_rent_gifts(request: web.Request) -> web.Response:
         limit=int(q.get("limit") or 24) if str(q.get("limit") or "").isdigit() else 24,
         cursor=str(q.get("cursor") or "").strip(),
     )
-    text_service: TextService = request.app["text_service"]
+    text_service: TextService = request.app[APP_TEXT_SERVICE]
     return _send_upstream_result(_marked_upstream(data, text_service))
 
 
@@ -1974,7 +2018,7 @@ async def handle_v2_rent_quote(request: web.Request) -> web.Response:
     days = parse_positive_int(request.query.get("days"), "Ijara muddati", 1, 365)
     if not nft_address:
         raise ApiError("VALIDATION_ERROR", "nft_address parametri kerak.")
-    text_service: TextService = request.app["text_service"]
+    text_service: TextService = request.app[APP_TEXT_SERVICE]
     data = await _apilarim(request).get_rent_quote(nft_address=nft_address, days=days)
     return _send_upstream_result(_marked_upstream(data, text_service))
 
@@ -1989,7 +2033,7 @@ async def handle_v2_rent_buy(request: web.Request) -> web.Response:
         raise ApiError("VALIDATION_ERROR", "nft_address kiritilmadi.")
     days = parse_positive_int(body.get("days"), "Ijara muddati", 1, 365)
     apilarim = _apilarim(request)
-    text_service: TextService = request.app["text_service"]
+    text_service: TextService = request.app[APP_TEXT_SERVICE]
     sale_price = _sale_price_uzs(body)
     if sale_price is None:
         quote_resp = await apilarim.get_rent_quote(
@@ -2024,12 +2068,28 @@ async def handle_v2_rent_extend(request: web.Request) -> web.Response:
     if not nft_address and not order_id:
         raise ApiError("VALIDATION_ERROR", "nft_address yoki order_id kerak.")
     days = parse_positive_int(body.get("days"), "Uzaytirish kunlari", 1, 365)
-    data = await _apilarim(request).extend_rent(
+    apilarim = _apilarim(request)
+    text_service: TextService = request.app[APP_TEXT_SERVICE]
+    sale_price = _sale_price_uzs(body)
+    if sale_price is None and nft_address:
+        quote_resp = await apilarim.get_rent_quote(nft_address=nft_address, days=days)
+        cost = _extract_quote_cost(quote_resp)
+        if cost:
+            sale_price = _marked_price(cost, _price_markup_factor(text_service))
+    data = await apilarim.extend_rent(
         nft_address=nft_address,
         order_id=order_id,
         days=days,
+        sale_price_uzs=sale_price,
         idempotency_key=_idempotency_key(request, body),
     )
+    if data.get("ok") and not auth_user.is_dev_fallback:
+        await _notify_v2_user(
+            request.app,
+            auth_user.user_id,
+            "NFT ijara uzaytirildi",
+            f"Ijara muddati yana {days} kunga uzaytirildi.",
+        )
     return _send_upstream_result(data)
 
 
@@ -2081,7 +2141,7 @@ async def handle_v2_rent_tg_disconnect(request: web.Request) -> web.Response:
 async def handle_v2_nft_collections(request: web.Request) -> web.Response:
     _authenticate(request)
     _require_apilarim_service(request, "nft")
-    text_service: TextService = request.app["text_service"]
+    text_service: TextService = request.app[APP_TEXT_SERVICE]
     data = await _apilarim(request).get_nft_collections(
         request.query.get("refresh") == "1"
     )
@@ -2102,7 +2162,7 @@ async def handle_v2_nft_gifts(request: web.Request) -> web.Response:
     cursor = str(q.get("cursor") or "").strip()
 
     apilarim = _apilarim(request)
-    text_service: TextService = request.app["text_service"]
+    text_service: TextService = request.app[APP_TEXT_SERVICE]
     factor = _price_markup_factor(text_service)
     gifts_resp, pricing_resp, collections_resp = await asyncio.gather(
         apilarim.get_nft_gifts(
@@ -2170,7 +2230,7 @@ async def handle_v2_nft_quote(request: web.Request) -> web.Response:
     nft_address = str(request.query.get("nft_address") or "").strip()
     if not nft_address:
         raise ApiError("VALIDATION_ERROR", "nft_address parametri kerak.")
-    text_service: TextService = request.app["text_service"]
+    text_service: TextService = request.app[APP_TEXT_SERVICE]
     data = await _apilarim(request).get_nft_quote(nft_address)
     return _send_upstream_result(_marked_upstream(data, text_service))
 
@@ -2194,7 +2254,7 @@ async def handle_v2_nft_buy(request: web.Request) -> web.Response:
         raise ApiError("INVALID_WALLET", "TON hamyon manzili noto‘g‘ri formatda.")
     username = _clean_telegram_username(raw_username) if raw_username else ""
     apilarim = _apilarim(request)
-    text_service: TextService = request.app["text_service"]
+    text_service: TextService = request.app[APP_TEXT_SERVICE]
     sale_price = _sale_price_uzs(body)
     if sale_price is None:
         quote_resp = await apilarim.get_nft_quote(nft_address)
@@ -2250,8 +2310,8 @@ async def handle_v2_orders(request: web.Request) -> web.Response:
         limit = min(100, max(1, int(request.query.get("limit") or 40)))
     except (TypeError, ValueError):
         limit = 40
-    order_repo: OrderRepository = request.app["order_repo"]
-    text_service: TextService = request.app["text_service"]
+    order_repo: OrderRepository = request.app[APP_ORDER_REPO]
+    text_service: TextService = request.app[APP_TEXT_SERVICE]
     apilarim = _apilarim(request)
     orders_resp, rent_my_resp, nft_my_resp, local_orders = await asyncio.gather(
         apilarim.get_orders(limit),
@@ -2308,21 +2368,22 @@ def create_app(
         middlewares=[api_middleware],
         client_max_size=MAX_RECEIPT_BYTES + 1024 * 1024,
     )
-    app["config"] = config
-    app["db"] = db
-    app["user_repo"] = user_repo
-    app["product_repo"] = product_repo
-    app["order_repo"] = order_repo
-    app["audit_repo"] = audit_repo
-    app["text_service"] = text_service
-    app["gifter_service"] = gifter_service
-    app["bot"] = bot
-    app["order_service"] = order_service
-    app["referral_service"] = referral_service
-    app["ton_service"] = ton_service
-    app["apilarim_service"] = apilarim_service or ApilarimService()
-    app["started_at"] = time.monotonic()
-    app["write_limiter"] = RateLimiter(max_requests=30, window_seconds=60)
+    app[APP_CONFIG] = config
+    app[APP_DB] = db
+    app[APP_USER_REPO] = user_repo
+    app[APP_PRODUCT_REPO] = product_repo
+    app[APP_ORDER_REPO] = order_repo
+    app[APP_AUDIT_REPO] = audit_repo
+    app[APP_TEXT_SERVICE] = text_service
+    app[APP_GIFTER_SERVICE] = gifter_service
+    app[APP_BOT] = bot
+    app[APP_ORDER_SERVICE] = order_service
+    app[APP_REFERRAL_SERVICE] = referral_service
+    app[APP_TON_SERVICE] = ton_service
+    app[APP_APILARIM_SERVICE] = apilarim_service or ApilarimService()
+    app[APP_STARTED_AT] = time.monotonic()
+    app[APP_BOT_STATE] = {"username": None}
+    app[APP_WRITE_LIMITER] = RateLimiter(max_requests=30, window_seconds=60)
 
     app.router.add_get("/", handle_index)
     app.router.add_get("/app", handle_index)
