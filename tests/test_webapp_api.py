@@ -14,6 +14,7 @@ from aiohttp.test_utils import TestClient, TestServer
 from config import Config
 from database import (
     AuditRepository,
+    ContestRepository,
     DatabaseManager,
     OrderRepository,
     ProductRepository,
@@ -379,6 +380,22 @@ class WebAppApiTests(unittest.IsolatedAsyncioTestCase):
         fetched = await self.order_repo.get_by_uid("ap-1")
         params = json.loads(fetched["params_json"])
         self.assertEqual(params["username"], "buyer")
+
+    async def test_contest_repository_flow(self) -> None:
+        repo = ContestRepository(self.db)
+        cid = await repo.create(9001, "@testchan", "Test konkurs", "1000 so'm")
+        self.assertTrue(await repo.add_participant(cid, 1001, "user1"))
+        self.assertFalse(await repo.add_participant(cid, 1001, "user1"))
+        self.assertTrue(await repo.add_participant(cid, 1002, None))
+        active = await repo.list_active()
+        self.assertEqual(active[0]["participants_count"], 2)
+        participants = await repo.get_participants(cid)
+        self.assertEqual(len(participants), 2)
+        await repo.finish(cid, 1001)
+        self.assertEqual(await repo.list_active(), [])
+        done = await repo.get(cid)
+        self.assertEqual(done["status"], "finished")
+        self.assertEqual(done["winner_id"], 1001)
 
 
 if __name__ == "__main__":

@@ -14,6 +14,7 @@ from bot.ui.custom_emojis import ce
 from config import Config, load_config
 from database import (
     AuditRepository,
+    ContestRepository,
     DatabaseManager,
     OrderRepository,
     ProductRepository,
@@ -99,6 +100,7 @@ async def main() -> None:
     text_repo = TextRepository(db)
     settings_repo = SettingsRepository(db)
     audit_repo = AuditRepository(db)
+    contest_repo = ContestRepository(db)
 
     text_service = TextService(text_repo, settings_repo)
     await text_service.refresh()
@@ -190,6 +192,7 @@ async def main() -> None:
             "text_repo": text_repo,
             "settings_repo": settings_repo,
             "audit_repo": audit_repo,
+            "contest_repo": contest_repo,
             "text_service": text_service,
             "gifter_service": gifter_service,
             "apilarim_service": apilarim_service,

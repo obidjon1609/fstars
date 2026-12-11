@@ -307,6 +307,26 @@ class DatabaseManager:
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
 
+            CREATE TABLE IF NOT EXISTS contests (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                admin_id INTEGER NOT NULL,
+                channel TEXT NOT NULL,
+                message_id INTEGER,
+                text TEXT NOT NULL,
+                prize TEXT,
+                status TEXT NOT NULL DEFAULT 'active',
+                winner_id INTEGER,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+
+            CREATE TABLE IF NOT EXISTS contest_participants (
+                contest_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                username TEXT,
+                joined_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (contest_id, user_id)
+            );
+
             """
         )
         cursor = await conn.execute("PRAGMA table_info(users)")

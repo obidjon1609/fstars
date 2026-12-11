@@ -28,6 +28,9 @@ class AdminState(StatesGroup):
     ref_waiting_amount = State()
     settings_waiting_value = State()
     broadcast_waiting_message = State()
+    contest_waiting_text = State()
+    contest_waiting_channel = State()
+    contest_waiting_prize = State()
 
 
 class ApilarimNftState(StatesGroup):

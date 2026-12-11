@@ -114,6 +114,7 @@ ADMIN_BTN_SETTINGS = "Karta va sozlamalar"
 ADMIN_BTN_STATS = "Statistika & Backup"
 ADMIN_BTN_BROADCAST = "Rassilka"
 ADMIN_BTN_APILARIM = "Apilarim API"
+ADMIN_BTN_CONTEST = "Konkurs"
 ADMIN_BTN_USER_MENU = "Foydalanuvchi menyusi"
 
 
@@ -133,6 +134,7 @@ def admin_menu_keyboard() -> ReplyKeyboardMarkup:
         ],
         [
             _build_reply_button(ADMIN_BTN_APILARIM, style="primary", icon_custom_emoji_id=ce_id("diamond")),
+            _build_reply_button(ADMIN_BTN_CONTEST, style="primary", icon_custom_emoji_id=ce_id("trophy")),
         ],
         [
             _build_reply_button(ADMIN_BTN_USER_MENU, style="danger", icon_custom_emoji_id=ce_id("home")),

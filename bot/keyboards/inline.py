@@ -743,3 +743,94 @@ def admin_apilarim_keyboard(enabled: dict[str, bool]) -> InlineKeyboardMarkup:
         ]
     )
     return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def admin_contest_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                _build_inline_button(
+                    text="Yangi konkurs e'lon qilish",
+                    callback_data="contest_admin:new",
+                    style="primary",
+                    icon_custom_emoji_id=ce_id("plus"),
+                )
+            ],
+            [
+                _build_inline_button(
+                    text="Faol konkurslar",
+                    callback_data="contest_admin:list",
+                    icon_custom_emoji_id=ce_id("trophy"),
+                ),
+                _build_inline_button(
+                    text="So'ngi konkurslar",
+                    callback_data="contest_admin:recent",
+                    icon_custom_emoji_id=ce_id("calendar"),
+                ),
+            ],
+            [
+                _build_inline_button(
+                    text="Admin Panel",
+                    callback_data="adm_nav:hub",
+                    icon_custom_emoji_id=ce_id("home"),
+                )
+            ],
+        ]
+    )
+
+
+def admin_contests_list_keyboard(
+    contests: list[dict[str, Any]],
+) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = []
+    for contest in contests:
+        cid = int(contest["id"])
+        count = int(contest.get("participants_count") or 0)
+        status = str(contest.get("status") or "active")
+        label = f"#{cid} - {count} ishtirokchi"
+        if status == "finished":
+            label += " (yakunlangan)"
+        rows.append(
+            [
+                _build_inline_button(
+                    text=label[:60],
+                    callback_data=f"contest_admin:view:{cid}",
+                    icon_custom_emoji_id=ce_id("trophy"),
+                )
+            ]
+        )
+    rows.append(
+        [
+            _build_inline_button(
+                text="Orqaga",
+                callback_data="contest_admin:menu",
+                icon_custom_emoji_id=ce_id("home"),
+            )
+        ]
+    )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def admin_contest_detail_keyboard(contest_id: int, is_active: bool) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = []
+    if is_active:
+        rows.append(
+            [
+                _build_inline_button(
+                    text="Golib tanlash va yakunlash",
+                    callback_data=f"contest_admin:finish:{contest_id}",
+                    style="primary",
+                    icon_custom_emoji_id=ce_id("crown"),
+                )
+            ]
+        )
+    rows.append(
+        [
+            _build_inline_button(
+                text="Orqaga",
+                callback_data="contest_admin:list",
+                icon_custom_emoji_id=ce_id("home"),
+            )
+        ]
+    )
+    return InlineKeyboardMarkup(inline_keyboard=rows)

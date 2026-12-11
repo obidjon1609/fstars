@@ -598,3 +598,98 @@ class AuditRepository:
             (admin_id, action, details),
         )
         await conn.commit()
+
+
+class ContestRepository:
+    def __init__(self, db: DatabaseManager) -> None:
+        self.db = db
+
+    async def create(
+        self,
+        admin_id: int,
+        channel: str,
+        text: str,
+        prize: str | None = None,
+    ) -> int:
+        conn = self.db.get_connection()
+        cursor = await conn.execute(
+            "INSERT INTO contests (admin_id, channel, text, prize) VALUES (?, ?, ?, ?)",
+            (admin_id, channel, text, prize),
+        )
+        await conn.commit()
+        return int(cursor.lastrowid)
+
+    async def set_message_id(self, contest_id: int, message_id: int) -> None:
+        conn = self.db.get_connection()
+        await conn.execute(
+            "UPDATE contests SET message_id = ? WHERE id = ?",
+            (message_id, contest_id),
+        )
+        await conn.commit()
+
+    async def get(self, contest_id: int) -> dict[str, Any] | None:
+        conn = self.db.get_connection()
+        cursor = await conn.execute(
+            "SELECT * FROM contests WHERE id = ?", (contest_id,)
+        )
+        row = await cursor.fetchone()
+        return dict(row) if row else None
+
+    async def list_active(self, limit: int = 20) -> list[dict[str, Any]]:
+        conn = self.db.get_connection()
+        cursor = await conn.execute(
+            """
+            SELECT c.*, (SELECT COUNT(*) FROM contest_participants p WHERE p.contest_id = c.id) AS participants_count
+            FROM contests c
+            WHERE c.status = 'active'
+            ORDER BY c.id DESC
+            LIMIT ?
+            """,
+            (limit,),
+        )
+        rows = await cursor.fetchall()
+        return [dict(r) for r in rows]
+
+    async def list_recent(self, limit: int = 20) -> list[dict[str, Any]]:
+        conn = self.db.get_connection()
+        cursor = await conn.execute(
+            """
+            SELECT c.*, (SELECT COUNT(*) FROM contest_participants p WHERE p.contest_id = c.id) AS participants_count
+            FROM contests c
+            ORDER BY c.id DESC
+            LIMIT ?
+            """,
+            (limit,),
+        )
+        rows = await cursor.fetchall()
+        return [dict(r) for r in rows]
+
+    async def add_participant(
+        self, contest_id: int, user_id: int, username: str | None
+    ) -> bool:
+        conn = self.db.get_connection()
+        cursor = await conn.execute(
+            "INSERT OR IGNORE INTO contest_participants (contest_id, user_id, username) VALUES (?, ?, ?)",
+            (contest_id, user_id, username),
+        )
+        await conn.commit()
+        return cursor.rowcount > 0
+
+    async def get_participants(self, contest_id: int) -> list[dict[str, Any]]:
+        conn = self.db.get_connection()
+        cursor = await conn.execute(
+            "SELECT * FROM contest_participants WHERE contest_id = ? ORDER BY joined_at ASC",
+            (contest_id,),
+        )
+        rows = await cursor.fetchall()
+        return [dict(r) for r in rows]
+
+    async def finish(
+        self, contest_id: int, winner_id: int | None
+    ) -> None:
+        conn = self.db.get_connection()
+        await conn.execute(
+            "UPDATE contests SET status = 'finished', winner_id = ? WHERE id = ?",
+            (winner_id, contest_id),
+        )
+        await conn.commit()
