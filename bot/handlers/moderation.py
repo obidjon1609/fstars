@@ -17,6 +17,7 @@ from bot.ui.custom_emojis import (
 from bot.ui.telegram_ui import safe_answer, safe_edit_text, safe_send_message
 from config import Config
 from database.repositories import AuditRepository, OrderRepository, UserRepository
+from services.log_service import log_order_paid
 from services.order_service import APILARIM_ORDER_TYPES, OrderService
 from services.referral_service import ReferralService
 from services.text_service import TextService
@@ -217,6 +218,9 @@ async def handle_mod_approve(
     )
     await audit_repo.log(admin_id, "approve_order", order_uid)
     await callback.answer("Buyurtma tasdiqlandi!")
+    await log_order_paid(
+        bot, config, order, str(order.get("payment_method") or "karta")
+    )
 
     order_type = order["order_type"]
     user_id = int(order["user_id"])

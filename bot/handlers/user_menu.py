@@ -15,6 +15,7 @@ from bot.ui.rich_views import (
 from bot.ui.telegram_ui import safe_answer, safe_edit_reply_markup, safe_send_message
 from config import Config
 from database.repositories import OrderRepository, UserRepository
+from services.log_service import log_order_paid
 from services.order_service import APILARIM_ORDER_TYPES, OrderService
 from services.text_service import TextService
 
@@ -249,6 +250,9 @@ async def handle_pay_balance_cb(
 
     await state.clear()
     await safe_edit_reply_markup(callback.message, reply_markup=None)
+
+    payer = await user_repo.get_by_id(callback.from_user.id)
+    await log_order_paid(bot, config, order, "Balans", payer)
 
     if order["order_type"] == "post_stars":
         await safe_answer(

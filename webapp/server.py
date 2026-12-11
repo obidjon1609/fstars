@@ -41,6 +41,7 @@ from database import (
 )
 from services.apilarim_service import ApilarimService
 from services.gifter_service import GifterService
+from services.log_service import log_order_created, log_order_paid
 from services.order_service import OrderService, APILARIM_ORDER_TYPES
 from services.referral_service import ReferralService
 from services.rent_utils import (
@@ -182,6 +183,9 @@ async def _fulfill_paid_order(
     order_type = str(order["order_type"])
     user_id = int(order["user_id"])
     amount_uzs = int(order["amount_uzs"])
+
+    payer = await user_repo.get_by_id(user_id)
+    await log_order_paid(bot, config, order, method_label, payer)
 
     if order_type == "topup":
         await user_repo.credit_balance(user_id, float(amount_uzs))
@@ -592,6 +596,7 @@ async def handle_create_order(request: web.Request) -> web.Response:
         status="pending",
         item_title=item_title,
     )
+    await log_order_created(request.app["bot"], request.app["config"], order, auth_user)
 
     if payment_method == "balance":
         paid = await user_repo.pay_order_from_balance(
@@ -1047,6 +1052,11 @@ async def handle_admin_order_action(request: web.Request) -> web.Response:
         order_type = str(order["order_type"])
         user_id = int(order["user_id"])
         amount_uzs = int(order["amount_uzs"])
+
+        payer = await user_repo.get_by_id(user_id)
+        await log_order_paid(
+            bot, config, order, str(order.get("payment_method") or "karta"), payer
+        )
 
         if order_type == "topup":
             await user_repo.credit_balance(user_id, float(amount_uzs))

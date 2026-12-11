@@ -21,6 +21,7 @@ from database.repositories import (
     OrderRepository,
     UserRepository,
 )
+from services.log_service import log_order_created
 from services.order_service import OrderService
 from services.pricing_service import PricingService
 from services.text_service import TextService
@@ -163,7 +164,7 @@ async def handle_widget_query(
         ):
             link = str(fsm_data["post_link"])
             order_uid = OrderService.generate_order_uid()
-            await order_repo.create_order(
+            created_order = await order_repo.create_order(
                 order_uid=order_uid,
                 user_id=user_id,
                 order_type="post_stars",
@@ -172,7 +173,9 @@ async def handle_widget_query(
                 amount_uzs=amount_uzs,
                 payment_method="p2p_card",
                 status="pending",
+                item_title=f"{stars} ta Post Stars",
             )
+            await log_order_created(bot, config, created_order, query.from_user)
             await state.update_data(order_uid=order_uid)
             await state.set_state(PostStarsState.waiting_for_payment)
             await query.answer(

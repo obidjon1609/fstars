@@ -20,6 +20,9 @@ class Config:
     webapp_url: str = ""
     ton_api_url: str = "https://tonapi.io/v2"
     ton_api_key: str = ""
+    required_channel: str = ""
+    required_channel_link: str = ""
+    logs_channel: str = ""
 
 
 def load_config() -> Config:
@@ -67,4 +70,7 @@ def load_config() -> Config:
         ton_api_key=ton_api_key,
         apilarim_api_url=apilarim_api_url,
         apilarim_api_key=apilarim_api_key,
+        required_channel=os.getenv("REQUIRED_CHANNEL", "").strip(),
+        required_channel_link=os.getenv("REQUIRED_CHANNEL_LINK", "").strip(),
+        logs_channel=os.getenv("LOGS_CHANNEL", "").strip(),
     )

@@ -11,6 +11,7 @@ from bot.ui.rich_views import build_invoice_rich_message, send_rich_or_fallback
 from bot.ui.telegram_ui import safe_answer
 from config import Config
 from database.repositories import OrderRepository
+from services.log_service import log_order_created
 from services.order_service import OrderService
 from services.text_service import TextService
 from services.ton_service import uzs_to_stars
@@ -36,6 +37,8 @@ async def start_topup(
 async def process_topup_amount(
     message: Message,
     state: FSMContext,
+    bot: Bot,
+    config: Config,
     order_repo: OrderRepository,
     text_service: TextService,
 ) -> None:
@@ -53,7 +56,7 @@ async def process_topup_amount(
         return
 
     order_uid = OrderService.generate_order_uid()
-    await order_repo.create_order(
+    created = await order_repo.create_order(
         order_uid=order_uid,
         user_id=message.from_user.id,
         order_type="topup",
@@ -62,7 +65,9 @@ async def process_topup_amount(
         amount_uzs=amount_uzs,
         payment_method="p2p_card",
         status="pending",
+        item_title="Hisobni to'ldirish",
     )
+    await log_order_created(bot, config, created, message.from_user)
     await state.update_data(order_uid=order_uid)
     await state.set_state(TopupState.waiting_for_payment)
 

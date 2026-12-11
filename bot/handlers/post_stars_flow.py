@@ -13,6 +13,7 @@ from bot.ui.telegram_ui import safe_answer
 from bot.ui.widgets import send_stars_calculator_widget
 from config import Config
 from database.repositories import OrderRepository, UserRepository
+from services.log_service import log_order_created
 from services.order_service import OrderService
 from services.text_service import TextService
 from services.ton_service import uzs_to_stars
@@ -76,6 +77,8 @@ async def process_post_link(
 async def process_post_stars_amount(
     message: Message,
     state: FSMContext,
+    bot: Bot,
+    config: Config,
     user_repo: UserRepository,
     order_repo: OrderRepository,
     text_service: TextService,
@@ -107,7 +110,7 @@ async def process_post_stars_amount(
         return
 
     order_uid = OrderService.generate_order_uid()
-    await order_repo.create_order(
+    created = await order_repo.create_order(
         order_uid=order_uid,
         user_id=message.from_user.id,
         order_type="post_stars",
@@ -116,7 +119,9 @@ async def process_post_stars_amount(
         amount_uzs=amount_uzs,
         payment_method="p2p_card",
         status="pending",
+        item_title=f"{stars} ta Post Stars",
     )
+    await log_order_created(bot, config, created, message.from_user)
     await state.update_data(order_uid=order_uid)
     await state.set_state(PostStarsState.waiting_for_payment)
 

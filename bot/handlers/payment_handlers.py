@@ -13,6 +13,7 @@ from bot.ui.custom_emojis import EFFECT_CELEBRATION, ce
 from bot.ui.telegram_ui import safe_answer, safe_edit_text, safe_send_message
 from config import Config
 from database.repositories import OrderRepository, UserRepository
+from services.log_service import log_order_paid
 from services.order_service import APILARIM_ORDER_TYPES, OrderService
 from services.referral_service import ReferralService
 from services.rent_utils import format_ton
@@ -53,6 +54,9 @@ async def _fulfill_paid_order(
     order_type = str(order["order_type"])
     user_id = int(order["user_id"])
     amount_uzs = int(order["amount_uzs"])
+
+    payer = await user_repo.get_by_id(user_id)
+    await log_order_paid(bot, config, order, method_label, payer)
 
     if order_type == "topup":
         await user_repo.credit_balance(user_id, float(amount_uzs))

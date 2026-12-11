@@ -1,19 +1,64 @@
-from aiogram import Router
+from aiogram import F, Router
 from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
-from aiogram.types import Message
+from aiogram.types import CallbackQuery, Message
 
 from bot.filters import DynamicButtonFilter
-from bot.keyboards.inline import webapp_inline_keyboard
-from bot.keyboards.reply import admin_menu_keyboard, main_menu_keyboard
+from bot.handlers.catalog_flow import _open_catalog
+from bot.keyboards.inline import (
+    apilarim_nft_menu_keyboard,
+    webapp_inline_keyboard,
+)
+from bot.keyboards.reply import (
+    admin_menu_keyboard,
+    cancel_keyboard,
+    main_menu_keyboard,
+)
+from bot.states import PostStarsState, TopupState
 from bot.ui.custom_emojis import EFFECT_CELEBRATION, ce
 from bot.ui.rich_views import build_welcome_rich_message, send_rich_or_fallback
 from bot.ui.telegram_ui import safe_answer
 from config import Config
-from database.repositories import OrderRepository, UserRepository
+from database.repositories import OrderRepository, ProductRepository, UserRepository
+from services.channel_service import (
+    CHECK_CALLBACK,
+    invalidate_member_cache,
+    is_channel_member,
+    normalize_channel_ref,
+)
 from services.text_service import TextService
 
 router = Router()
+
+DEEP_LINK_SECTIONS: dict[str, tuple[str, str]] = {
+    "gift": ("gift", "catalog_choose_gift"),
+    "premium": ("premium", "catalog_choose_premium"),
+    "smm": ("smm", "catalog_choose_stars"),
+    "stars": ("stars", "catalog_choose_stars"),
+}
+
+
+@router.callback_query(F.data == CHECK_CALLBACK)
+async def handle_channel_check(callback: CallbackQuery, config: Config) -> None:
+    channel_ref = normalize_channel_ref(config.required_channel or "")
+    if channel_ref is None:
+        await callback.answer("Kanal sozlanmagan.", show_alert=True)
+        return
+    invalidate_member_cache(callback.from_user.id)
+    member = await is_channel_member(callback.bot, channel_ref, callback.from_user.id)
+    if not member:
+        await callback.answer(
+            "Siz hali kanalga a'zo bo'lmagansiz. Oldin kanalga kiring.",
+            show_alert=True,
+        )
+        return
+    await callback.answer("✅ A'zolik tasdiqlandi!")
+    if callback.message:
+        await safe_answer(
+            callback.message,
+            f"{ce('check')} <b>Kanal a'zoligi tasdiqlandi!</b>\n\n"
+            "Endi botdan bemalol foydalanishingiz mumkin.",
+        )
 
 
 @router.message(Command("shop", "app"))
@@ -40,20 +85,34 @@ async def handle_start(
     state: FSMContext,
     config: Config,
     user_repo: UserRepository,
+    product_repo: ProductRepository,
     text_service: TextService,
 ) -> None:
     await state.clear()
     referrer_id = None
+    deep_link = ""
     if message.text:
         parts = message.text.split(maxsplit=1)
-        if len(parts) > 1 and parts[1].startswith("ref_") and parts[1][4:].isdigit():
-            referrer_id = int(parts[1][4:])
+        if len(parts) > 1:
+            arg = parts[1].strip()
+            if arg.startswith("ref_") and arg[4:].isdigit():
+                referrer_id = int(arg[4:])
+            else:
+                deep_link = arg
     user, _ = await user_repo.get_or_create(
         user_id=message.from_user.id,
         username=message.from_user.username,
         full_name=message.from_user.full_name,
         referrer_id=referrer_id,
     )
+
+    if deep_link:
+        handled = await _dispatch_deep_link(
+            message, state, deep_link, product_repo, text_service
+        )
+        if handled:
+            return
+
     full_name = str(user.get("full_name") or message.from_user.full_name)
     welcome = text_service.get_text("welcome_message", full_name=full_name)
     rich_msg = build_welcome_rich_message(
@@ -76,6 +135,54 @@ async def handle_start(
             "Stars, Premium, SMM va NFT xizmatlarini zamonaviy ilova orqali boshqaring:",
             reply_markup=webapp_inline_keyboard(config.webapp_url),
         )
+
+
+async def _dispatch_deep_link(
+    message: Message,
+    state: FSMContext,
+    deep_link: str,
+    product_repo: ProductRepository,
+    text_service: TextService,
+) -> bool:
+    if deep_link in DEEP_LINK_SECTIONS:
+        category, prompt_key = DEEP_LINK_SECTIONS[deep_link]
+        await _open_catalog(
+            message, state, category, prompt_key, product_repo, text_service
+        )
+        return True
+    if deep_link == "poststars":
+        await state.set_state(PostStarsState.waiting_for_link)
+        await safe_answer(
+            message,
+            text_service.get_text("post_stars_ask_link"),
+            reply_markup=cancel_keyboard(text_service),
+        )
+        return True
+    if deep_link in {"topup", "pay", "balance"}:
+        await state.set_state(TopupState.waiting_for_amount)
+        await safe_answer(
+            message,
+            text_service.get_text("topup_ask_amount"),
+            reply_markup=cancel_keyboard(text_service),
+        )
+        return True
+    if deep_link == "nft":
+        rent_on = text_service.get_setting("apilarim_rent_enabled", "1") == "1"
+        buy_on = text_service.get_setting("apilarim_nft_enabled", "1") == "1"
+        if not (rent_on or buy_on):
+            await safe_answer(
+                message,
+                f"{ce('warning')} NFT xizmatlari hozircha o‘chirilgan.",
+                reply_markup=main_menu_keyboard(text_service),
+            )
+            return True
+        await safe_answer(
+            message,
+            f"{ce('diamond')} <b>NFT bo‘limi</b>\n\nNFT'larni ijaraga oling yoki sotib oling:",
+            reply_markup=apilarim_nft_menu_keyboard(),
+        )
+        return True
+    return False
 
 
 @router.message(DynamicButtonFilter("btn_cancel"))

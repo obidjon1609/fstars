@@ -18,6 +18,7 @@ from bot.ui.telegram_ui import safe_answer
 from config import Config
 from database.db import LEGACY_DEFAULT_BOT_TEXTS
 from database.repositories import OrderRepository, ProductRepository, UserRepository
+from services.log_service import log_order_created
 from services.order_service import OrderService
 from services.text_service import TextService
 from services.ton_service import uzs_to_stars
@@ -140,6 +141,8 @@ async def process_product_choice(
 async def process_target_input(
     message: Message,
     state: FSMContext,
+    bot: Bot,
+    config: Config,
     user_repo: UserRepository,
     order_repo: OrderRepository,
     text_service: TextService,
@@ -169,7 +172,7 @@ async def process_target_input(
     amount_uzs = int(data.get("price_uzs", 0))
     order_uid = OrderService.generate_order_uid()
 
-    await order_repo.create_order(
+    created = await order_repo.create_order(
         order_uid=order_uid,
         user_id=message.from_user.id,
         order_type=category,
@@ -178,7 +181,9 @@ async def process_target_input(
         amount_uzs=amount_uzs,
         payment_method="p2p_card",
         status="pending",
+        item_title=product_title,
     )
+    await log_order_created(bot, config, created, message.from_user)
     await state.update_data(order_uid=order_uid)
     await state.set_state(CatalogOrderState.waiting_for_payment)
 

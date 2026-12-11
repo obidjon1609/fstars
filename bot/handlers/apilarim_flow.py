@@ -23,6 +23,7 @@ from bot.ui.telegram_ui import safe_answer, safe_edit_text
 from config import Config
 from database.repositories import OrderRepository, UserRepository
 from services.apilarim_service import ApilarimService
+from services.log_service import log_order_created
 from services.order_service import OrderService
 from services.rent_utils import is_valid_ton_address
 from services.text_service import TextService
@@ -170,6 +171,8 @@ async def _send_items_view(
 async def _send_payment(
     message: Message,
     state: FSMContext,
+    bot: Bot,
+    config: Config,
     order_repo: OrderRepository,
     user_repo: UserRepository,
     text_service: TextService,
@@ -182,7 +185,7 @@ async def _send_payment(
     params: dict[str, Any],
 ) -> None:
     order_uid = OrderService.generate_order_uid()
-    await order_repo.create_order(
+    created = await order_repo.create_order(
         order_uid=order_uid,
         user_id=message.from_user.id,
         order_type=order_type,
@@ -194,6 +197,7 @@ async def _send_payment(
         item_title=item_title,
         params=params,
     )
+    await log_order_created(bot, config, created, message.from_user)
     await state.update_data(order_uid=order_uid)
     await state.set_state(ApilarimNftState.waiting_for_payment)
 
@@ -457,6 +461,8 @@ async def apirm_item_cb(
 async def process_rent_days(
     message: Message,
     state: FSMContext,
+    bot: Bot,
+    config: Config,
     apilarim_service: ApilarimService,
     order_repo: OrderRepository,
     user_repo: UserRepository,
@@ -495,6 +501,8 @@ async def process_rent_days(
     await _send_payment(
         message,
         state,
+        bot,
+        config,
         order_repo,
         user_repo,
         text_service,
@@ -518,6 +526,8 @@ async def process_rent_days(
 async def process_buy_recipient(
     message: Message,
     state: FSMContext,
+    bot: Bot,
+    config: Config,
     apilarim_service: ApilarimService,
     order_repo: OrderRepository,
     user_repo: UserRepository,
@@ -563,6 +573,8 @@ async def process_buy_recipient(
     await _send_payment(
         message,
         state,
+        bot,
+        config,
         order_repo,
         user_repo,
         text_service,

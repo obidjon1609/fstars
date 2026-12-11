@@ -1,4 +1,5 @@
 from aiogram import Router
+from services.channel_service import RequiredChannelMiddleware
 from bot.handlers.admin_panel import router as admin_router
 from bot.handlers.apilarim_flow import router as apilarim_router
 from bot.handlers.catalog_flow import router as catalog_router
@@ -25,4 +26,7 @@ def get_main_router() -> Router:
     root.include_router(topup_router)
     root.include_router(apilarim_router)
     root.include_router(user_menu_router)
+    channel_middleware = RequiredChannelMiddleware()
+    root.message.middleware(channel_middleware)
+    root.callback_query.middleware(channel_middleware)
     return root
