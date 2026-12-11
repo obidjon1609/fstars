@@ -252,7 +252,7 @@ async def handle_pay_balance_cb(
     await safe_edit_reply_markup(callback.message, reply_markup=None)
 
     payer = await user_repo.get_by_id(callback.from_user.id)
-    await log_order_paid(bot, config, order, "Balans", payer)
+    await log_order_paid(bot, config, order, "Balans", payer, text_service)
 
     if order["order_type"] == "post_stars":
         await safe_answer(

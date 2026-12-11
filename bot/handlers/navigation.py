@@ -22,6 +22,7 @@ from config import Config
 from database.repositories import OrderRepository, ProductRepository, UserRepository
 from services.channel_service import (
     CHECK_CALLBACK,
+    get_required_channel,
     invalidate_member_cache,
     is_channel_member,
     normalize_channel_ref,
@@ -39,8 +40,11 @@ DEEP_LINK_SECTIONS: dict[str, tuple[str, str]] = {
 
 
 @router.callback_query(F.data == CHECK_CALLBACK)
-async def handle_channel_check(callback: CallbackQuery, config: Config) -> None:
-    channel_ref = normalize_channel_ref(config.required_channel or "")
+async def handle_channel_check(
+    callback: CallbackQuery, config: Config, text_service: TextService
+) -> None:
+    channel_raw = get_required_channel(config, text_service)
+    channel_ref = normalize_channel_ref(channel_raw)
     if channel_ref is None:
         await callback.answer("Kanal sozlanmagan.", show_alert=True)
         return

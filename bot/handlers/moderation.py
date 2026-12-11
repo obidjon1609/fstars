@@ -190,6 +190,7 @@ async def handle_mod_approve(
     audit_repo: AuditRepository,
     order_service: OrderService,
     referral_service: ReferralService,
+    text_service: TextService,
 ) -> None:
     order_uid = callback.data.split(":", 1)[1]
     admin_id = callback.from_user.id
@@ -219,7 +220,11 @@ async def handle_mod_approve(
     await audit_repo.log(admin_id, "approve_order", order_uid)
     await callback.answer("Buyurtma tasdiqlandi!")
     await log_order_paid(
-        bot, config, order, str(order.get("payment_method") or "karta")
+        bot,
+        config,
+        order,
+        str(order.get("payment_method") or "karta"),
+        text_service=text_service,
     )
 
     order_type = order["order_type"]

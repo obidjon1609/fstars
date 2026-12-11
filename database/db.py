@@ -24,6 +24,12 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "apilarim_gifts_enabled": "1",
     "apilarim_rent_enabled": "1",
     "apilarim_nft_enabled": "1",
+    "required_channel": "",
+    "required_channel_link": "",
+    "required_channel_title": "",
+    "logs_channel": "",
+    "logs_channel_link": "",
+    "logs_channel_title": "",
 }
 
 DEFAULT_PRODUCTS: list[tuple[str, str | None, str, int, int]] = [

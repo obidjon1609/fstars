@@ -197,7 +197,7 @@ async def _send_payment(
         item_title=item_title,
         params=params,
     )
-    await log_order_created(bot, config, created, message.from_user)
+    await log_order_created(bot, config, created, message.from_user, text_service)
     await state.update_data(order_uid=order_uid)
     await state.set_state(ApilarimNftState.waiting_for_payment)
 

@@ -561,6 +561,20 @@ def admin_settings_keyboard() -> InlineKeyboardMarkup:
             ],
             [
                 _build_inline_button(
+                    text="Majburiy kanal linki",
+                    callback_data="set_edit:required_channel_link",
+                    style="primary",
+                    icon_custom_emoji_id=ce_id("megaphone"),
+                ),
+                _build_inline_button(
+                    text="Loglar kanali linki",
+                    callback_data="set_edit:logs_channel_link",
+                    style="primary",
+                    icon_custom_emoji_id=ce_id("memo"),
+                ),
+            ],
+            [
+                _build_inline_button(
                     text="Admin Panel",
                     callback_data="adm_nav:hub",
                     icon_custom_emoji_id=ce_id("home"),

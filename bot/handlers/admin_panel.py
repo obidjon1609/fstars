@@ -46,6 +46,7 @@ from database.repositories import (
     UserRepository,
 )
 from services.apilarim_service import ApilarimService
+from services.channel_service import channel_ref_from_link, fetch_channel_title
 from services.gifter_service import GifterService
 from services.pricing_service import PricingService
 from services.rent_utils import is_valid_ton_address
@@ -70,8 +71,15 @@ ALLOWED_SETTING_KEYS = frozenset(
         "apilarim_gifts_enabled",
         "apilarim_rent_enabled",
         "apilarim_nft_enabled",
+        "required_channel_link",
+        "logs_channel_link",
     }
 )
+
+CHANNEL_LINK_SETTINGS: dict[str, tuple[str, str]] = {
+    "required_channel_link": ("required_channel", "required_channel_title"),
+    "logs_channel_link": ("logs_channel", "logs_channel_title"),
+}
 
 APILARIM_ADMIN_SERVICES: tuple[tuple[str, str, str], ...] = (
     ("stars", "apilarim_stars_enabled", "Stars yuborish"),
@@ -888,8 +896,20 @@ async def _settings_text(
         api_bal = "Olishda xatolik"
 
     ton_wallet = text_service.get_setting("ton_wallet") or text_service.get_setting("rent_ton_wallet") or "O‘rnatilmagan"
+    req_channel = (
+        text_service.get_setting("required_channel_title")
+        or text_service.get_setting("required_channel")
+        or "O‘rnatilmagan"
+    )
+    logs_channel = (
+        text_service.get_setting("logs_channel_title")
+        or text_service.get_setting("logs_channel")
+        or "O‘rnatilmagan"
+    )
     return (
         f"{ce('card')} <b>Karta va tizim sozlamalari</b>\n\n"
+        f"{ce('megaphone')} Majburiy kanal: <b>{html.escape(req_channel)}</b>\n"
+        f"{ce('memo')} Loglar kanali: <b>{html.escape(logs_channel)}</b>\n\n"
         f"{ce('card')} Karta: <code>{html.escape(text_service.get_setting('card_number'))}</code>\n"
         f"{ce('user')} Karta egasi: <b>{html.escape(text_service.get_setting('card_holder'))}</b>\n"
         f"{ce('speech')} Support: {html.escape(text_service.get_setting('support_username'))}\n"
@@ -930,11 +950,17 @@ async def set_edit_cb(
         return
     await state.update_data(setting_key=key)
     await state.set_state(AdminState.settings_waiting_value)
-    prompt = (
-        f"{ce('diamond')} TON hamyon manzilini kiriting:"
-        if key == "rent_ton_wallet"
-        else f"{ce('edit')} <code>{html.escape(key)}</code> uchun yangi qiymat kiriting:"
-    )
+    if key in CHANNEL_LINK_SETTINGS:
+        prompt = (
+            f"{ce('megaphone')} Kanal linkini kiriting "
+            "(https://t.me/... yoki @username):"
+        )
+    else:
+        prompt = (
+            f"{ce('diamond')} TON hamyon manzilini kiriting:"
+            if key == "rent_ton_wallet"
+            else f"{ce('edit')} <code>{html.escape(key)}</code> uchun yangi qiymat kiriting:"
+        )
     await safe_answer(
         callback.message, prompt, reply_markup=cancel_keyboard(text_service)
     )
@@ -945,6 +971,7 @@ async def set_edit_cb(
 async def set_save_value(
     message: Message,
     state: FSMContext,
+    bot: Bot,
     text_service: TextService,
     audit_repo: AuditRepository,
 ) -> None:
@@ -954,6 +981,20 @@ async def set_save_value(
         await state.clear()
         return
     val = message.text.strip()
+    channel_ref = None
+    if key in CHANNEL_LINK_SETTINGS:
+        if val:
+            channel_ref = channel_ref_from_link(val)
+            if channel_ref is None:
+                await safe_answer(
+                    message,
+                    f"{ce('warning')} Kanaldan username yoki ID aniqlanmadi. "
+                    "To‘g‘ri t.me linkini kiriting.",
+                )
+                return
+    elif not val:
+        await safe_answer(message, f"{ce('warning')} Qiymat bo‘sh bo‘lmasligi kerak.")
+        return
     if key == "min_post_stars" and (not val.isdigit() or not 1 <= int(val) <= 100_000):
         await safe_answer(message, f"{ce('warning')} Kamida 1, ko‘pi bilan 100 000 bo‘lishi kerak.")
         return
@@ -963,10 +1004,17 @@ async def set_save_value(
     if key in {"stars_uzs_rate", "ton_uzs_rate"} and (not val.isdigit() or int(val) < 1):
         await safe_answer(message, f"{ce('warning')} Musbat butun son kiriting.")
         return
-    if not val:
-        await safe_answer(message, f"{ce('warning')} Qiymat bo‘sh bo‘lmasligi kerak.")
-        return
     await text_service.set_setting(key, val)
+    channel_keys = CHANNEL_LINK_SETTINGS.get(key)
+    if channel_keys:
+        channel_key, title_key = channel_keys
+        channel_title = ""
+        if channel_ref is not None:
+            channel_title = await fetch_channel_title(bot, channel_ref)
+        await text_service.set_setting(
+            channel_key, str(channel_ref) if channel_ref is not None else ""
+        )
+        await text_service.set_setting(title_key, channel_title)
     await audit_repo.log(message.from_user.id, f"update_setting:{key}", val)
     await state.clear()
     await safe_answer(

@@ -56,7 +56,7 @@ async def _fulfill_paid_order(
     amount_uzs = int(order["amount_uzs"])
 
     payer = await user_repo.get_by_id(user_id)
-    await log_order_paid(bot, config, order, method_label, payer)
+    await log_order_paid(bot, config, order, method_label, payer, text_service)
 
     if order_type == "topup":
         await user_repo.credit_balance(user_id, float(amount_uzs))

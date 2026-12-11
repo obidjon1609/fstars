@@ -175,7 +175,7 @@ async def handle_widget_query(
                 status="pending",
                 item_title=f"{stars} ta Post Stars",
             )
-            await log_order_created(bot, config, created_order, query.from_user)
+            await log_order_created(bot, config, created_order, query.from_user, text_service)
             await state.update_data(order_uid=order_uid)
             await state.set_state(PostStarsState.waiting_for_payment)
             await query.answer(

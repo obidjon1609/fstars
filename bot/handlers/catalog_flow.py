@@ -183,7 +183,7 @@ async def process_target_input(
         status="pending",
         item_title=product_title,
     )
-    await log_order_created(bot, config, created, message.from_user)
+    await log_order_created(bot, config, created, message.from_user, text_service)
     await state.update_data(order_uid=order_uid)
     await state.set_state(CatalogOrderState.waiting_for_payment)
 

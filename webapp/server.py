@@ -178,6 +178,7 @@ async def _fulfill_paid_order(
     user_repo: UserRepository = app["user_repo"]
     order_service: OrderService = app["order_service"]
     referral_service: ReferralService = app["referral_service"]
+    text_service: TextService = app["text_service"]
 
     order_uid = str(order["order_uid"])
     order_type = str(order["order_type"])
@@ -185,7 +186,7 @@ async def _fulfill_paid_order(
     amount_uzs = int(order["amount_uzs"])
 
     payer = await user_repo.get_by_id(user_id)
-    await log_order_paid(bot, config, order, method_label, payer)
+    await log_order_paid(bot, config, order, method_label, payer, text_service)
 
     if order_type == "topup":
         await user_repo.credit_balance(user_id, float(amount_uzs))
@@ -596,7 +597,9 @@ async def handle_create_order(request: web.Request) -> web.Response:
         status="pending",
         item_title=item_title,
     )
-    await log_order_created(request.app["bot"], request.app["config"], order, auth_user)
+    await log_order_created(
+        request.app["bot"], request.app["config"], order, auth_user, text_service
+    )
 
     if payment_method == "balance":
         paid = await user_repo.pay_order_from_balance(
@@ -1032,6 +1035,7 @@ async def handle_admin_order_action(request: web.Request) -> web.Response:
     audit_repo: AuditRepository = app["audit_repo"]
     order_service: OrderService = app["order_service"]
     referral_service: ReferralService = app["referral_service"]
+    text_service: TextService = app["text_service"]
 
     order = await order_repo.get_by_uid(order_uid)
     if not order:
@@ -1055,7 +1059,12 @@ async def handle_admin_order_action(request: web.Request) -> web.Response:
 
         payer = await user_repo.get_by_id(user_id)
         await log_order_paid(
-            bot, config, order, str(order.get("payment_method") or "karta"), payer
+            bot,
+            config,
+            order,
+            str(order.get("payment_method") or "karta"),
+            payer,
+            text_service,
         )
 
         if order_type == "topup":
@@ -1332,7 +1341,18 @@ ADMIN_SETTING_BOOL_KEYS = frozenset(
 )
 
 ADMIN_SETTING_TEXT_KEYS = frozenset(
-    {"card_holder", "support_username", "ton_wallet", "rent_ton_wallet"}
+    {
+        "card_holder",
+        "support_username",
+        "ton_wallet",
+        "rent_ton_wallet",
+        "required_channel",
+        "required_channel_link",
+        "required_channel_title",
+        "logs_channel",
+        "logs_channel_link",
+        "logs_channel_title",
+    }
 )
 
 

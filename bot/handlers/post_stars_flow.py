@@ -121,7 +121,7 @@ async def process_post_stars_amount(
         status="pending",
         item_title=f"{stars} ta Post Stars",
     )
-    await log_order_created(bot, config, created, message.from_user)
+    await log_order_created(bot, config, created, message.from_user, text_service)
     await state.update_data(order_uid=order_uid)
     await state.set_state(PostStarsState.waiting_for_payment)
 

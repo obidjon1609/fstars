@@ -67,7 +67,7 @@ async def process_topup_amount(
         status="pending",
         item_title="Hisobni to'ldirish",
     )
-    await log_order_created(bot, config, created, message.from_user)
+    await log_order_created(bot, config, created, message.from_user, text_service)
     await state.update_data(order_uid=order_uid)
     await state.set_state(TopupState.waiting_for_payment)
 
