@@ -1,4 +1,4 @@
-from aiogram import F, Router
+from aiogram import Dispatcher, F, Router
 from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
@@ -26,6 +26,7 @@ from services.channel_service import (
     invalidate_member_cache,
     is_channel_member,
     normalize_channel_ref,
+    take_deferred_update,
 )
 from services.text_service import TextService
 
@@ -41,7 +42,10 @@ DEEP_LINK_SECTIONS: dict[str, tuple[str, str]] = {
 
 @router.callback_query(F.data == CHECK_CALLBACK)
 async def handle_channel_check(
-    callback: CallbackQuery, config: Config, text_service: TextService
+    callback: CallbackQuery,
+    config: Config,
+    text_service: TextService,
+    dispatcher: Dispatcher,
 ) -> None:
     channel_raw = get_required_channel(config, text_service)
     channel_ref = normalize_channel_ref(channel_raw)
@@ -63,6 +67,9 @@ async def handle_channel_check(
             f"{ce('check')} <b>Kanal a'zoligi tasdiqlandi!</b>\n\n"
             "Endi botdan bemalol foydalanishingiz mumkin.",
         )
+    deferred_update = take_deferred_update(callback.from_user.id)
+    if deferred_update is not None:
+        await dispatcher.feed_update(callback.bot, deferred_update)
 
 
 @router.message(Command("shop", "app"))

@@ -10,6 +10,7 @@ from aiogram.types import (
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     Message,
+    Update,
 )
 
 from config import Config
@@ -22,6 +23,8 @@ logger = logging.getLogger(__name__)
 _MEMBER_CACHE: dict[tuple[str, int], tuple[bool, float]] = {}
 _CACHE_TTL = 60.0
 CHECK_CALLBACK = "chan_check"
+_PENDING_UPDATE_TTL = 600.0
+_PENDING_UPDATES: dict[int, tuple[Update, float]] = {}
 
 
 def normalize_channel_ref(raw: str) -> str | int | None:
@@ -66,6 +69,28 @@ async def is_channel_member(bot: Bot, channel: str | int, user_id: int) -> bool:
 def invalidate_member_cache(user_id: int) -> None:
     for key in [k for k in _MEMBER_CACHE if k[1] == int(user_id)]:
         _MEMBER_CACHE.pop(key, None)
+
+
+def defer_user_update(user_id: int, update: Update) -> None:
+    now = time.monotonic()
+    expired = [
+        pending_user_id
+        for pending_user_id, (_, created_at) in _PENDING_UPDATES.items()
+        if now - created_at >= _PENDING_UPDATE_TTL
+    ]
+    for pending_user_id in expired:
+        _PENDING_UPDATES.pop(pending_user_id, None)
+    _PENDING_UPDATES[int(user_id)] = (update, now)
+
+
+def take_deferred_update(user_id: int) -> Update | None:
+    pending = _PENDING_UPDATES.pop(int(user_id), None)
+    if pending is None:
+        return None
+    update, created_at = pending
+    if time.monotonic() - created_at >= _PENDING_UPDATE_TTL:
+        return None
+    return update
 
 
 _TME_LINK_RE = re.compile(
@@ -123,6 +148,8 @@ def get_required_channel_link(config: Config, text_service: Any = None) -> str:
 def channel_join_url(config: Config, text_service: Any = None) -> str | None:
     link = get_required_channel_link(config, text_service)
     if link:
+        if link.startswith("@"):
+            return f"https://t.me/{link.lstrip('@')}"
         return link
     channel = get_required_channel(config, text_service)
     if isinstance(channel, str) and channel.startswith("@"):
@@ -169,7 +196,9 @@ def join_prompt_text(config: Config, text_service: Any = None) -> str:
         f"{ce('megaphone')} <b>Kanalimizga a'zo bo'ling</b>\n\n"
         f"{channel_line}"
         "Botdan foydalanish uchun avval majburiy kanalimizga a'zo bo'lishingiz kerak.\n"
-        "Pastdagi tugma orqali a'zo bo'ling, so'ng <b>\"A'zolikni tekshirish\"</b> tugmasini bosing."
+        "Pastdagi tugma orqali a'zo bo'ling, so'ng <b>\"A'zolikni tekshirish\"</b> tugmasini bosing. "
+        "Yuborgan xabaringiz 10 daqiqa ichida avtomatik davom etadi; "
+        "inline tugmani bosgan bo'lsangiz, uni qayta bosing."
     )
 
 
@@ -222,5 +251,8 @@ class RequiredChannelMiddleware(BaseMiddleware):
         if member:
             return await handler(event, data)
 
+        update = data.get("event_update")
+        if isinstance(update, Update) and update.message is not None:
+            defer_user_update(user.id, update)
         await send_join_prompt(event, config, text_service)
         return None

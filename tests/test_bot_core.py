@@ -1,12 +1,16 @@
 import base64
 import binascii
+from datetime import datetime
 import os
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
+from aiogram.types import Chat, Message, Update, User
 from bot.handlers import get_main_router
+from bot.handlers.navigation import handle_channel_check
 from bot.keyboards.inline import (
     admin_apilarim_keyboard,
     admin_cms_item_keyboard,
@@ -61,6 +65,14 @@ from database import (
     SettingsRepository,
     TextRepository,
     UserRepository,
+)
+from services.channel_service import (
+    RequiredChannelMiddleware,
+    channel_join_keyboard,
+    channel_join_url,
+    defer_user_update,
+    invalidate_member_cache,
+    take_deferred_update,
 )
 from services.gifter_service import extract_error_code
 from services.pricing_service import PricingService
@@ -210,6 +222,81 @@ class RentUtilityTests(unittest.TestCase):
         self.assertFalse(is_valid_tx_reference("https://example.com/tx/123"))
         self.assertTrue(is_valid_tc_link("tc://account?id=123"))
         self.assertFalse(is_valid_tc_link("https://example.com"))
+
+
+class RequiredChannelTests(unittest.IsolatedAsyncioTestCase):
+    def test_at_username_is_formatted_as_join_button_url(self) -> None:
+        with patch.dict(
+            os.environ,
+            {
+                "REQUIRED_CHANNEL": "@publicchannel",
+                "REQUIRED_CHANNEL_LINK": "@publicchannel",
+            },
+            clear=False,
+        ):
+            config = load_config()
+
+        self.assertEqual(channel_join_url(config), "https://t.me/publicchannel")
+        keyboard = channel_join_keyboard(config)
+        self.assertEqual(
+            keyboard.inline_keyboard[0][0].url, "https://t.me/publicchannel"
+        )
+
+    async def test_blocked_message_is_saved_for_later(self) -> None:
+        user_id = 987654322
+        invalidate_member_cache(user_id)
+        message = Message(
+            message_id=1,
+            date=datetime.now(),
+            chat=Chat(id=user_id, type="private"),
+            from_user=User(id=user_id, is_bot=False, first_name="User"),
+            text="/start",
+        )
+        update = Update(update_id=12346, message=message)
+        bot = SimpleNamespace(
+            get_chat_member=AsyncMock(return_value=SimpleNamespace(status="left"))
+        )
+        handler = AsyncMock()
+        data = {
+            "config": None,
+            "text_service": FakeTextService({}),
+            "bot": bot,
+            "event_update": update,
+        }
+        middleware = RequiredChannelMiddleware()
+
+        with patch.dict(os.environ, {"REQUIRED_CHANNEL": "@required"}, clear=False):
+            data["config"] = load_config()
+        with patch("services.channel_service.send_join_prompt", new_callable=AsyncMock):
+            await middleware(handler, message, data)
+
+        handler.assert_not_awaited()
+        self.assertIs(take_deferred_update(user_id), update)
+
+    async def test_confirmed_membership_replays_deferred_update_once(self) -> None:
+        user_id = 987654321
+        invalidate_member_cache(user_id)
+        deferred_update = Update(update_id=12345)
+        defer_user_update(user_id, deferred_update)
+        bot = SimpleNamespace(
+            get_chat_member=AsyncMock(return_value=SimpleNamespace(status="member"))
+        )
+        callback = SimpleNamespace(
+            bot=bot,
+            from_user=SimpleNamespace(id=user_id),
+            message=None,
+            answer=AsyncMock(),
+        )
+        dispatcher = SimpleNamespace(feed_update=AsyncMock())
+        text_service = FakeTextService({})
+
+        with patch.dict(os.environ, {"REQUIRED_CHANNEL": "@required"}, clear=False):
+            config = load_config()
+
+        await handle_channel_check(callback, config, text_service, dispatcher)
+        await handle_channel_check(callback, config, text_service, dispatcher)
+
+        dispatcher.feed_update.assert_awaited_once_with(bot, deferred_update)
 
 
 class BugfixAndUiTests(unittest.IsolatedAsyncioTestCase):
