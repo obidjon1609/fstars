@@ -1,3 +1,7 @@
+* {
+  -webkit-tap-highlight-color: transparent;
+}
+
 :root {
   /* Base Light (Creamy Liquid default) Tokens */
   --bg-cream: #FAF6F0;
@@ -799,11 +803,6 @@ html, body {
 .nav-segment:hover,
 .seg-btn:hover {
   color: var(--ink-primary);
-}
-
-.nav-segment:focus-visible,
-.seg-btn:focus-visible {
-  box-shadow: 0 0 0 2px var(--accent-color);
 }
 
 .nav-segment.is-active,
