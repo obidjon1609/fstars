@@ -142,6 +142,7 @@
     rentLoaded: false,
     rentReqSeq: 0,
     myRentals: [],
+    rentalsError: "",
     tgStatus: { connected: false, link: "" },
     tgPollTimer: null,
 
@@ -305,11 +306,16 @@
       headers["Content-Type"] = "application/json";
     }
     const resp = await fetch(url, { ...options, headers });
+    const rawBody = await resp.text();
     let data = null;
     try {
-      data = await resp.json();
+      data = rawBody ? JSON.parse(rawBody) : {};
     } catch {
-      data = { ok: false, message: "Server javobini o‘qib bo‘lmadi." };
+      data = {
+        ok: false,
+        code: "INVALID_RESPONSE",
+        message: `Server javobini o‘qib bo‘lmadi (HTTP ${resp.status}).`,
+      };
     }
     if (!resp.ok || !data?.ok) {
       const msg =
@@ -1530,21 +1536,26 @@
   }
 
   async function loadMyRentals() {
-    try {
-      const [rentRes, tgRes] = await Promise.all([
-        apiFetch("/api/v2/rent/my"),
-        apiFetch("/api/v2/rent/tg/status").catch(() => ({ ok: false })),
-      ]);
-      state.myRentals = rentRes.result?.items || [];
-      if (tgRes.ok && tgRes.result) {
-        state.tgStatus = tgRes.result;
-      }
-      $("#rent-my-count").textContent = String(state.myRentals.length);
-      $("#cabinet-active-rentals").textContent = String(state.myRentals.length);
+    const [rentResult, tgRes] = await Promise.all([
+      apiFetch("/api/v2/rent/my").then((value) => ({ value })).catch((error) => ({ error })),
+      apiFetch("/api/v2/rent/tg/status").catch(() => ({ ok: false })),
+    ]);
+    state.tgStatus = tgRes.ok && tgRes.result ? tgRes.result : { connected: false };
+    if ("error" in rentResult) {
+      state.myRentals = [];
+      state.rentalsError = rentResult.error.message;
+      $("#rent-my-count").textContent = "—";
+      $("#cabinet-active-rentals").textContent = "—";
       renderMyRentals();
-    } catch {
-      // ignore
+      showToast(rentResult.error.message, true);
+      return;
     }
+
+    state.myRentals = rentResult.value.result?.items || [];
+    state.rentalsError = "";
+    $("#rent-my-count").textContent = String(state.myRentals.length);
+    $("#cabinet-active-rentals").textContent = String(state.myRentals.length);
+    renderMyRentals();
   }
 
   function renderMyRentals() {
@@ -1565,13 +1576,18 @@
         });
       } else {
         tgActions.innerHTML = `<button type="button" class="btn-obsidian" id="btn-tg-connect">${ico("ico-link", 16)}<span>Telegram ulash</span></button>`;
-        $("#btn-tg-connect")?.addEventListener("click", handleTgConnect);
+        $("#btn-tg-connect")?.addEventListener("click", (event) =>
+          handleTgConnect(event.currentTarget)
+        );
       }
     }
 
     if (!listEl) return;
     if (!state.myRentals.length) {
-      listEl.innerHTML = `<div class="glass-card empty-state">${ico("ico-clock", 28)}<span>Hozircha faol NFT Gift ijaralaringiz yo‘q.</span></div>`;
+      const emptyMessage = state.rentalsError
+        ? esc(state.rentalsError)
+        : "Hozircha faol NFT Gift ijaralaringiz yo‘q.";
+      listEl.innerHTML = `<div class="glass-card empty-state">${ico("ico-clock", 28)}<span>${emptyMessage}</span></div>`;
       return;
     }
 
@@ -1624,13 +1640,23 @@
     });
   }
 
-  async function handleTgConnect() {
+  async function handleTgConnect(button) {
+    setBtnLoading(button, true, "Telegram ulanmoqda...");
     try {
       const resp = await apiFetch("/api/v2/rent/tg/connect", {
         method: "POST",
         body: JSON.stringify({}),
       });
-      const link = resp.result?.link || resp.result?.auth_url || resp.result?.url || "";
+      const result = resp.result?.result || resp.result || {};
+      const link =
+        result.link ||
+        result.auth_url ||
+        result.auth_link ||
+        result.telegram_auth_url ||
+        result.telegram_link ||
+        result.login_url ||
+        result.url ||
+        "";
       if (link) {
         openSheet("Telegram Profilni Ulash", `
           <p class="card-sub">Quyidagi havola orqali Telegram hisobingizni tasdiqlang. Tasdiqlangach oyna avtomatik yangilanadi.</p>
@@ -1655,10 +1681,15 @@
           }
         }, 3000);
       } else {
-        showToast("Ulanish havolasi olinmadi.", true);
+        showToast(
+          resp.message || resp.notice || "Ulanish havolasi olinmadi. Qayta urinib ko‘ring.",
+          true
+        );
       }
     } catch (err) {
       showToast(err.message, true);
+    } finally {
+      setBtnLoading(button, false);
     }
   }
 
@@ -2536,6 +2567,9 @@
   // ----- Event Listeners -----
   function bindEvents() {
     bindHomePromoDrag();
+    $("#btn-tg-connect")?.addEventListener("click", (event) =>
+      handleTgConnect(event.currentTarget)
+    );
 
     $$("[data-nav]").forEach((el) => {
       el.addEventListener("click", (e) => {

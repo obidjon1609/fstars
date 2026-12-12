@@ -27,7 +27,7 @@ from services.order_service import OrderService
 from services.referral_service import ReferralService
 from services.text_service import TextService
 from webapp.auth import AuthError, verify_telegram_init_data
-from webapp.server import _scale_price_fields, create_app
+from webapp.server import APP_APILARIM_SERVICE, _scale_price_fields, create_app
 from webapp.timezone_theme import resolve_timezone_theme
 
 
@@ -122,6 +122,20 @@ class FakeGifterService:
 
     async def get_price_info(self) -> dict:
         return {"ok": True, "result": {"price_per_star": "200", "currency": "UZS"}}
+
+
+class FakeApilarimService:
+    def __init__(self, gifts_response: dict) -> None:
+        self.gifts_response = gifts_response
+
+    async def get_nft_gifts(self, **kwargs) -> dict:
+        return self.gifts_response
+
+    async def get_pricing(self) -> dict:
+        return {"ok": False, "httpStatus": 502}
+
+    async def get_nft_collections(self, *args, **kwargs) -> dict:
+        return {"ok": True, "result": {"collections": []}}
 
 
 class FakeTonService:
@@ -223,6 +237,7 @@ class WebAppApiTests(unittest.IsolatedAsyncioTestCase):
             referral_service=self.referral_service,
             ton_service=self.ton_service,
         )
+        self.app = app
         self.client = TestClient(TestServer(app))
         await self.client.start_server()
 
@@ -389,6 +404,44 @@ class WebAppApiTests(unittest.IsolatedAsyncioTestCase):
             json={"nft_address": "0:" + "a" * 64, "wallet_address": "0:" + "b" * 64},
         )
         self.assertEqual(nft_disabled.status, 403)
+
+    async def test_nft_marketplace_returns_upstream_failure_status(self) -> None:
+        self.app[APP_APILARIM_SERVICE] = FakeApilarimService(
+            {
+                "ok": False,
+                "code": "UPSTREAM_ERROR",
+                "httpStatus": 200,
+                "message": "Provider error",
+            }
+        )
+
+        response = await self.client.get(
+            "/api/v2/nft/gifts", headers=self._headers()
+        )
+
+        self.assertEqual(response.status, 502)
+        payload = await response.json()
+        self.assertFalse(payload["ok"])
+        self.assertEqual(payload["message"], "Provider error")
+
+    async def test_nft_paid_plan_uses_fallback_state(self) -> None:
+        self.app[APP_APILARIM_SERVICE] = FakeApilarimService(
+            {
+                "ok": False,
+                "code": "PAID_PLAN_REQUIRED",
+                "httpStatus": 403,
+                "message": "Paid plan required",
+            }
+        )
+
+        response = await self.client.get(
+            "/api/v2/nft/gifts", headers=self._headers()
+        )
+
+        self.assertEqual(response.status, 200)
+        payload = await response.json()
+        self.assertTrue(payload["ok"])
+        self.assertTrue(payload["paid_plan_required"])
 
     async def test_order_params_json_roundtrip(self) -> None:
         await self.user_repo.get_or_create(1001, "uz_user", "Azizbek")

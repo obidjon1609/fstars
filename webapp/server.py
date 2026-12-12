@@ -2220,23 +2220,33 @@ async def handle_v2_nft_gifts(request: web.Request) -> web.Response:
     if collections_resp.get("ok"):
         result = collections_resp.get("result")
         if isinstance(result, dict) and isinstance(result.get("collections"), list):
-            collections = result["collections"]
+            collections = _scale_price_fields(result["collections"], factor)
     raw = gifts_resp.get("raw") if isinstance(gifts_resp.get("raw"), dict) else {}
-    return web.json_response(
-        {
-            "ok": False,
-            "source": "apilarim",
-            "paid_plan_required": gifts_resp.get("code") == "PAID_PLAN_REQUIRED",
-            "notice": gifts_resp.get("message") or "NFT katalogi hozircha mavjud emas.",
-            "code": gifts_resp.get("code") or "UPSTREAM_ERROR",
-            "httpStatus": gifts_resp.get("httpStatus") or 502,
-            "total_on_sale": raw.get("total_on_sale"),
-            "collections": collections,
-            "ton_rate_uzs": ton_rate,
-            "markup_percent": markup,
-            "result": {"items": [], "total": 0, "cursor": ""},
-        }
-    )
+    notice = gifts_resp.get("message") or "NFT katalogi hozircha mavjud emas."
+    paid_plan_required = gifts_resp.get("code") == "PAID_PLAN_REQUIRED"
+    payload = {
+        "ok": paid_plan_required,
+        "source": "apilarim",
+        "paid_plan_required": paid_plan_required,
+        "notice": notice,
+        "code": gifts_resp.get("code") or "UPSTREAM_ERROR",
+        "httpStatus": gifts_resp.get("httpStatus") or 502,
+        "total_on_sale": raw.get("total_on_sale"),
+        "collections": collections,
+        "ton_rate_uzs": ton_rate,
+        "markup_percent": markup,
+        "result": {"items": [], "total": 0, "cursor": ""},
+    }
+    if paid_plan_required:
+        return web.json_response(payload)
+
+    status = int(gifts_resp.get("httpStatus") or 502)
+    if not 400 <= status < 600:
+        status = 502
+    payload["ok"] = False
+    payload["message"] = notice
+    payload["error"] = {"code": payload["code"], "message": notice}
+    return web.json_response(payload, status=status)
 
 
 async def handle_v2_nft_quote(request: web.Request) -> web.Response:
