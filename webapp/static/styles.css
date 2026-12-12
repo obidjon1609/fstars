@@ -858,6 +858,18 @@ html[data-scheme="dark"] .top-bar::before {
   }
 }
 
+html[data-glass-effect="blur"] .top-bar {
+  background: var(--topbar-bg);
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+  border-bottom: 1px solid var(--card-border);
+  box-shadow: none;
+}
+
+html[data-glass-effect="blur"] .top-bar::before {
+  display: none;
+}
+
 .top-bar-inner {
   position: relative;
   z-index: 1;
@@ -3241,6 +3253,17 @@ html[data-scheme="dark"] .mobile-dock::before {
   }
 }
 
+html[data-glass-effect="blur"] .mobile-dock {
+  background: var(--dock-bg);
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+  box-shadow: 0 18px 38px -12px rgba(0, 0, 0, 0.24), 0 4px 12px rgba(0, 0, 0, 0.08);
+}
+
+html[data-glass-effect="blur"] .mobile-dock::before {
+  display: none;
+}
+
 html[data-dock="full"] .mobile-dock {
   left: 0;
   transform: none;
@@ -3277,6 +3300,12 @@ html[data-dock="icons"] .mobile-dock {
     0 4px 12px rgba(0, 0, 0, 0.10),
     inset 0 1px 0 rgba(255, 255, 255, 0.44),
     inset 0 -1px 0 rgba(255, 255, 255, 0.10);
+}
+
+html[data-glass-effect="blur"] .mobile-dock .dock-glider {
+  background: var(--glider-bg);
+  border: 1px solid var(--glider-border);
+  box-shadow: var(--glider-shadow);
 }
 
 .dock-btn {

@@ -26,6 +26,7 @@
         root.setAttribute("data-theme", cfg.theme || "creamy");
         if (cfg.accent && cfg.accent !== "auto") root.setAttribute("data-accent", cfg.accent);
         if (cfg.glassStyle) root.setAttribute("data-glass", cfg.glassStyle);
+        root.setAttribute("data-glass-effect", cfg.glassEffect || "liquid");
         if (cfg.radius) root.setAttribute("data-radius", cfg.radius);
         if (cfg.density) root.setAttribute("data-density", cfg.density);
         root.setAttribute("data-font", cfg.font === "jakarta" || !cfg.font ? "onest" : cfg.font);
@@ -43,7 +44,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=Manrope:wght@500;600;700;800&family=Onest:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="stylesheet" href="/static/styles.css?v=20261212-nft-spotlight-promos-v1">
+  <link rel="stylesheet" href="/static/styles.css?v=20261212-glass-mode-v1">
 </head>
 <body>
   <!-- Crisp Vector Icon Sprite (Real Lucide-grade & Telegram Emblem SVGs) -->
@@ -1105,6 +1106,16 @@
             </div>
 
             <div class="studio-group">
+              <span class="field-label">Navbar va header shisha effekti</span>
+              <div class="segmented-control glass-pill-track is-full cols-2" id="studio-glass-effect-tabs">
+                <span class="seg-glider" aria-hidden="true"></span>
+                <button type="button" class="seg-btn is-active" data-glass-effect="liquid">Liquid Glass</button>
+                <button type="button" class="seg-btn" data-glass-effect="blur">Klassik blur</button>
+              </div>
+              <span class="field-meta">Klassik blur darajasi pastdagi xiralik slayderi bilan boshqariladi.</span>
+            </div>
+
+            <div class="studio-group">
               <div class="field-top">
                 <label for="studio-blur-slider" class="field-label">Panel xiraligi (Blur)</label>
                 <span class="field-meta tabular" id="studio-blur-val">18 px</span>
@@ -1358,6 +1369,6 @@
 
   <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
 
-  <script src="/static/app.js?v=20261212-nft-spotlight-promos-v1"></script>
+  <script src="/static/app.js?v=20261212-glass-mode-v1"></script>
 </body>
 </html>

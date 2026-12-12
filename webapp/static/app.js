@@ -25,6 +25,10 @@
     matte: "Frost Card",
     liquid: "Translucent Glass",
   };
+  const GLASS_EFFECT_LABELS = {
+    liquid: "Liquid Glass",
+    blur: "Klassik blur",
+  };
   const DOCK_LABELS = {
     floating: "Suzuvchi navbar",
     full: "To‘liq navbar",
@@ -56,6 +60,7 @@
       theme: "creamy",
       accent: "auto",
       glassStyle: "liquid",
+      glassEffect: "liquid",
       blurPx: 24,
       radius: "standard",
       font: "onest",
@@ -424,6 +429,7 @@
       root.removeAttribute("data-accent");
     }
     root.setAttribute("data-glass", cfg.glassStyle || "solid");
+    root.setAttribute("data-glass-effect", cfg.glassEffect || "liquid");
     root.setAttribute("data-radius", cfg.radius || "standard");
     root.setAttribute("data-density", cfg.density || "comfortable");
     root.setAttribute("data-font", cfg.font === "jakarta" || !cfg.font ? "onest" : cfg.font);
@@ -510,6 +516,9 @@
     $$("#studio-glass-tabs [data-glass-style]").forEach((b) =>
       b.classList.toggle("is-active", b.dataset.glassStyle === cfg.glassStyle)
     );
+    $$("#studio-glass-effect-tabs [data-glass-effect]").forEach((b) =>
+      b.classList.toggle("is-active", b.dataset.glassEffect === (cfg.glassEffect || "liquid"))
+    );
     const blurSlider = $("#studio-blur-slider");
     if (blurSlider) blurSlider.value = String(cfg.blurPx ?? 18);
     const blurVal = $("#studio-blur-val");
@@ -561,7 +570,8 @@
           : "Kungi rejim";
     const activeCount = ["stars", "premium", "gifts", "rent", "nft"].filter((k) => mods[k] !== false).length;
     const summaryText = `${themeLabel} · ${schemeLabel}`;
-    const subText = `${GLASS_LABELS[cfg.glassStyle] || "Tactile Card"} · ${DOCK_LABELS[cfg.dockStyle] || "Suzuvchi navbar"} · ${activeCount}/5 bo‘lim faol`;
+    const glassEffectLabel = GLASS_EFFECT_LABELS[cfg.glassEffect] || GLASS_EFFECT_LABELS.liquid;
+    const subText = `${GLASS_LABELS[cfg.glassStyle] || "Tactile Card"} · ${glassEffectLabel} · ${DOCK_LABELS[cfg.dockStyle] || "Suzuvchi navbar"} · ${activeCount}/5 bo‘lim faol`;
 
     if ($("#design-live-summary")) $("#design-live-summary").textContent = summaryText;
     if ($("#design-live-sub")) $("#design-live-sub").textContent = subText;
@@ -2659,6 +2669,14 @@
     $$("#studio-glass-tabs [data-glass-style]").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.custom.glassStyle = btn.dataset.glassStyle;
+        triggerHaptic("light");
+        applyCustomization(true);
+      });
+    });
+
+    $$("#studio-glass-effect-tabs [data-glass-effect]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.custom.glassEffect = btn.dataset.glassEffect;
         triggerHaptic("light");
         applyCustomization(true);
       });
