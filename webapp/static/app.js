@@ -1933,6 +1933,7 @@
     const title = item?.nft_name || "NFT Gift sotib olish";
     const presetAddr = item?.nft_address || "";
     const priceLabel = item?.price_uzs ? formatUzs(item.price_uzs) : "Jonli API narxi";
+    const defaultUsername = state.user?.username || "";
 
     openSheet(title, `
       ${
@@ -1963,18 +1964,26 @@
       </div>
 
       <div class="field-block">
-        <label for="sheet-nft-username" class="field-label">Yoki Telegram @username (ixtiyoriy)</label>
+        <div class="field-top">
+          <label for="sheet-nft-username" class="field-label">Yoki Telegram @username (ixtiyoriy)</label>
+          ${defaultUsername ? `<button type="button" class="text-action-btn" id="sheet-nft-self">${ico("ico-user", 13)}<span>O‘zimga</span></button>` : ""}
+        </div>
         <div class="glass-input-wrap">
           <span class="input-prefix">@</span>
-          <input id="sheet-nft-username" class="glass-input" type="text" placeholder="username">
+          <input id="sheet-nft-username" class="glass-input" type="text" value="${esc(defaultUsername)}" placeholder="username">
         </div>
       </div>
 
       <button type="button" class="btn-obsidian btn-full" id="sheet-nft-submit">
-        <span>Xaridni tasdiqlash</span>
+        <span>Xaridni amalga oshirish</span>
         ${ico("ico-arrow-right", 17, "svg-ico-arrow")}
       </button>
     `);
+
+    $("#sheet-nft-self")?.addEventListener("click", () => {
+      $("#sheet-nft-username").value = defaultUsername;
+      $("#sheet-nft-wallet").value = "";
+    });
 
     $("#sheet-nft-submit").addEventListener("click", async () => {
       const btn = $("#sheet-nft-submit");
@@ -2113,6 +2122,63 @@
     }
   }
 
+  async function repeatCompletedOrder(order, button) {
+    if (!order) return;
+    const username = String(order.target || "").replace(/^@+/, "");
+    if (!username) {
+      showToast("Avvalgi buyurtmada qabul qiluvchi topilmadi.", true);
+      return;
+    }
+
+    setBtnLoading(button, true, "...");
+    try {
+      if (order.kind === "stars") {
+        const unit = Number(state.pricing.stars?.unit_uzs || 250);
+        await apiFetch("/api/v2/stars/buy", {
+          method: "POST",
+          body: JSON.stringify({
+            username,
+            amount: order.quantity,
+            sale_price_uzs: order.quantity * unit,
+            idempotency_key: makeIdempotencyKey("repeat-stars"),
+          }),
+        });
+        showToast(`${formatNum(order.quantity)} Stars @${username} ga yuborildi!`);
+      } else if (order.kind === "premium") {
+        const tier = (state.pricing.premium || []).find((item) => Number(item.months) === order.duration);
+        await apiFetch("/api/v2/premium/buy", {
+          method: "POST",
+          body: JSON.stringify({
+            username,
+            duration: order.duration,
+            sale_price_uzs: tier ? tier.price_uzs : undefined,
+            idempotency_key: makeIdempotencyKey("repeat-prem"),
+          }),
+        });
+        showToast(`@${username} uchun ${order.duration} oylik Premium yuborildi!`);
+      } else if (order.kind === "gift" && order.giftId) {
+        await apiFetch("/api/v2/gift/buy", {
+          method: "POST",
+          body: JSON.stringify({
+            username,
+            gift_id: order.giftId,
+            comment: "",
+            anonymous: false,
+            sale_price_uzs: order.amount,
+            idempotency_key: makeIdempotencyKey("repeat-gift"),
+          }),
+        });
+        showToast(`Gift @${username} ga qayta yuborildi!`);
+      }
+      refreshBalance();
+      loadOrdersAndCabinet();
+    } catch (err) {
+      showToast(err.message, true);
+    } finally {
+      setBtnLoading(button, false);
+    }
+  }
+
   async function loadOrdersAndCabinet() {
     renderCabinetProfile();
     renderBotStatusCard();
@@ -2147,6 +2213,10 @@
         amount: o.cost_uzs || 0,
         status: String(o.status || ""),
         createdAt: o.created_at || "",
+        target: o.params?.username ? `@${o.params.username}` : "",
+        quantity: o.params?.amount ? Number(o.params.amount) : 0,
+        duration: o.params?.duration ? Number(o.params.duration) : 0,
+        giftId: o.params?.gift_id || "",
       }));
 
       const normalizedLocal = localOrders.map((o) => ({
@@ -2157,6 +2227,10 @@
         amount: o.amount_uzs || 0,
         status: String(o.status || ""),
         createdAt: o.created_at || "",
+        target: o.target || "",
+        quantity: Number(o.quantity || 0),
+        duration: o.order_type === "premium" ? Number(o.quantity || 0) : 0,
+        giftId: "",
       }));
 
       const orders = normalizedApi.length ? [...normalizedApi, ...normalizedLocal] : normalizedLocal;
@@ -2220,6 +2294,11 @@
           const statusCls = isOk ? "" : isPend ? " is-pending" : " is-failed";
           const statusText = statusLabels[stLower] || o.status || "—";
           const metaParts = [o.createdAt, o.id ? `#${o.id.slice(-8)}` : ""].filter(Boolean).join(" · ");
+          const canRepeat = isOk && (
+            (o.kind === "stars" && o.quantity > 0 && o.target) ||
+            (o.kind === "premium" && o.duration > 0 && o.target) ||
+            (o.kind === "gift" && o.giftId && o.target)
+          );
           return `
             <div class="order-row" data-aos="fade-up" data-aos-delay="${Math.min(idx, 10) * 24}" style="--i:${idx}">
               <div class="order-row-main">
@@ -2232,11 +2311,15 @@
               <div class="order-row-right">
                 <strong class="tabular">${formatUzs(o.amount)}</strong>
                 <span class="order-status-text${statusCls}">${esc(statusText)}</span>
+                ${canRepeat ? `<button type="button" class="order-repeat-btn" data-repeat-index="${idx}">${ico("ico-refresh", 13)}<span>Yana</span></button>` : ""}
               </div>
             </div>
           `;
         })
         .join("");
+      listEl.querySelectorAll("[data-repeat-index]").forEach((button) => {
+        button.addEventListener("click", () => repeatCompletedOrder(orders[Number(button.dataset.repeatIndex)], button));
+      });
       refreshAOS(listEl);
     } catch (err) {
       if (reqSeq !== state.ordersReqSeq) return;

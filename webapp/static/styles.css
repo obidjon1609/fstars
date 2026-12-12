@@ -2599,6 +2599,30 @@ html[data-grid="single"] .gift-emoji-stage { font-size: 56px; }
   font-weight: 700;
 }
 
+.order-repeat-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  align-self: flex-end;
+  min-height: 30px;
+  margin-top: 3px;
+  padding: 5px 9px;
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.order-repeat-btn:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
 .order-status-text {
   font-size: 11.5px;
   font-weight: 700;
