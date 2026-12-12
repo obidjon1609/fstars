@@ -43,7 +43,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=Manrope:wght@500;600;700;800&family=Onest:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="stylesheet" href="/static/styles.css?v=20261212-nft-focus-v1">
+  <link rel="stylesheet" href="/static/styles.css?v=20261212-nft-spotlight-promos-v1">
 </head>
 <body>
   <!-- Crisp Vector Icon Sprite (Real Lucide-grade & Telegram Emblem SVGs) -->
@@ -369,6 +369,75 @@
 
       <!-- SECTION 1: TELEGRAM STARS -->
       <section class="view-section is-active" id="view-stars" aria-labelledby="heading-stars">
+        <section class="home-promo-rail" id="home-promo-rail" aria-label="FStars xizmatlari">
+          <div class="home-promo-track">
+            <div class="home-promo-group" id="home-promo-primary">
+              <button type="button" class="home-promo-card" data-nav="premium" data-promo-module="premium" data-promo-theme="premium">
+                <span class="promo-card-copy">
+                  <span class="promo-card-eyebrow">PREMIUM</span>
+                  <strong>Telegram Premium</strong>
+                  <span>Obuna imkoniyatlarini ko‘ring</span>
+                  <span class="promo-card-cta">Ko‘rib chiqish <span aria-hidden="true">→</span></span>
+                </span>
+                <span class="promo-card-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="25" height="25"><use href="#ico-premium"/></svg>
+                </span>
+              </button>
+              <button type="button" class="home-promo-card" data-nav="nft" data-promo-module="nft" data-promo-theme="nft">
+                <span class="promo-card-copy">
+                  <span class="promo-card-eyebrow">NFT BOZORI</span>
+                  <strong>NFT sovg‘alar bozori</strong>
+                  <span>Kolleksiyalardagi lotlarni kashf eting</span>
+                  <span class="promo-card-cta">Bozorga o‘tish <span aria-hidden="true">→</span></span>
+                </span>
+                <span class="promo-card-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="25" height="25"><use href="#ico-nft"/></svg>
+                </span>
+              </button>
+              <button type="button" class="home-promo-card" data-nav="gifts" data-promo-module="gifts" data-promo-theme="gifts">
+                <span class="promo-card-copy">
+                  <span class="promo-card-eyebrow">GIFT KATALOGI</span>
+                  <strong>Telegram Giftlar</strong>
+                  <span>Sovg‘alar katalogini ko‘ring</span>
+                  <span class="promo-card-cta">Katalogni ochish <span aria-hidden="true">→</span></span>
+                </span>
+                <span class="promo-card-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="25" height="25"><use href="#ico-gift"/></svg>
+                </span>
+              </button>
+            </div>
+            <div class="home-promo-group" aria-hidden="true">
+              <button type="button" class="home-promo-card" data-nav="premium" data-promo-module="premium" data-promo-theme="premium" tabindex="-1">
+                <span class="promo-card-copy">
+                  <span class="promo-card-eyebrow">PREMIUM</span>
+                  <strong>Telegram Premium</strong>
+                  <span>Obuna imkoniyatlarini ko‘ring</span>
+                  <span class="promo-card-cta">Ko‘rib chiqish <span aria-hidden="true">→</span></span>
+                </span>
+                <span class="promo-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="25" height="25"><use href="#ico-premium"/></svg></span>
+              </button>
+              <button type="button" class="home-promo-card" data-nav="nft" data-promo-module="nft" data-promo-theme="nft" tabindex="-1">
+                <span class="promo-card-copy">
+                  <span class="promo-card-eyebrow">NFT BOZORI</span>
+                  <strong>NFT sovg‘alar bozori</strong>
+                  <span>Kolleksiyalardagi lotlarni kashf eting</span>
+                  <span class="promo-card-cta">Bozorga o‘tish <span aria-hidden="true">→</span></span>
+                </span>
+                <span class="promo-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="25" height="25"><use href="#ico-nft"/></svg></span>
+              </button>
+              <button type="button" class="home-promo-card" data-nav="gifts" data-promo-module="gifts" data-promo-theme="gifts" tabindex="-1">
+                <span class="promo-card-copy">
+                  <span class="promo-card-eyebrow">GIFT KATALOGI</span>
+                  <strong>Telegram Giftlar</strong>
+                  <span>Sovg‘alar katalogini ko‘ring</span>
+                  <span class="promo-card-cta">Katalogni ochish <span aria-hidden="true">→</span></span>
+                </span>
+                <span class="promo-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="25" height="25"><use href="#ico-gift"/></svg></span>
+              </button>
+            </div>
+          </div>
+        </section>
+
         <div class="section-intro" data-aos="fade-up">
           <div class="section-intro-copy">
             <p class="kicker">
@@ -722,6 +791,7 @@
         </div>
 
         <div id="nft-market-pane">
+          <div class="nft-featured" id="nft-featured" hidden></div>
           <div class="collections-scroller" id="nft-collections-strip" aria-label="NFT Sotuv kolleksiyalari"></div>
 
           <div class="glass-card filter-toolbar">
@@ -1253,6 +1323,25 @@
     </nav>
   </div>
 
+  <dialog class="nft-artwork-viewer" id="nft-artwork-viewer" aria-labelledby="nft-viewer-title">
+    <div class="nft-viewer-shell">
+      <button type="button" class="glass-icon-btn nft-viewer-close" id="btn-nft-viewer-close" aria-label="Rasmni yopish">
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><use href="#ico-close"/></svg>
+      </button>
+      <div class="nft-viewer-art">
+        <img id="nft-viewer-image" alt="">
+      </div>
+      <div class="nft-viewer-details">
+        <div class="nft-viewer-copy">
+          <h2 id="nft-viewer-title"></h2>
+          <span id="nft-viewer-collection"></span>
+          <strong class="tabular" id="nft-viewer-price"></strong>
+        </div>
+        <button type="button" class="btn-obsidian nft-viewer-buy" id="btn-nft-viewer-buy">Sotib olish</button>
+      </div>
+    </div>
+  </dialog>
+
   <!-- Native Sheet Dialog -->
   <dialog class="glass-sheet" id="action-sheet" aria-modal="true">
     <div class="sheet-shell">
@@ -1269,6 +1358,6 @@
 
   <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
 
-  <script src="/static/app.js?v=20261211-loader-v5"></script>
+  <script src="/static/app.js?v=20261212-nft-spotlight-promos-v1"></script>
 </body>
 </html>

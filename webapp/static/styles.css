@@ -1125,6 +1125,175 @@ html[data-scheme="dark"] .top-bar::before {
   width: 100%;
 }
 
+.home-promo-rail {
+  width: 100%;
+  margin: 0 0 18px;
+  overflow: hidden;
+  border-radius: 20px;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 4%, #000 96%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 4%, #000 96%, transparent);
+}
+
+.home-promo-track {
+  display: flex;
+  width: max-content;
+  animation: homePromoMarquee 36s linear infinite;
+}
+
+.home-promo-rail:hover .home-promo-track,
+.home-promo-rail:focus-within .home-promo-track {
+  animation-play-state: paused;
+}
+
+.home-promo-group {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 12px;
+  padding-right: 12px;
+}
+
+.home-promo-card {
+  --promo-accent: var(--accent-blue);
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: min(78vw, 330px);
+  min-height: 116px;
+  padding: 14px 16px;
+  overflow: hidden;
+  border: 1px solid var(--card-border);
+  border-radius: 19px;
+  background: linear-gradient(
+    120deg,
+    color-mix(in srgb, var(--promo-accent) 15%, var(--glass-bg)),
+    color-mix(in srgb, var(--glass-bg) 94%, transparent) 78%
+  );
+  box-shadow: var(--shadow-soft), var(--highlight-top);
+  color: var(--ink-primary);
+  appearance: none;
+  -webkit-appearance: none;
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+  transition: transform 180ms var(--spring), border-color 180ms ease;
+}
+
+.home-promo-card[data-promo-theme="premium"] { --promo-accent: var(--accent-rose); }
+.home-promo-card[data-promo-theme="nft"] { --promo-accent: var(--accent-blue); }
+.home-promo-card[data-promo-theme="gifts"] { --promo-accent: var(--accent-amber); }
+
+.home-promo-card::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  width: 160px;
+  height: 160px;
+  top: -88px;
+  right: -42px;
+  border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in srgb, var(--promo-accent) 24%, transparent), transparent 70%);
+  pointer-events: none;
+}
+
+.home-promo-card:hover,
+.home-promo-card:focus-visible {
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--promo-accent) 42%, var(--border-specular));
+}
+
+.home-promo-card:focus-visible {
+  outline: 2px solid var(--promo-accent);
+  outline-offset: 3px;
+}
+
+.home-promo-card[hidden] { display: none !important; }
+.home-promo-rail[hidden] { display: none !important; }
+
+.promo-card-copy {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+}
+
+.promo-card-eyebrow {
+  color: var(--promo-accent);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.promo-card-copy strong {
+  overflow: hidden;
+  max-width: 100%;
+  font-size: 15px;
+  font-weight: 800;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.promo-card-copy > span:not(.promo-card-eyebrow):not(.promo-card-cta) {
+  color: var(--ink-secondary);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.promo-card-cta {
+  margin-top: 3px;
+  color: var(--promo-accent);
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.promo-card-icon {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  width: 46px;
+  height: 46px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--promo-accent) 24%, transparent);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--promo-accent) 13%, transparent);
+  color: var(--promo-accent);
+}
+
+@keyframes homePromoMarquee {
+  to { transform: translateX(-50%); }
+}
+
+html[data-motion="reduced"] .home-promo-rail {
+  overflow-x: auto;
+  -webkit-mask-image: none;
+  mask-image: none;
+  scroll-snap-type: x mandatory;
+}
+
+html[data-motion="reduced"] .home-promo-track { animation: none; }
+html[data-motion="reduced"] .home-promo-group { scroll-snap-align: start; }
+html[data-motion="reduced"] .home-promo-group[aria-hidden="true"] { display: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .home-promo-rail {
+    overflow-x: auto;
+    -webkit-mask-image: none;
+    mask-image: none;
+    scroll-snap-type: x mandatory;
+  }
+  .home-promo-track { animation: none; }
+  .home-promo-group { scroll-snap-align: start; }
+  .home-promo-group[aria-hidden="true"] { display: none; }
+}
+
 /* View Transitions & Staggered Card Animations */
 .view-section {
   animation: viewEnter 300ms var(--spring) both;
@@ -1992,6 +2161,176 @@ html[data-grid="triple"] .collections-all-grid {
 
 .product-card:hover .product-media img {
   transform: scale(1.045);
+}
+
+.nft-featured {
+  margin-bottom: 18px;
+}
+
+.nft-featured[hidden] {
+  display: none !important;
+}
+
+.nft-featured-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow: hidden;
+  border: 1px solid var(--card-border);
+  border-radius: 24px;
+  background: var(--glass-bg);
+  box-shadow: var(--shadow-glass), var(--highlight-top);
+}
+
+.nft-featured-art {
+  position: relative;
+  display: grid;
+  min-width: 0;
+  aspect-ratio: 1.12 / 1;
+  place-items: center;
+  overflow: hidden;
+  background:
+    radial-gradient(80% 75% at 50% 35%, color-mix(in srgb, var(--accent-color) 20%, transparent), transparent 78%),
+    var(--surface-pedestal);
+}
+
+.nft-featured-art img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+  transition: transform 420ms var(--spring);
+}
+
+.nft-featured-art:hover img {
+  transform: scale(1.025);
+}
+
+.nft-artwork-trigger {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  place-items: center;
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: zoom-in;
+}
+
+.nft-featured-zoom {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+  background: rgba(8, 10, 14, 0.58);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.nft-featured-placeholder {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  place-items: center;
+  color: var(--accent-color);
+}
+
+.nft-featured-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 10px;
+  padding: clamp(20px, 5vw, 36px);
+}
+
+.nft-featured-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--accent-color);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.nft-featured-collection {
+  color: var(--ink-muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.nft-featured-copy h2 {
+  margin: 0;
+  color: var(--ink-primary);
+  font-size: clamp(1.4rem, 4vw, 2rem);
+  line-height: 1.12;
+  overflow-wrap: anywhere;
+}
+
+.nft-featured-price {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.nft-featured-price strong {
+  color: var(--ink-primary);
+  font-size: clamp(1.2rem, 3.5vw, 1.65rem);
+  font-weight: 800;
+}
+
+.nft-featured-price span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.nft-featured-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.nft-featured-actions button {
+  min-height: 42px;
+  padding: 9px 14px;
+  border-radius: 12px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+@media (min-width: 700px) {
+  .nft-featured-card {
+    grid-template-columns: minmax(0, 1.08fr) minmax(280px, 0.92fr);
+  }
+  .nft-featured-art {
+    min-height: 340px;
+    aspect-ratio: auto;
+  }
+  .nft-featured-art img {
+    position: absolute;
+    inset: 0;
+  }
 }
 
 .gift-emoji-stage {
@@ -2989,6 +3328,112 @@ html[data-dock="icons"] .mobile-dock {
 
 .dock-btn:active {
   transform: scale(0.92);
+}
+
+/* Fullscreen NFT Artwork Viewer */
+dialog.nft-artwork-viewer {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+  color: #F8FAFC;
+}
+
+dialog.nft-artwork-viewer::backdrop {
+  background: rgba(5, 7, 11, 0.94);
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
+}
+
+.nft-viewer-shell {
+  position: relative;
+  display: grid;
+  width: 100%;
+  height: 100%;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 18px;
+  padding: max(72px, calc(env(safe-area-inset-top) + 60px)) clamp(16px, 4vw, 44px) max(20px, env(safe-area-inset-bottom));
+}
+
+.nft-viewer-close {
+  position: absolute;
+  top: max(14px, env(safe-area-inset-top));
+  right: max(14px, env(safe-area-inset-right));
+  z-index: 1;
+}
+
+.nft-viewer-art {
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+  place-items: center;
+}
+
+.nft-viewer-art img {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: 20px;
+  object-fit: contain;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.42);
+}
+
+.nft-viewer-details {
+  display: flex;
+  width: min(100%, 980px);
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  margin: 0 auto;
+}
+
+.nft-viewer-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.nft-viewer-copy h2 {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: #F8FAFC;
+  font-size: clamp(18px, 4vw, 26px);
+}
+
+.nft-viewer-copy span {
+  color: rgba(248, 250, 252, 0.68);
+  font-size: 13px;
+}
+
+.nft-viewer-copy strong {
+  margin-top: 4px;
+  color: #F8FAFC;
+  font-size: 15px;
+}
+
+.nft-viewer-buy {
+  min-width: 150px;
+  min-height: 44px;
+  flex: 0 0 auto;
+}
+
+@media (max-width: 520px) {
+  .nft-viewer-details {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .nft-viewer-buy {
+    width: 100%;
+  }
 }
 
 /* Native Sheet Dialog */

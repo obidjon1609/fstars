@@ -147,6 +147,7 @@
     nftSort: "min_bid_asc",
     nftSearch: "",
     nftGifts: [],
+    nftViewerItem: null,
     nftCursor: "",
     nftTotal: 0,
     nftLoadingMore: false,
@@ -484,6 +485,14 @@
       const anyNft = mods.rent !== false || mods.nft !== false;
       dockNftBtn.hidden = !anyNft;
       dockNftBtn.dataset.nav = mods.rent !== false ? "rent" : "nft";
+    }
+    $$("[data-promo-module]").forEach((card) => {
+      card.hidden = mods[card.dataset.promoModule] === false;
+    });
+    const promoRail = $("#home-promo-rail");
+    const primaryPromos = $$("#home-promo-primary [data-promo-module]");
+    if (promoRail) {
+      promoRail.hidden = !primaryPromos.some((card) => !card.hidden);
     }
     $("#mob-switch-rent")?.toggleAttribute("hidden", mods.rent === false);
     $("#mob-switch-nft")?.toggleAttribute("hidden", mods.nft === false);
@@ -1699,6 +1708,11 @@
       state.nftCursor = "";
       state.nftTotal = 0;
       state.nftGifts = [];
+      const featured = $("#nft-featured");
+      if (featured) {
+        featured.hidden = true;
+        featured.innerHTML = "";
+      }
       if (grid) {
         grid.innerHTML = Array.from({ length: 9 }, () => `<div class="skeleton-card"></div>`).join("");
       }
@@ -1825,16 +1839,88 @@
     });
   }
 
+  function openNftArtworkViewer(item) {
+    const viewer = $("#nft-artwork-viewer");
+    if (!viewer || !item.preview_url) return;
+
+    state.nftViewerItem = item;
+    const title = item.nft_name || item.title || "NFT Gift";
+    $("#nft-viewer-image").src = item.preview_url;
+    $("#nft-viewer-image").alt = title;
+    $("#nft-viewer-title").textContent = title;
+    $("#nft-viewer-collection").textContent = item.collection || item.model || "NFT Gift";
+    $("#nft-viewer-price").textContent = formatUzs(item.price_uzs || item.cost_uzs || 0);
+    if (!viewer.open) viewer.showModal();
+  }
+
+  function renderNftFeatured(item, idx) {
+    const feature = $("#nft-featured");
+    if (!feature) return;
+    if (!item) {
+      feature.hidden = true;
+      feature.innerHTML = "";
+      return;
+    }
+
+    const title = item.nft_name || item.title || "NFT Gift";
+    const collection = item.collection || item.model || "Collectible NFT";
+    const priceUzs = item.price_uzs || item.cost_uzs || 0;
+    const priceTon = item.price_ton || 0;
+    feature.innerHTML = `
+      <article class="nft-featured-card">
+        <div class="nft-featured-art">
+          ${
+            item.preview_url
+              ? `<button type="button" class="nft-artwork-trigger" data-nft-view-index="${idx}" aria-label="NFT tasvirini kattalashtirish: ${esc(title)}">
+                   <img src="${esc(item.preview_url)}" alt="${esc(title)}" loading="eager">
+                   <span class="nft-featured-zoom">${ico("ico-search", 18)} Kattalashtirish</span>
+                 </button>`
+              : `<div class="nft-featured-placeholder">${ico("ico-nft", 84)}</div>`
+          }
+        </div>
+        <div class="nft-featured-copy">
+          <span class="nft-featured-kicker">${ico("ico-nft", 15)} Bozorda tanlangan NFT</span>
+          <span class="nft-featured-collection">${esc(collection)}</span>
+          <h2>${esc(title)}</h2>
+          <div class="nft-featured-price">
+            <strong class="tabular">${formatUzs(priceUzs)}</strong>
+            ${priceTon ? `<span class="tabular">${ico("ico-ton", 13)} ${priceTon} TON</span>` : ""}
+          </div>
+          <div class="nft-featured-actions">
+            <button type="button" class="btn-obsidian" data-nft-buy-index="${idx}">Sotib olish</button>
+            ${item.preview_url ? `<button type="button" class="btn-glass" data-nft-view-index="${idx}">To‘liq ko‘rish</button>` : ""}
+          </div>
+        </div>
+      </article>
+    `;
+    feature.hidden = false;
+    feature.querySelectorAll("[data-nft-view-index]").forEach((button) => {
+      button.addEventListener("click", () => openNftArtworkViewer(item));
+    });
+    feature.querySelector("[data-nft-buy-index]")?.addEventListener("click", () => openNftBuySheet(item));
+    refreshAOS(feature);
+  }
+
   function renderNftGiftsGrid() {
     const grid = $("#nft-gifts-grid");
     if (!grid) return;
     if (!state.nftGifts.length) {
+      renderNftFeatured(null, -1);
       grid.innerHTML = `<div class="glass-card empty-state">${ico("ico-inbox", 28)}<span>Bu filtr bo‘yicha sotuvdagi NFT giftlar topilmadi.</span></div>`;
       return;
     }
 
-    grid.innerHTML = state.nftGifts
-      .map((item, idx) => {
+    const imageIndex = state.nftGifts.findIndex((item) => Boolean(item.preview_url));
+    const featuredIndex = imageIndex >= 0 ? imageIndex : 0;
+    const featuredItem = state.nftGifts[featuredIndex];
+    renderNftFeatured(featuredItem, featuredIndex);
+
+    const remainingItems = state.nftGifts
+      .map((item, idx) => ({ item, idx }))
+      .filter(({ idx }) => idx !== featuredIndex);
+
+    grid.innerHTML = remainingItems
+      .map(({ item, idx }) => {
         const title = item.nft_name || item.title || "NFT Gift";
         const priceUzs = item.price_uzs || item.cost_uzs || 0;
         const priceTon = item.price_ton || 0;
@@ -1844,7 +1930,7 @@
             <div class="product-media">
               ${
                 item.preview_url
-                  ? `<img src="${esc(item.preview_url)}" alt="${esc(title)}" loading="lazy">`
+                  ? `<button type="button" class="nft-artwork-trigger" data-nft-view-index="${idx}" aria-label="NFT tasvirini kattalashtirish: ${esc(title)}"><img src="${esc(item.preview_url)}" alt="${esc(title)}" loading="lazy"></button>`
                   : `<div class="gift-emoji-stage">${ico("ico-nft", 34)}</div>`
               }
             </div>
@@ -1864,6 +1950,10 @@
       })
       .join("");
 
+    grid.querySelectorAll("[data-nft-view-index]").forEach((btn) => {
+      const item = state.nftGifts[Number(btn.dataset.nftViewIndex)];
+      if (item) btn.addEventListener("click", () => openNftArtworkViewer(item));
+    });
     grid.querySelectorAll("[data-nft-idx]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const item = state.nftGifts[Number(btn.dataset.nftIdx)];
@@ -2359,6 +2449,21 @@
     });
     $("#action-sheet")?.addEventListener("click", (e) => {
       if (e.target === $("#action-sheet")) closeSheet();
+    });
+    $("#btn-nft-viewer-close")?.addEventListener("click", () => {
+      $("#nft-artwork-viewer")?.close();
+    });
+    $("#nft-artwork-viewer")?.addEventListener("click", (e) => {
+      if (e.target === $("#nft-artwork-viewer")) $("#nft-artwork-viewer").close();
+    });
+    $("#nft-artwork-viewer")?.addEventListener("close", () => {
+      state.nftViewerItem = null;
+    });
+    $("#btn-nft-viewer-buy")?.addEventListener("click", () => {
+      const item = state.nftViewerItem;
+      if (!item) return;
+      $("#nft-artwork-viewer")?.close();
+      openNftBuySheet(item);
     });
 
     // Stars controls
