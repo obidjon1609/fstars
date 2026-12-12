@@ -382,7 +382,11 @@ def admin_cms_item_keyboard(key: str) -> InlineKeyboardMarkup:
 
 
 def admin_pricing_menu_keyboard(
-    auto_price_enabled: str, markup_percent: int
+    auto_price_enabled: str,
+    markup_percent: int,
+    nft_markup_mode: str = "Foiz",
+    nft_markup_value: str = "20%",
+    stars_api_surcharge: int = 0,
 ) -> InlineKeyboardMarkup:
     is_auto = auto_price_enabled == "1"
     auto_label = "Yoqilgan" if is_auto else "O‘chirilgan"
@@ -408,6 +412,25 @@ def admin_pricing_menu_keyboard(
                     callback_data="auto_price_markup",
                     icon_custom_emoji_id=ce_id("chart_up"),
                 ),
+            ],
+            [
+                _build_inline_button(
+                    text=f"NFT ustamasi: {nft_markup_mode}",
+                    callback_data="nft_markup_mode_toggle",
+                    icon_custom_emoji_id=ce_id("diamond"),
+                ),
+                _build_inline_button(
+                    text=f"Qiymat: {nft_markup_value}",
+                    callback_data="nft_markup_value",
+                    icon_custom_emoji_id=ce_id("chart_up"),
+                ),
+            ],
+            [
+                _build_inline_button(
+                    text=f"Stars API: +{stars_api_surcharge:,} so‘m/⭐",
+                    callback_data="stars_api_surcharge",
+                    icon_custom_emoji_id=ce_id("star"),
+                )
             ],
             [
                 _build_inline_button(

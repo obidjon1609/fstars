@@ -22,6 +22,8 @@ class AdminState(StatesGroup):
     cms_waiting_value = State()
     price_waiting_post_star = State()
     price_waiting_markup = State()
+    price_waiting_nft_markup = State()
+    price_waiting_stars_surcharge = State()
     product_add_title = State()
     product_add_price = State()
     product_edit_price = State()

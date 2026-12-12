@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 from sqlite3 import IntegrityError
 import time
+from decimal import Decimal, ROUND_CEILING
 from typing import Any
 from aiogram import Bot
 from aiogram.types import (
@@ -43,7 +44,7 @@ from services.apilarim_service import ApilarimService
 from services.gifter_service import GifterService
 from services.log_service import log_order_created, log_order_paid
 from services.order_service import OrderService, APILARIM_ORDER_TYPES
-from services.pricing_service import sync_star_prices
+from services.pricing_service import nft_price_markup_factor, sync_star_prices
 from services.referral_service import ReferralService
 from services.rent_utils import (
     format_ton,
@@ -1568,10 +1569,12 @@ def _pricing_payload(resp: dict[str, Any]) -> dict[str, Any] | None:
 PRICE_UZS_KEYS = frozenset(
     {
         "price_uzs",
+        "price_per_day_uzs",
         "unit_uzs",
         "daily_uzs",
         "rent_uzs",
         "cost_uzs",
+        "floor_uzs",
         "min_price_uzs",
         "total_uzs",
         "sale_price_uzs",
@@ -1579,20 +1582,21 @@ PRICE_UZS_KEYS = frozenset(
 )
 
 
-def _price_markup_factor(text_service: TextService) -> float:
+def _price_markup_factor(text_service: TextService) -> Decimal:
     markup = text_service.get_int_setting("price_markup_percent", 20)
     markup = max(0, min(500, markup))
-    return 1.0 + markup / 100.0
+    return (Decimal("100") + markup) / Decimal("100")
 
 
-def _marked_price(value: Any, factor: float) -> Any:
+def _marked_price(value: Any, factor: Decimal | float) -> Any:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return value
-    return int(math.ceil(float(value) * factor))
+    amount = Decimal(str(value)) * Decimal(str(factor))
+    return int(amount.to_integral_value(rounding=ROUND_CEILING))
 
 
-def _scale_price_fields(node: Any, factor: float) -> Any:
-    if factor == 1.0:
+def _scale_price_fields(node: Any, factor: Decimal | float) -> Any:
+    if Decimal(str(factor)) == Decimal("1"):
         return node
     if isinstance(node, dict):
         return {
@@ -1616,6 +1620,8 @@ def _apply_bot_pricing(
     star_price = text_service.get_int_setting("post_star_price_uzs", 250)
     ton_rate = text_service.get_int_setting("ton_uzs_rate", 35000)
     markup_percent = text_service.get_int_setting("price_markup_percent", 20)
+    nft_factor = nft_price_markup_factor(text_service)
+    nft_markup_percent = float((nft_factor - Decimal("1")) * Decimal("100"))
 
     if not isinstance(pricing_data, dict):
         return {
@@ -1631,11 +1637,11 @@ def _apply_bot_pricing(
             ],
             "nft_rent": {
                 "ton_rate_uzs": ton_rate if ton_rate > 0 else 35000,
-                "markup_percent": markup_percent,
+                "markup_percent": nft_markup_percent,
             },
             "nft_buy": {
                 "ton_rate_uzs": ton_rate if ton_rate > 0 else 35000,
-                "markup_percent": markup_percent,
+                "markup_percent": nft_markup_percent,
             },
         }
 
@@ -1657,7 +1663,7 @@ def _apply_bot_pricing(
             section = dict(section)
             if ton_rate > 0:
                 section["ton_rate_uzs"] = ton_rate
-            section["markup_percent"] = markup_percent
+            section["markup_percent"] = nft_markup_percent
             data[key] = section
     return data
 
@@ -1666,6 +1672,15 @@ def _marked_upstream(resp: dict[str, Any], text_service: TextService) -> dict[st
     """Apply the bot markup to customer-facing UZS prices in an upstream payload."""
     factor = _price_markup_factor(text_service)
     if factor == 1.0 or not isinstance(resp, dict):
+        return resp
+    return _scale_price_fields(resp, factor)
+
+
+def _marked_nft_upstream(
+    resp: dict[str, Any], text_service: TextService
+) -> dict[str, Any]:
+    factor = nft_price_markup_factor(text_service)
+    if factor == Decimal("1") or not isinstance(resp, dict):
         return resp
     return _scale_price_fields(resp, factor)
 
@@ -1977,7 +1992,7 @@ async def handle_v2_rent_collections(request: web.Request) -> web.Response:
     data = await _apilarim(request).get_rent_collections(
         request.query.get("refresh") == "1"
     )
-    return _send_upstream_result(_marked_upstream(data, text_service))
+    return _send_upstream_result(_marked_nft_upstream(data, text_service))
 
 
 async def handle_v2_rent_attributes(request: web.Request) -> web.Response:
@@ -1988,7 +2003,7 @@ async def handle_v2_rent_attributes(request: web.Request) -> web.Response:
         raise ApiError("VALIDATION_ERROR", "collection_address parametri kerak.")
     text_service: TextService = request.app[APP_TEXT_SERVICE]
     data = await _apilarim(request).get_rent_attributes(collection_address)
-    return _send_upstream_result(_marked_upstream(data, text_service))
+    return _send_upstream_result(_marked_nft_upstream(data, text_service))
 
 
 async def handle_v2_rent_gifts(request: web.Request) -> web.Response:
@@ -2008,7 +2023,7 @@ async def handle_v2_rent_gifts(request: web.Request) -> web.Response:
         cursor=str(q.get("cursor") or "").strip(),
     )
     text_service: TextService = request.app[APP_TEXT_SERVICE]
-    return _send_upstream_result(_marked_upstream(data, text_service))
+    return _send_upstream_result(_marked_nft_upstream(data, text_service))
 
 
 async def handle_v2_rent_quote(request: web.Request) -> web.Response:
@@ -2020,7 +2035,7 @@ async def handle_v2_rent_quote(request: web.Request) -> web.Response:
         raise ApiError("VALIDATION_ERROR", "nft_address parametri kerak.")
     text_service: TextService = request.app[APP_TEXT_SERVICE]
     data = await _apilarim(request).get_rent_quote(nft_address=nft_address, days=days)
-    return _send_upstream_result(_marked_upstream(data, text_service))
+    return _send_upstream_result(_marked_nft_upstream(data, text_service))
 
 
 async def handle_v2_rent_buy(request: web.Request) -> web.Response:
@@ -2041,7 +2056,7 @@ async def handle_v2_rent_buy(request: web.Request) -> web.Response:
         )
         cost = _extract_quote_cost(quote_resp)
         if cost:
-            sale_price = _marked_price(cost, _price_markup_factor(text_service))
+            sale_price = _marked_price(cost, nft_price_markup_factor(text_service))
     data = await apilarim.buy_rent(
         nft_address=nft_address,
         days=days,
@@ -2075,7 +2090,7 @@ async def handle_v2_rent_extend(request: web.Request) -> web.Response:
         quote_resp = await apilarim.get_rent_quote(nft_address=nft_address, days=days)
         cost = _extract_quote_cost(quote_resp)
         if cost:
-            sale_price = _marked_price(cost, _price_markup_factor(text_service))
+            sale_price = _marked_price(cost, nft_price_markup_factor(text_service))
     data = await apilarim.extend_rent(
         nft_address=nft_address,
         order_id=order_id,
@@ -2145,7 +2160,7 @@ async def handle_v2_nft_collections(request: web.Request) -> web.Response:
     data = await _apilarim(request).get_nft_collections(
         request.query.get("refresh") == "1"
     )
-    return _send_upstream_result(_marked_upstream(data, text_service))
+    return _send_upstream_result(_marked_nft_upstream(data, text_service))
 
 
 async def handle_v2_nft_gifts(request: web.Request) -> web.Response:
@@ -2163,7 +2178,7 @@ async def handle_v2_nft_gifts(request: web.Request) -> web.Response:
 
     apilarim = _apilarim(request)
     text_service: TextService = request.app[APP_TEXT_SERVICE]
-    factor = _price_markup_factor(text_service)
+    factor = nft_price_markup_factor(text_service)
     gifts_resp, pricing_resp, collections_resp = await asyncio.gather(
         apilarim.get_nft_gifts(
             collection_address=collection_address,
@@ -2181,14 +2196,14 @@ async def handle_v2_nft_gifts(request: web.Request) -> web.Response:
     if not isinstance(nft_buy, dict):
         nft_buy = {}
     ton_rate = float(nft_buy.get("ton_rate_uzs") or 9533.11)
-    markup = float(nft_buy.get("markup_percent") or 5)
+    markup = float(nft_buy.get("markup_percent", 5))
 
     if gifts_resp.get("ok"):
         collections: list[Any] = []
         if collections_resp.get("ok"):
             result = collections_resp.get("result")
             if isinstance(result, dict) and isinstance(result.get("collections"), list):
-                collections = result["collections"]
+                collections = _scale_price_fields(result["collections"], factor)
         return web.json_response(
             {
                 "ok": True,
@@ -2232,7 +2247,7 @@ async def handle_v2_nft_quote(request: web.Request) -> web.Response:
         raise ApiError("VALIDATION_ERROR", "nft_address parametri kerak.")
     text_service: TextService = request.app[APP_TEXT_SERVICE]
     data = await _apilarim(request).get_nft_quote(nft_address)
-    return _send_upstream_result(_marked_upstream(data, text_service))
+    return _send_upstream_result(_marked_nft_upstream(data, text_service))
 
 
 async def handle_v2_nft_buy(request: web.Request) -> web.Response:
@@ -2260,7 +2275,7 @@ async def handle_v2_nft_buy(request: web.Request) -> web.Response:
         quote_resp = await apilarim.get_nft_quote(nft_address)
         cost = _extract_quote_cost(quote_resp)
         if cost:
-            sale_price = _marked_price(cost, _price_markup_factor(text_service))
+            sale_price = _marked_price(cost, nft_price_markup_factor(text_service))
     data = await apilarim.buy_nft(
         nft_address=nft_address,
         wallet_address=wallet_address,

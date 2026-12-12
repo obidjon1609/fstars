@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import tempfile
+from decimal import Decimal, InvalidOperation
 from typing import Any
 from aiogram import Bot, F, Router
 from aiogram.exceptions import TelegramRetryAfter
@@ -192,20 +193,41 @@ def _pricing_menu_text(
     auto_label = "yoqilgan" if auto_enabled else "o‘chirilgan"
     markup = text_service.get_int_setting("price_markup_percent", 20)
     sell_price = text_service.get_int_setting("post_star_price_uzs", 250)
+    nft_mode = text_service.get_setting("nft_markup_mode", "percent")
+    nft_markup = (
+        f"x{html.escape(text_service.get_setting('nft_markup_multiplier', '1.2'))}"
+        if nft_mode == "multiplier"
+        else f"{text_service.get_int_setting('nft_markup_percent', markup)}%"
+    )
+    surcharge = text_service.get_int_setting("stars_api_surcharge_uzs", 0)
     return (
         f"{ce('money')} <b>Tarif va narxlar</b>\n\n"
         f"{ce('star')} Sotuv narxi: <b>{sell_price:,} so‘m / ⭐</b>\n"
         f"{ce('laptop')} API tannarxi: <b>{api_cost}</b>\n"
         f"{ce('robot')} Avtonarx: <b>{auto_label}</b>\n"
-        f"{ce('chart_up')} Ustama: <b>{markup}%</b>\n\n"
-        "Avtonarx API tannarxini ustama bilan hisoblab, har 5 daqiqada yangilaydi."
+        f"{ce('chart_up')} Umumiy API ustamasi: <b>{markup}%</b>\n"
+        f"{ce('diamond')} NFT ustamasi: <b>{nft_markup}</b>\n"
+        f"{ce('star')} Stars API qo‘shimchasi: <b>+{surcharge:,} so‘m / ⭐</b>\n\n"
+        "Avtonarx API tannarxiga umumiy foiz va har bir ⭐ uchun qo‘shimchani qo‘shib, "
+        "har 5 daqiqada yangilaydi."
     )
 
 
 def _pricing_menu_keyboard(text_service: TextService) -> InlineKeyboardMarkup:
+    nft_mode = text_service.get_setting("nft_markup_mode", "percent")
+    nft_markup_mode = "Ko‘paytirgich" if nft_mode == "multiplier" else "Foiz"
+    fallback_markup = text_service.get_int_setting("price_markup_percent", 20)
+    nft_markup_value = (
+        f"x{text_service.get_setting('nft_markup_multiplier', '1.2')}"
+        if nft_mode == "multiplier"
+        else f"{text_service.get_int_setting('nft_markup_percent', fallback_markup)}%"
+    )
     return admin_pricing_menu_keyboard(
         text_service.get_setting("auto_price_enabled", "1"),
         text_service.get_int_setting("price_markup_percent", 20),
+        nft_markup_mode,
+        nft_markup_value,
+        text_service.get_int_setting("stars_api_surcharge_uzs", 0),
     )
 
 
@@ -624,6 +646,156 @@ async def save_auto_price_markup(
         message,
         _pricing_menu_text(text_service, price_info)
         + (f"\n\n{ce('check')} Narx API asosida yangilandi." if synced else ""),
+        reply_markup=_pricing_menu_keyboard(text_service),
+    )
+
+
+@router.callback_query(F.data == "nft_markup_mode_toggle", IsAdminFilter())
+async def nft_markup_mode_toggle_cb(
+    callback: CallbackQuery,
+    text_service: TextService,
+    gifter_service: GifterService,
+    audit_repo: AuditRepository,
+) -> None:
+    current = text_service.get_setting("nft_markup_mode", "percent")
+    new_mode = "multiplier" if current != "multiplier" else "percent"
+    await text_service.set_setting("nft_markup_mode", new_mode)
+    await audit_repo.log(callback.from_user.id, "update_nft_markup_mode", new_mode)
+    price_info = await gifter_service.get_price_info()
+    await safe_edit_text(
+        callback.message,
+        _pricing_menu_text(text_service, price_info),
+        reply_markup=_pricing_menu_keyboard(text_service),
+    )
+    await callback.answer("NFT ustama turi o‘zgartirildi.")
+
+
+@router.callback_query(F.data == "nft_markup_value", IsAdminFilter())
+async def nft_markup_value_cb(
+    callback: CallbackQuery, state: FSMContext, text_service: TextService
+) -> None:
+    mode = text_service.get_setting("nft_markup_mode", "percent")
+    await state.set_state(AdminState.price_waiting_nft_markup)
+    prompt = (
+        "NFT narxiga qo‘llanadigan ko‘paytirgichni kiriting (1–100, masalan: 1.5 yoki 2):"
+        if mode == "multiplier"
+        else "NFT narxiga qo‘shiladigan foizni kiriting (0–500):"
+    )
+    await safe_answer(
+        callback.message,
+        f"{ce('diamond')} {prompt}",
+        reply_markup=cancel_keyboard(text_service),
+    )
+    await callback.answer()
+
+
+@router.message(
+    AdminState.price_waiting_nft_markup,
+    F.text,
+    ~F.text.startswith("/"),
+    IsAdminFilter(),
+)
+async def save_nft_markup_value(
+    message: Message,
+    state: FSMContext,
+    text_service: TextService,
+    gifter_service: GifterService,
+    audit_repo: AuditRepository,
+) -> None:
+    raw = message.text.strip().replace(",", ".")
+    mode = text_service.get_setting("nft_markup_mode", "percent")
+    if mode == "multiplier":
+        try:
+            multiplier = Decimal(raw)
+        except (InvalidOperation, ValueError):
+            multiplier = Decimal("0")
+        if (
+            not multiplier.is_finite()
+            or not Decimal("1") <= multiplier <= Decimal("100")
+        ):
+            await safe_answer(
+                message,
+                f"{ce('warning')} Ko‘paytirgich 1 dan 100 gacha bo‘lishi kerak (masalan: 1.5).",
+            )
+            return
+        value = format(multiplier.normalize(), "f")
+        setting_key = "nft_markup_multiplier"
+    else:
+        if not raw.isdigit() or not 0 <= int(raw) <= 500:
+            await safe_answer(
+                message,
+                f"{ce('warning')} NFT foizi 0 dan 500 gacha butun son bo‘lishi kerak.",
+            )
+            return
+        value = raw
+        setting_key = "nft_markup_percent"
+
+    await text_service.set_setting(setting_key, value)
+    await audit_repo.log(
+        message.from_user.id, "update_nft_markup_value", f"{mode}:{value}"
+    )
+    await state.clear()
+    price_info = await gifter_service.get_price_info()
+    await safe_answer(
+        message,
+        _pricing_menu_text(text_service, price_info),
+        reply_markup=_pricing_menu_keyboard(text_service),
+    )
+
+
+@router.callback_query(F.data == "stars_api_surcharge", IsAdminFilter())
+async def stars_api_surcharge_cb(
+    callback: CallbackQuery, state: FSMContext, text_service: TextService
+) -> None:
+    await state.set_state(AdminState.price_waiting_stars_surcharge)
+    await safe_answer(
+        callback.message,
+        f"{ce('star')} Har bir ⭐ uchun API tannarxiga qo‘shiladigan so‘mni kiriting (0–1 000 000):",
+        reply_markup=cancel_keyboard(text_service),
+    )
+    await callback.answer()
+
+
+@router.message(
+    AdminState.price_waiting_stars_surcharge,
+    F.text,
+    ~F.text.startswith("/"),
+    IsAdminFilter(),
+)
+async def save_stars_api_surcharge(
+    message: Message,
+    state: FSMContext,
+    text_service: TextService,
+    gifter_service: GifterService,
+    pricing_service: PricingService,
+    audit_repo: AuditRepository,
+) -> None:
+    raw = message.text.strip()
+    if not raw.isdigit() or not 0 <= int(raw) <= 1_000_000:
+        await safe_answer(
+            message,
+            f"{ce('warning')} Qo‘shimcha 0 dan 1 000 000 so‘mgacha butun son bo‘lishi kerak.",
+        )
+        return
+
+    await text_service.set_setting("stars_api_surcharge_uzs", raw)
+    await audit_repo.log(message.from_user.id, "update_stars_api_surcharge", raw)
+    auto_enabled = text_service.get_setting("auto_price_enabled", "1") == "1"
+    synced = await pricing_service.sync_post_star_price() if auto_enabled else False
+    await state.clear()
+    price_info = await gifter_service.get_price_info()
+    status = (
+        f"\n\n{ce('check')} API narxi qo‘shimcha bilan yangilandi."
+        if synced
+        else (
+            "\n\nAvtonarx o‘chiq: qo‘shimcha keyingi API narx yangilanishida qo‘llanadi."
+            if not auto_enabled
+            else f"\n\n{ce('warning')} API narxi yangilanmadi; qo‘shimcha saqlandi."
+        )
+    )
+    await safe_answer(
+        message,
+        _pricing_menu_text(text_service, price_info) + status,
         reply_markup=_pricing_menu_keyboard(text_service),
     )
 

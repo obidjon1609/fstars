@@ -1,6 +1,6 @@
 import html
-import math
 import re
+from decimal import Decimal, ROUND_CEILING
 from typing import Any
 
 from aiogram import Bot, F, Router
@@ -25,6 +25,7 @@ from database.repositories import OrderRepository, UserRepository
 from services.apilarim_service import ApilarimService
 from services.log_service import log_order_created
 from services.order_service import OrderService
+from services.pricing_service import nft_price_markup_factor
 from services.rent_utils import is_valid_ton_address
 from services.text_service import TextService
 from services.ton_service import uzs_to_stars
@@ -42,13 +43,12 @@ def _service_enabled(text_service: TextService, mode: str) -> bool:
 
 
 def _markup_factor(text_service: TextService) -> float:
-    markup = text_service.get_int_setting("price_markup_percent", 20)
-    markup = max(0, min(500, markup))
-    return 1.0 + markup / 100.0
+    return float(nft_price_markup_factor(text_service))
 
 
 def _marked_price(cost: float, factor: float) -> int:
-    return int(math.ceil(float(cost) * factor))
+    amount = Decimal(str(cost)) * Decimal(str(factor))
+    return int(amount.to_integral_value(rounding=ROUND_CEILING))
 
 
 def _extract_quote_cost(resp: dict[str, Any]) -> int | None:

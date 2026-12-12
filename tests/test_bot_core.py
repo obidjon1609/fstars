@@ -6,6 +6,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -87,7 +88,7 @@ from services.channel_service import (
     take_deferred_update,
 )
 from services.gifter_service import extract_error_code
-from services.pricing_service import PricingService
+from services.pricing_service import PricingService, nft_price_markup_factor
 from services.rent_utils import (
     format_ton,
     is_valid_tc_link,
@@ -133,6 +134,34 @@ class PricingServiceTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(updated)
         self.assertEqual(texts.settings["post_star_price_uzs"], "301")
+
+    async def test_sync_adds_fixed_api_surcharge_per_star(self) -> None:
+        gifter = FakeGifterService(
+            {"ok": True, "result": {"price_per_star": "250.5", "currency": "UZS"}}
+        )
+        texts = FakeTextService(
+            {
+                "auto_price_enabled": "1",
+                "price_markup_percent": "20",
+                "stars_api_surcharge_uzs": "5",
+            }
+        )
+
+        updated = await PricingService(gifter, texts).sync_post_star_price()
+
+        self.assertTrue(updated)
+        self.assertEqual(texts.settings["post_star_price_uzs"], "306")
+
+    def test_nft_markup_modes(self) -> None:
+        percent_settings = FakeTextService(
+            {"nft_markup_mode": "percent", "nft_markup_percent": "35"}
+        )
+        multiplier_settings = FakeTextService(
+            {"nft_markup_mode": "multiplier", "nft_markup_multiplier": "1.5"}
+        )
+
+        self.assertEqual(nft_price_markup_factor(percent_settings), Decimal("1.35"))
+        self.assertEqual(nft_price_markup_factor(multiplier_settings), Decimal("1.5"))
 
     async def test_sync_rejects_non_uzs_currency(self) -> None:
         gifter = FakeGifterService(

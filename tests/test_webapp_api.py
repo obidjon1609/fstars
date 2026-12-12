@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from decimal import Decimal
 import hashlib
 import hmac
 import json
@@ -26,11 +27,27 @@ from services.order_service import OrderService
 from services.referral_service import ReferralService
 from services.text_service import TextService
 from webapp.auth import AuthError, verify_telegram_init_data
-from webapp.server import create_app
+from webapp.server import _scale_price_fields, create_app
 from webapp.timezone_theme import resolve_timezone_theme
 
 
 BOT_TOKEN = "123456:TEST_BOT_TOKEN_FOR_WEBAPP"
+
+
+class NftMarkupScalingTests(unittest.TestCase):
+    def test_scales_sale_floor_and_daily_rent_prices(self) -> None:
+        scaled = _scale_price_fields(
+            {
+                "floor_uzs": 100,
+                "price_per_day_uzs": 101,
+                "price_uzs": 200,
+            },
+            Decimal("1.5"),
+        )
+
+        self.assertEqual(scaled["floor_uzs"], 150)
+        self.assertEqual(scaled["price_per_day_uzs"], 152)
+        self.assertEqual(scaled["price_uzs"], 300)
 
 
 def build_init_data(
