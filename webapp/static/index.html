@@ -43,7 +43,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=Manrope:wght@500;600;700;800&family=Onest:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="stylesheet" href="/static/styles.css?v=20261212-liquid-dock-v3">
+  <link rel="stylesheet" href="/static/styles.css?v=20261212-liquid-header-v1">
 </head>
 <body>
   <!-- Crisp Vector Icon Sprite (Real Lucide-grade & Telegram Emblem SVGs) -->
@@ -75,6 +75,25 @@
           result="refracted-backdrop"
         />
         <feColorMatrix in="refracted-backdrop" type="saturate" values="1.42"/>
+      </filter>
+      <filter id="liquid-glass-header-filter" x="-8%" y="-20%" width="116%" height="140%" color-interpolation-filters="sRGB">
+        <feTurbulence
+          type="fractalNoise"
+          baseFrequency="0.003 0.02"
+          numOctaves="1"
+          seed="13"
+          result="header-lens-map"
+        />
+        <feGaussianBlur in="SourceGraphic" stdDeviation="0.2" result="soft-header-backdrop"/>
+        <feDisplacementMap
+          in="soft-header-backdrop"
+          in2="header-lens-map"
+          scale="8"
+          xChannelSelector="R"
+          yChannelSelector="G"
+          result="refracted-header-backdrop"
+        />
+        <feColorMatrix in="refracted-header-backdrop" type="saturate" values="1.25"/>
       </filter>
     </defs>
 
