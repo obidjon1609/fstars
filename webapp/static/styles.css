@@ -1939,6 +1939,19 @@ html[data-grid="single"] .collections-all-grid {
   grid-template-columns: minmax(0, 1fr);
 }
 
+/* Give NFT artwork more room on compact screens without changing other catalogs. */
+html[data-grid="triple"] .nft-grid,
+html[data-grid="triple"] .collections-all-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@media (min-width: 1024px) {
+  html[data-grid="triple"] .nft-grid,
+  html[data-grid="triple"] .collections-all-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
 .product-card {
   position: relative;
   min-width: 0;
