@@ -146,6 +146,7 @@ class OrderService:
             resp = await self.apilarim_service.buy_rent(
                 nft_address=nft_address,
                 days=int(order.get("quantity") or params.get("days") or 1),
+                customer_id=f"tg_{int(order['user_id'])}",
                 sale_price_uzs=sale_price,
                 idempotency_key=f"bot-{order_uid}",
             )

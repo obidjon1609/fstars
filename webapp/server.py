@@ -188,6 +188,19 @@ async def _read_json_body(request: web.Request) -> dict[str, Any]:
     return payload
 
 
+async def _read_optional_json_body(request: web.Request) -> dict[str, Any]:
+    raw = await request.read()
+    if not raw or not raw.strip():
+        return {}
+    try:
+        payload = await request.json()
+    except Exception as exc:
+        raise ApiError("invalid_json", "JSON ma’lumoti noto‘g‘ri.") from exc
+    if not isinstance(payload, dict):
+        raise ApiError("invalid_json", "So‘rov ob’ekt bo‘lishi kerak.")
+    return payload
+
+
 async def _fulfill_paid_order(
     app: web.Application,
     order: dict[str, Any],
@@ -1570,6 +1583,12 @@ PRICE_UZS_KEYS = frozenset(
     {
         "price_uzs",
         "price_per_day_uzs",
+        "rent_floor_uzs",
+        "min_rent_uzs",
+        "gas_uzs",
+        "extend_daily_uzs",
+        "extend_gas_uzs",
+        "extend_one_day_uzs",
         "unit_uzs",
         "daily_uzs",
         "rent_uzs",
@@ -1752,6 +1771,60 @@ async def _v2_bot_status(app: web.Application) -> dict[str, Any]:
     }
 
 
+_BOT_SERVICE_TOGGLE_MAP: dict[str, str] = {
+    "stars": "apilarim_stars_enabled",
+    "premium": "apilarim_premium_enabled",
+    "gift": "apilarim_gifts_enabled",
+    "nft_rent": "apilarim_rent_enabled",
+    "nft_buy": "apilarim_nft_enabled",
+}
+
+
+def _merge_bot_service_toggles(
+    services: dict[str, Any], text_service: TextService
+) -> dict[str, Any]:
+    merged = {k: (dict(v) if isinstance(v, dict) else v) for k, v in services.items()}
+    for svc_key, setting_key in _BOT_SERVICE_TOGGLE_MAP.items():
+        bot_enabled = text_service.get_setting(setting_key, "1") == "1"
+        entry = merged.get(svc_key)
+        if isinstance(entry, dict):
+            if not bot_enabled:
+                entry["enabled"] = False
+                entry["available"] = False
+                entry["reason"] = entry.get("reason") or "BOT_DISABLED"
+            entry["bot_enabled"] = bot_enabled
+        else:
+            merged[svc_key] = {
+                "enabled": bot_enabled,
+                "available": bot_enabled,
+                "bot_enabled": bot_enabled,
+                "reason": None if bot_enabled else "BOT_DISABLED",
+            }
+    return merged
+
+
+def _resolve_v2_customer_id(
+    request: web.Request, auth_user: TelegramAuthUser, raw_customer_id: Any = None
+) -> str:
+    default_id = f"tg_{auth_user.user_id}"
+    candidate = str(raw_customer_id or "").strip()
+    if not candidate:
+        return default_id
+    config: Config = request.app[APP_CONFIG]
+    if auth_user.user_id in _admin_ids(config) or auth_user.is_dev_fallback:
+        return candidate[:64]
+    return default_id
+
+
+def _is_tg_connected_payload(result: dict[str, Any]) -> bool:
+    status = str(result.get("status") or "").strip().lower()
+    return bool(
+        result.get("connected")
+        or status in {"confirmed", "connected", "authorized"}
+        or result.get("telegram")
+    )
+
+
 async def handle_v2_bootstrap(request: web.Request) -> web.Response:
     auth_user = _authenticate(request)
     apilarim = _apilarim(request)
@@ -1781,6 +1854,7 @@ async def handle_v2_bootstrap(request: web.Request) -> web.Response:
     if not services and isinstance(pricing_data, dict):
         svc = pricing_data.get("services")
         services = svc if isinstance(svc, dict) else {}
+    services = _merge_bot_service_toggles(services, text_service)
 
     theme = resolve_timezone_theme(request.query.get("tz"))
     config: Config = request.app[APP_CONFIG]
@@ -1852,6 +1926,7 @@ async def handle_v2_pricing(request: web.Request) -> web.Response:
     if not services and isinstance(pricing_data, dict):
         svc = pricing_data.get("services")
         services = svc if isinstance(svc, dict) else {}
+    services = _merge_bot_service_toggles(services, text_service)
     return web.json_response(
         {"ok": True, "pricing": pricing_data, "services": services}
     )
@@ -2060,6 +2135,7 @@ async def handle_v2_rent_buy(request: web.Request) -> web.Response:
     data = await apilarim.buy_rent(
         nft_address=nft_address,
         days=days,
+        customer_id=f"tg_{auth_user.user_id}",
         sale_price_uzs=sale_price,
         idempotency_key=_idempotency_key(request, body),
     )
@@ -2108,27 +2184,101 @@ async def handle_v2_rent_extend(request: web.Request) -> web.Response:
     return _send_upstream_result(data)
 
 
+async def _fetch_user_rentals(
+    apilarim: ApilarimService,
+    auth_user: TelegramAuthUser,
+    config: Config,
+    customer_id: str,
+) -> dict[str, Any]:
+    is_admin = auth_user.user_id in _admin_ids(config) or auth_user.is_dev_fallback
+    if not is_admin:
+        return await apilarim.get_my_rentals(customer_id)
+
+    cust_resp, all_resp = await asyncio.gather(
+        apilarim.get_my_rentals(customer_id),
+        apilarim.get_my_rentals(""),
+    )
+    if not cust_resp.get("ok"):
+        return all_resp if all_resp.get("ok") else cust_resp
+
+    cust_items = list((cust_resp.get("result") or {}).get("items") or [])
+    if not all_resp.get("ok"):
+        return cust_resp
+
+    seen = {
+        str(it.get("order_id") or it.get("nft_address") or "")
+        for it in cust_items
+        if isinstance(it, dict)
+    }
+    for item in (all_resp.get("result") or {}).get("items") or []:
+        if not isinstance(item, dict):
+            continue
+        if item.get("customer_id"):
+            continue
+        key = str(item.get("order_id") or item.get("nft_address") or "")
+        if key and key not in seen:
+            seen.add(key)
+            cust_items.append(item)
+    merged_result = dict(cust_resp.get("result") or {})
+    merged_result["items"] = cust_items
+    return {**cust_resp, "result": merged_result}
+
+
 async def handle_v2_rent_my(request: web.Request) -> web.Response:
-    _authenticate(request)
+    auth_user = _authenticate(request)
     _require_apilarim_service(request, "rent")
-    return _send_upstream_result(await _apilarim(request).get_my_rentals())
+    customer_id = _resolve_v2_customer_id(
+        request, auth_user, request.query.get("customer_id")
+    )
+    text_service: TextService = request.app[APP_TEXT_SERVICE]
+    config: Config = request.app[APP_CONFIG]
+    data = await _fetch_user_rentals(_apilarim(request), auth_user, config, customer_id)
+    return _send_upstream_result(_marked_nft_upstream(data, text_service))
 
 
 async def handle_v2_rent_tg_connect(request: web.Request) -> web.Response:
     auth_user = _authenticate(request)
     _require_apilarim_service(request, "rent")
-    body = await _read_json_body(request)
-    customer_id = str(body.get("customer_id") or f"tg_{auth_user.user_id}").strip()
-    return _send_upstream_result(await _apilarim(request).tg_connect(customer_id))
+    body = await _read_optional_json_body(request)
+    customer_id = _resolve_v2_customer_id(
+        request, auth_user, body.get("customer_id")
+    )
+    resp = await _apilarim(request).tg_connect(customer_id)
+    if resp.get("ok") and isinstance(resp.get("result"), dict):
+        result = dict(resp["result"])
+        result["connected"] = _is_tg_connected_payload(result)
+        resp = {**resp, "result": result}
+    return _send_upstream_result(resp)
 
 
 async def handle_v2_rent_tg_status(request: web.Request) -> web.Response:
     auth_user = _authenticate(request)
     _require_apilarim_service(request, "rent")
-    customer_id = str(
-        request.query.get("customer_id") or f"tg_{auth_user.user_id}"
-    ).strip()
-    return _send_upstream_result(await _apilarim(request).tg_status(customer_id))
+    customer_id = _resolve_v2_customer_id(
+        request, auth_user, request.query.get("customer_id")
+    )
+    resp = await _apilarim(request).tg_status(customer_id)
+    if not resp.get("ok"):
+        msg = str(resp.get("message") or "").lower()
+        code = str(resp.get("code") or "")
+        if code == "VALIDATION_ERROR" and (
+            "start telegram connection" in msg or "connection first" in msg
+        ):
+            return web.json_response(
+                {
+                    "ok": True,
+                    "result": {
+                        "connected": False,
+                        "status": "not_connected",
+                        "telegram": None,
+                    },
+                }
+            )
+        return _send_upstream_result(resp)
+
+    result = dict(resp.get("result") or {}) if isinstance(resp.get("result"), dict) else {}
+    result["connected"] = _is_tg_connected_payload(result)
+    return _send_upstream_result({**resp, "result": result})
 
 
 async def handle_v2_rent_tg_display(request: web.Request) -> web.Response:
@@ -2138,7 +2288,9 @@ async def handle_v2_rent_tg_display(request: web.Request) -> web.Response:
     nft_address = str(body.get("nft_address") or "").strip()
     if not nft_address:
         raise ApiError("VALIDATION_ERROR", "nft_address kerak.")
-    customer_id = str(body.get("customer_id") or f"tg_{auth_user.user_id}").strip()
+    customer_id = _resolve_v2_customer_id(
+        request, auth_user, body.get("customer_id")
+    )
     return _send_upstream_result(
         await _apilarim(request).tg_display(nft_address=nft_address, customer_id=customer_id)
     )
@@ -2147,8 +2299,10 @@ async def handle_v2_rent_tg_display(request: web.Request) -> web.Response:
 async def handle_v2_rent_tg_disconnect(request: web.Request) -> web.Response:
     auth_user = _authenticate(request)
     _require_apilarim_service(request, "rent")
-    body = await _read_json_body(request)
-    customer_id = str(body.get("customer_id") or f"tg_{auth_user.user_id}").strip()
+    body = await _read_optional_json_body(request)
+    customer_id = _resolve_v2_customer_id(
+        request, auth_user, body.get("customer_id")
+    )
     return _send_upstream_result(await _apilarim(request).tg_disconnect(customer_id))
 
 
@@ -2222,6 +2376,11 @@ async def handle_v2_nft_gifts(request: web.Request) -> web.Response:
         if isinstance(result, dict) and isinstance(result.get("collections"), list):
             collections = _scale_price_fields(result["collections"], factor)
     raw = gifts_resp.get("raw") if isinstance(gifts_resp.get("raw"), dict) else {}
+    total_on_sale = (
+        gifts_resp.get("total_on_sale")
+        if gifts_resp.get("total_on_sale") is not None
+        else raw.get("total_on_sale")
+    )
     notice = gifts_resp.get("message") or "NFT katalogi hozircha mavjud emas."
     paid_plan_required = gifts_resp.get("code") == "PAID_PLAN_REQUIRED"
     payload = {
@@ -2231,7 +2390,9 @@ async def handle_v2_nft_gifts(request: web.Request) -> web.Response:
         "notice": notice,
         "code": gifts_resp.get("code") or "UPSTREAM_ERROR",
         "httpStatus": gifts_resp.get("httpStatus") or 502,
-        "total_on_sale": raw.get("total_on_sale"),
+        "total_on_sale": total_on_sale,
+        "provider": gifts_resp.get("provider") or raw.get("provider"),
+        "delivery_mode": gifts_resp.get("delivery_mode") or raw.get("delivery_mode"),
         "collections": collections,
         "ton_rate_uzs": ton_rate,
         "markup_percent": markup,
@@ -2307,13 +2468,19 @@ async def handle_v2_nft_buy(request: web.Request) -> web.Response:
 async def handle_v2_nft_my(request: web.Request) -> web.Response:
     auth_user = _authenticate(request)
     _require_apilarim_service(request, "nft")
-    customer_id = str(
-        request.query.get("customer_id") or f"tg_{auth_user.user_id}"
-    ).strip()
-    apilarim = _apilarim(request)
-    cust_resp, all_resp = await asyncio.gather(
-        apilarim.get_my_nfts(customer_id), apilarim.get_my_nfts("")
+    customer_id = _resolve_v2_customer_id(
+        request, auth_user, request.query.get("customer_id")
     )
+    config: Config = request.app[APP_CONFIG]
+    apilarim = _apilarim(request)
+    is_admin = auth_user.user_id in _admin_ids(config) or auth_user.is_dev_fallback
+    if is_admin:
+        cust_resp, all_resp = await asyncio.gather(
+            apilarim.get_my_nfts(customer_id), apilarim.get_my_nfts("")
+        )
+    else:
+        cust_resp = await apilarim.get_my_nfts(customer_id)
+        all_resp = {}
     cust_items = []
     if cust_resp.get("ok"):
         result = cust_resp.get("result")
@@ -2337,18 +2504,30 @@ async def handle_v2_orders(request: web.Request) -> web.Response:
         limit = 40
     order_repo: OrderRepository = request.app[APP_ORDER_REPO]
     text_service: TextService = request.app[APP_TEXT_SERVICE]
+    config: Config = request.app[APP_CONFIG]
     apilarim = _apilarim(request)
+    customer_id = f"tg_{auth_user.user_id}"
+    is_admin = auth_user.user_id in _admin_ids(config) or auth_user.is_dev_fallback
     orders_resp, rent_my_resp, nft_my_resp, local_orders = await asyncio.gather(
         apilarim.get_orders(limit),
-        apilarim.get_my_rentals(),
-        apilarim.get_my_nfts(""),
+        _fetch_user_rentals(apilarim, auth_user, config, customer_id),
+        apilarim.get_my_nfts("" if is_admin else customer_id),
         order_repo.get_user_orders(auth_user.user_id, limit=20),
     )
     orders: list[Any] = []
     if orders_resp.get("ok"):
         result = orders_resp.get("result")
         if isinstance(result, list):
-            orders = result
+            if is_admin:
+                orders = result
+            else:
+                orders = [
+                    o
+                    for o in result
+                    if isinstance(o, dict)
+                    and isinstance(o.get("params"), dict)
+                    and str(o["params"].get("customer_id") or "") == customer_id
+                ]
     rentals: list[Any] = []
     if rent_my_resp.get("ok"):
         result = rent_my_resp.get("result")

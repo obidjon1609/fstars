@@ -121,11 +121,13 @@ class ApilarimService:
                     return {
                         "ok": False,
                         "httpStatus": resp.status,
-                        "code": (data or {}).get("code") if isinstance(data, dict) else None
+                        "code": (
+                            data.get("code") if isinstance(data, dict) else None
+                        )
                         or f"HTTP_{resp.status}",
-                        "message": (data or {}).get("message")
-                        if isinstance(data, dict)
-                        else None
+                        "message": (
+                            data.get("message") if isinstance(data, dict) else None
+                        )
                         or f"API xatosi ({resp.status})",
                         "raw": data,
                     }
@@ -340,6 +342,7 @@ class ApilarimService:
         *,
         nft_address: str,
         days: int,
+        customer_id: str = "",
         sale_price_uzs: float | None = None,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
@@ -347,6 +350,8 @@ class ApilarimService:
             "nft_address": str(nft_address).strip(),
             "days": int(days),
         }
+        if customer_id:
+            payload["customer_id"] = str(customer_id).strip()
         if sale_price_uzs is not None and sale_price_uzs > 0:
             payload["sale_price_uzs"] = round(float(sale_price_uzs))
         resp = await self._request(
@@ -387,12 +392,15 @@ class ApilarimService:
             self.invalidate_cache("balance")
         return resp
 
-    async def get_my_rentals(self) -> dict[str, Any]:
-        return await self._request("GET", "/rent/my")
+    async def get_my_rentals(self, customer_id: str = "") -> dict[str, Any]:
+        query = {"customer_id": str(customer_id).strip()} if customer_id else None
+        return await self._request("GET", "/rent/my", query=query)
 
     async def tg_connect(self, customer_id: str) -> dict[str, Any]:
         body = {"customer_id": str(customer_id)} if customer_id else {}
-        return await self._request("POST", "/rent/tg/connect", body=body)
+        return await self._request(
+            "POST", "/rent/tg/connect", body=body, timeout_seconds=60
+        )
 
     async def tg_status(self, customer_id: str) -> dict[str, Any]:
         query = {"customer_id": str(customer_id)} if customer_id else {}
@@ -402,7 +410,9 @@ class ApilarimService:
         body: dict[str, Any] = {"nft_address": str(nft_address).strip()}
         if customer_id:
             body["customer_id"] = str(customer_id)
-        return await self._request("POST", "/rent/tg/display", body=body)
+        return await self._request(
+            "POST", "/rent/tg/display", body=body, timeout_seconds=60
+        )
 
     async def tg_disconnect(self, customer_id: str) -> dict[str, Any]:
         body = {"customer_id": str(customer_id)} if customer_id else {}

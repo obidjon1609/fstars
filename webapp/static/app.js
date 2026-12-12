@@ -838,6 +838,7 @@
     const btn = $("#btn-buy-stars");
     const username = String($("#stars-username").value || "").trim().replace(/^@+/, "");
     const min = Number(state.pricing.stars?.min_amount || 50);
+    const max = Number(state.pricing.stars?.max_amount || 1_000_000);
     const amount = Number(state.starsAmount);
     if (!/^[A-Za-z0-9_]{4,32}$/.test(username)) {
       showToast("Iltimos, to‘g‘ri @username kiriting.", true);
@@ -846,6 +847,10 @@
     }
     if (!Number.isInteger(amount) || amount < min) {
       showToast(`Minimal miqdor ${min} Stars.`, true);
+      return;
+    }
+    if (amount > max) {
+      showToast(`Maksimal miqdor ${formatNum(max)} Stars.`, true);
       return;
     }
 
@@ -1179,6 +1184,8 @@
       backdropSel.hidden = true;
       modelSel.innerHTML = `<option value="">Barcha modellar</option>`;
       backdropSel.innerHTML = `<option value="">Barcha fonlar</option>`;
+      modelSel.value = "";
+      backdropSel.value = "";
       return;
     }
     try {
@@ -1186,16 +1193,29 @@
         `/api/v2/rent/attributes?collection_address=${encodeURIComponent(collectionAddress)}`
       );
       const res = data.result || {};
-      const models = res.models || res.Model || [];
-      const backdrops = res.backdrops || res.Backdrop || [];
+      const attrGroups = Array.isArray(res.attributes?.attributes)
+        ? res.attributes.attributes
+        : Array.isArray(res.attributes)
+          ? res.attributes
+          : [];
+      const findGroup = (trait) => {
+        const hit = attrGroups.find(
+          (g) => String(g?.trait_type || "").trim().toLowerCase() === trait
+        );
+        return Array.isArray(hit?.values) ? hit.values : [];
+      };
+      const models = res.models || res.Model || findGroup("model");
+      const backdrops = res.backdrops || res.Backdrop || findGroup("backdrop");
 
       if (models.length) {
         modelSel.hidden = false;
         modelSel.innerHTML =
           `<option value="">Barcha modellar</option>` +
           models.map((m) => `<option value="${esc(m.value || m)}">${esc(m.value || m)}</option>`).join("");
+        modelSel.value = "";
       } else {
         modelSel.hidden = true;
+        modelSel.value = "";
       }
 
       if (backdrops.length) {
@@ -1203,12 +1223,16 @@
         backdropSel.innerHTML =
           `<option value="">Barcha fonlar</option>` +
           backdrops.map((b) => `<option value="${esc(b.value || b)}">${esc(b.value || b)}</option>`).join("");
+        backdropSel.value = "";
       } else {
         backdropSel.hidden = true;
+        backdropSel.value = "";
       }
     } catch {
       modelSel.hidden = true;
       backdropSel.hidden = true;
+      modelSel.value = "";
+      backdropSel.value = "";
     }
   }
 
@@ -1470,10 +1494,25 @@
       </button>
     `);
 
+    function renderEstimateBreakdown() {
+      const daily = Number(item.price_per_day_uzs || 0);
+      const gas = Number(item.gas_uzs || 0);
+      if (daily > 0) {
+        const rentPart = daily * selectedDays;
+        const estTotal = rentPart + gas;
+        $("#rent-quote-breakdown").innerHTML = `
+          <div class="summary-row"><dt>${selectedDays} kunlik ijara (taxminiy)</dt><dd class="tabular">${formatUzs(rentPart)}</dd></div>
+          <div class="summary-row"><dt>TON tarmoq gazi</dt><dd class="tabular">${formatUzs(gas)}</dd></div>
+          <div class="summary-row"><dt>Jami narx</dt><dd class="tabular"><strong>${formatUzs(estTotal)}</strong></dd></div>
+        `;
+      }
+    }
+
     let quoteTimer = null;
     async function refreshQuote() {
       $("#rent-days-val").textContent = String(selectedDays);
       $("#rent-days-slider").value = String(selectedDays);
+      renderEstimateBreakdown();
       try {
         const resp = await apiFetch(
           `/api/v2/rent/quote?nft_address=${encodeURIComponent(item.nft_address)}&days=${selectedDays}`
@@ -1491,7 +1530,7 @@
           }
         }
       } catch {
-        // keep optimistic fallback
+        // keep estimated breakdown
       }
     }
 
@@ -1535,6 +1574,43 @@
     });
   }
 
+  function isTgConnected(st) {
+    if (!st || typeof st !== "object") return false;
+    const status = String(st.status || "").trim().toLowerCase();
+    return Boolean(
+      st.connected ||
+        status === "confirmed" ||
+        status === "connected" ||
+        status === "authorized" ||
+        st.telegram
+    );
+  }
+
+  function openExternalOrTgLink(url, fallbackUrl = "") {
+    const target = String(url || fallbackUrl || "").trim();
+    if (!target) return;
+    if (/^https:\/\/t\.me\//i.test(target) && tg?.openTelegramLink) {
+      tg.openTelegramLink(target);
+      return;
+    }
+    if (/^https?:\/\//i.test(target) && tg?.openLink) {
+      tg.openLink(target);
+      return;
+    }
+    window.open(target, "_blank", "noopener,noreferrer");
+  }
+
+  async function refreshTgStatusOnly() {
+    try {
+      const tgRes = await apiFetch("/api/v2/rent/tg/status");
+      state.tgStatus = tgRes.ok && tgRes.result ? tgRes.result : { connected: false };
+    } catch {
+      state.tgStatus = { connected: false };
+    }
+    renderMyRentals();
+    return state.tgStatus;
+  }
+
   async function loadMyRentals() {
     const [rentResult, tgRes] = await Promise.all([
       apiFetch("/api/v2/rent/my").then((value) => ({ value })).catch((error) => ({ error })),
@@ -1563,17 +1639,51 @@
     const tgActions = $("#tg-connect-actions");
     if (tgActions) {
       const st = state.tgStatus || {};
-      if (st.connected || st.status === "confirmed") {
+      if (isTgConnected(st)) {
+        const tgUser = st.telegram || {};
+        const tgLabel = tgUser.username
+          ? `@${tgUser.username}`
+          : tgUser.first_name || "Telegram ulangan";
         tgActions.innerHTML = `
-          <span class="status-pill is-online">${ico("ico-check-circle", 13)} Telegram ulangan</span>
+          <span class="status-pill is-online">${ico("ico-check-circle", 13)} ${esc(tgLabel)}</span>
           <button type="button" class="btn-glass btn-sm" id="btn-tg-disconnect">Uzish</button>
         `;
-        $("#btn-tg-disconnect")?.addEventListener("click", async () => {
-          await apiFetch("/api/v2/rent/tg/disconnect", { method: "POST", body: JSON.stringify({}) });
-          state.tgStatus = { connected: false };
-          renderMyRentals();
-          showToast("Telegram profil sessiyasi uzildi.");
+        $("#btn-tg-disconnect")?.addEventListener("click", async (event) => {
+          const btn = event.currentTarget;
+          setBtnLoading(btn, true, "Uzilmoqda...");
+          try {
+            await apiFetch("/api/v2/rent/tg/disconnect", { method: "POST", body: JSON.stringify({}) });
+            state.tgStatus = { connected: false, status: "disconnected" };
+            renderMyRentals();
+            showToast("Telegram profil sessiyasi uzildi.");
+          } catch (err) {
+            showToast(err.message, true);
+            setBtnLoading(btn, false);
+          }
         });
+      } else if (String(st.status || "").toLowerCase() === "waiting") {
+        tgActions.innerHTML = `
+          <span class="status-pill">${ico("ico-clock", 13)} Tasdiqlash kutilmoqda</span>
+          <button type="button" class="btn-glass btn-sm" id="btn-tg-check-status">Tekshirish</button>
+          <button type="button" class="btn-obsidian btn-sm" id="btn-tg-connect">${ico("ico-link", 15)}<span>Qayta ochish</span></button>
+        `;
+        $("#btn-tg-check-status")?.addEventListener("click", async (event) => {
+          const btn = event.currentTarget;
+          setBtnLoading(btn, true, "Tekshirilmoqda...");
+          try {
+            const nextSt = await refreshTgStatusOnly();
+            if (isTgConnected(nextSt)) {
+              showToast("Telegram profil muvaffaqiyatli ulandi!");
+            } else {
+              showToast("Hali tasdiqlanmagan. @oauth oynasida tasdiqlang.", true);
+            }
+          } finally {
+            setBtnLoading(btn, false);
+          }
+        });
+        $("#btn-tg-connect")?.addEventListener("click", (event) =>
+          handleTgConnect(event.currentTarget)
+        );
       } else {
         tgActions.innerHTML = `<button type="button" class="btn-obsidian" id="btn-tg-connect">${ico("ico-link", 16)}<span>Telegram ulash</span></button>`;
         $("#btn-tg-connect")?.addEventListener("click", (event) =>
@@ -1596,12 +1706,16 @@
         const remHours = Math.max(0, Math.round(Number(r.remaining_hours || 0)));
         const remDays = Math.floor(remHours / 24);
         const remRestHours = remHours % 24;
+        const displayedCount = Number(r.displayed_count || 0);
+        const displayBadge = displayedCount > 0
+          ? `<span class="status-pill is-online">${ico("ico-check-circle", 12)} Profilda (${displayedCount}x)</span>`
+          : "";
         return `
           <div class="glass-card rental-row-card" style="--i:${idx}">
             <div class="rental-row-main">
               ${r.preview_url ? `<img class="rental-thumb" src="${esc(r.preview_url)}" alt="">` : ""}
               <div class="rental-meta">
-                <strong>${esc(r.nft_name)}</strong>
+                <strong>${esc(r.nft_name)} ${displayBadge}</strong>
                 <span class="tabular">Qolgan vaqt: ${remDays} kun ${remRestHours} soat · Tugashi: ${esc(r.end_date || "")}</span>
                 <span class="field-meta tabular">Xarajat: ${formatUzs(r.cost_uzs)} · +1 kun: ${formatUzs(r.extend_daily_uzs)}</span>
               </div>
@@ -1617,17 +1731,24 @@
 
     listEl.querySelectorAll("[data-display-nft]").forEach((btn) => {
       btn.addEventListener("click", async () => {
-        btn.disabled = true;
+        if (!isTgConnected(state.tgStatus)) {
+          showToast("Avval Telegram profilingizni ulang, so‘ng NFT’ni profilga chiqaring.", true);
+          const connectBtn = $("#btn-tg-connect") || btn;
+          await handleTgConnect(connectBtn);
+          return;
+        }
+        setBtnLoading(btn, true, "Chiqarilmoqda...");
         try {
           await apiFetch("/api/v2/rent/tg/display", {
             method: "POST",
             body: JSON.stringify({ nft_address: btn.dataset.displayNft }),
           });
           showToast("NFT Gift Telegram profilingizga chiqarildi!");
+          loadMyRentals();
         } catch (err) {
           showToast(err.message, true);
         } finally {
-          btn.disabled = false;
+          setBtnLoading(btn, false);
         }
       });
     });
@@ -1648,6 +1769,14 @@
         body: JSON.stringify({}),
       });
       const result = resp.result?.result || resp.result || {};
+      if (isTgConnected(result)) {
+        state.tgStatus = result;
+        renderMyRentals();
+        showToast("Telegram profil allaqachon ulangan!");
+        return;
+      }
+      state.tgStatus = result;
+      renderMyRentals();
       const link =
         result.link ||
         result.auth_url ||
@@ -1657,28 +1786,73 @@
         result.login_url ||
         result.url ||
         "";
-      if (link) {
+      const tgDeepLink = result.tg_deep_link || "";
+      const bridgeUrl = result.bridge_url || "";
+      if (link || tgDeepLink || bridgeUrl) {
+        const primaryUrl = link || tgDeepLink || bridgeUrl;
         openSheet("Telegram Profilni Ulash", `
-          <p class="card-sub">Quyidagi havola orqali Telegram hisobingizni tasdiqlang. Tasdiqlangach oyna avtomatik yangilanadi.</p>
-          <a href="${esc(link)}" target="_blank" rel="noopener noreferrer" class="btn-obsidian btn-full" style="text-decoration:none;">
-            Telegram’da tasdiqlash
-          </a>
+          <p class="card-sub">Quyidagi tugma orqali Telegram hisobingizni tasdiqlang. Tasdiqlangach ilova avtomatik ulanadi.</p>
+          <button type="button" class="btn-obsidian btn-full" id="btn-tg-open-oauth">
+            ${ico("ico-link", 16)}
+            <span>Telegram’da tasdiqlash</span>
+          </button>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+            <button type="button" class="btn-glass btn-sm" id="btn-tg-check-now" style="flex:1;">Holatni tekshirish</button>
+            ${bridgeUrl && bridgeUrl !== primaryUrl ? `<button type="button" class="btn-glass btn-sm" id="btn-tg-open-bridge" style="flex:1;">Brauzer orqali ochish</button>` : ""}
+          </div>
           <p class="field-meta" id="tg-poll-status" style="text-align:center;">Tasdiqlash kutilmoqda...</p>
         `);
-        clearInterval(state.tgPollTimer);
-        state.tgPollTimer = setInterval(async () => {
+        $("#btn-tg-open-oauth")?.addEventListener("click", () => {
+          openExternalOrTgLink(primaryUrl, tgDeepLink || bridgeUrl);
+        });
+        $("#btn-tg-open-bridge")?.addEventListener("click", () => {
+          openExternalOrTgLink(bridgeUrl);
+        });
+
+        const checkTgConnected = async (manual = false) => {
           try {
             const st = await apiFetch("/api/v2/rent/tg/status");
-            if (st.result?.connected || st.result?.status === "confirmed") {
+            const payload = st.result || {};
+            state.tgStatus = payload;
+            if (isTgConnected(payload)) {
               clearInterval(state.tgPollTimer);
-              state.tgStatus = st.result;
               closeSheet();
               renderMyRentals();
               showToast("Telegram profil muvaffaqiyatli ulandi!");
+              return true;
+            }
+            const statusStr = String(payload.status || "").toLowerCase();
+            if (statusStr === "expired" || statusStr === "failed" || statusStr === "error") {
+              clearInterval(state.tgPollTimer);
+              const pollEl = $("#tg-poll-status");
+              if (pollEl) pollEl.textContent = "Sessiya muddati tugadi. Qayta ulashni bosing.";
+              renderMyRentals();
+              return false;
+            }
+            if (manual) {
+              showToast("Hali tasdiqlanmagan. Telegram’da tasdiqlab qayting.", true);
             }
           } catch {
-            // keep polling
+            if (manual) {
+              showToast("Holatni tekshirib bo‘lmadi, birozdan so‘ng qayta urining.", true);
+            }
           }
+          return false;
+        };
+
+        $("#btn-tg-check-now")?.addEventListener("click", async (ev) => {
+          const chkBtn = ev.currentTarget;
+          setBtnLoading(chkBtn, true, "Tekshirilmoqda...");
+          try {
+            await checkTgConnected(true);
+          } finally {
+            setBtnLoading(chkBtn, false);
+          }
+        });
+
+        clearInterval(state.tgPollTimer);
+        state.tgPollTimer = setInterval(() => {
+          checkTgConnected(false);
         }, 3000);
       } else {
         showToast(
@@ -1696,12 +1870,16 @@
   function openExtendSheet(rental) {
     let days = 3;
     const maxDays = Math.max(1, Number(rental.extend_max_days || 30));
+    const daily = Number(rental.extend_daily_uzs || 0);
+    const gas = Number(rental.extend_gas_uzs || 0);
+    const calcExtendTotal = (d) => (daily > 0 ? d * daily + gas : 0);
+    const initTotal = calcExtendTotal(days);
     openSheet("Ijarani uzaytirish", `
       <div class="sheet-hero-preview">
         ${rental.preview_url ? `<img src="${esc(rental.preview_url)}" alt="">` : `<div class="sheet-emoji-box">${ico("ico-nft", 28)}</div>`}
         <div class="recipient-info">
           <strong>${esc(rental.nft_name)}</strong>
-          <span class="tabular">1 kunlik qo‘shimcha: ${formatUzs(rental.extend_daily_uzs)} + gaz ${formatUzs(rental.extend_gas_uzs)}</span>
+          <span class="tabular">1 kunlik qo‘shimcha: ${formatUzs(daily)} + gaz ${formatUzs(gas)}</span>
         </div>
       </div>
       <div class="field-block">
@@ -1711,10 +1889,19 @@
         </div>
       </div>
       <button type="button" class="btn-obsidian btn-full" id="sheet-extend-submit">
-        <span>Uzaytirishni tasdiqlash</span>
+        <span>Uzaytirishni tasdiqlash${initTotal ? ` · ${formatUzs(initTotal)}` : ""}</span>
         ${ico("ico-arrow-right", 17, "svg-ico-arrow")}
       </button>
     `);
+
+    $("#extend-days-input")?.addEventListener("input", () => {
+      const d = Math.min(maxDays, Math.max(1, Math.trunc(Number($("#extend-days-input").value) || 1)));
+      const tot = calcExtendTotal(d);
+      const submitBtn = $("#sheet-extend-submit");
+      if (submitBtn && !submitBtn.disabled) {
+        submitBtn.innerHTML = `<span>Uzaytirishni tasdiqlash${tot ? ` · ${formatUzs(tot)}` : ""}</span>${ico("ico-arrow-right", 17, "svg-ico-arrow")}`;
+      }
+    });
 
     $("#sheet-extend-submit").addEventListener("click", async () => {
       const btn = $("#sheet-extend-submit");
@@ -1729,12 +1916,14 @@
           method: "POST",
           body: JSON.stringify({
             nft_address: rental.nft_address,
+            order_id: rental.order_id || "",
             days: d,
             idempotency_key: makeIdempotencyKey("rext"),
           }),
         });
         closeSheet();
         showToast(`${rental.nft_name} yana ${d} kunga uzaytirildi!`);
+        refreshBalance();
         loadMyRentals();
       } catch (err) {
         showToast(err.message, true);
@@ -1839,9 +2028,10 @@
     if (!banner) return;
     if (state.nftPaidPlanRequired) {
       banner.hidden = false;
-      $("#nft-notice-title").textContent = "Jonli Fragment katalogi + 125 API kolleksiya";
+      $("#nft-notice-title").textContent = "Marketapp Paid API tarifi kutilmoqda";
       $("#nft-notice-desc").textContent =
-        "ApilarimBot Marketapp Paid tarifi ulanganda to‘g‘ridan-to‘g‘ri onchain sotuvlar faollashadi; hozir barcha kolleksiyalar va jonli bozor narxlari ko‘rsatilmoqda.";
+        state.nftNotice ||
+        "ApilarimBot hisobida Marketapp Paid API tarifi yoqilganda har bir lot bo‘yicha jonli ro‘yxat chiqadi. Hozir 125+ kolleksiya narxlari va manzil bo‘yicha xarid mavjud.";
     } else {
       banner.hidden = true;
     }
@@ -1950,6 +2140,59 @@
     if (!grid) return;
     if (!state.nftGifts.length) {
       renderNftFeatured(null, -1);
+      if (state.nftPaidPlanRequired && state.nftCollections.length) {
+        const q = state.nftSearch.toLowerCase().trim();
+        let cols = state.nftCollections.filter((c) => {
+          if (state.nftCollectionAddress && c.address !== state.nftCollectionAddress) {
+            return false;
+          }
+          return !q || String(c.name || "").toLowerCase().includes(q);
+        });
+        if (state.nftSort === "min_bid_asc") {
+          cols = [...cols].sort((a, b) => Number(a.floor_uzs || 0) - Number(b.floor_uzs || 0));
+        } else if (state.nftSort === "min_bid_desc") {
+          cols = [...cols].sort((a, b) => Number(b.floor_uzs || 0) - Number(a.floor_uzs || 0));
+        }
+        if (cols.length) {
+          grid.innerHTML = cols
+            .slice(0, 36)
+            .map((c, idx) => `
+              <article class="product-card" data-aos="fade-up" data-aos-delay="${Math.min(idx, 9) * 24}" style="--i:${idx}">
+                <div class="product-media">
+                  ${c.preview_url ? `<img src="${esc(c.preview_url)}" alt="${esc(c.name)}" loading="lazy">` : `<div class="gift-emoji-stage">${ico("ico-nft", 34)}</div>`}
+                </div>
+                <div class="product-body">
+                  <span class="product-meta-line tabular">${formatNum(c.on_sale_onchain)} sotuvda · ${formatNum(c.for_rent)} ijara</span>
+                  <h3 class="product-title">${esc(c.name)}</h3>
+                  <div class="product-price-row">
+                    <strong class="product-price tabular">${formatUzs(c.floor_uzs)}</strong>
+                    <span class="product-subprice tabular">${ico("ico-ton", 10)} ${c.floor_ton} TON</span>
+                  </div>
+                  <button type="button" class="product-action-btn" data-col-jump-rent="${esc(c.address)}">
+                    Ijarada ko‘rish
+                  </button>
+                </div>
+              </article>
+            `)
+            .join("");
+          grid.querySelectorAll("[data-col-jump-rent]").forEach((btn) => {
+            btn.addEventListener("click", async () => {
+              state.rentCollectionAddress = btn.dataset.colJumpRent || "";
+              state.rentLoaded = true;
+              switchView("rent");
+              if (!state.rentCollections.length) {
+                loadRentCollections();
+              } else {
+                renderRentCollectionsStrip();
+              }
+              await loadRentAttributes(state.rentCollectionAddress);
+              loadRentGifts(true);
+            });
+          });
+          refreshAOS(grid);
+          return;
+        }
+      }
       grid.innerHTML = `<div class="glass-card empty-state">${ico("ico-inbox", 28)}<span>Bu filtr bo‘yicha sotuvdagi NFT giftlar topilmadi.</span></div>`;
       return;
     }
@@ -2090,10 +2333,12 @@
         ${item?.fragment_url ? `<a href="${esc(item.fragment_url)}" target="_blank" rel="noopener noreferrer" class="text-action-btn" style="padding-left:0;"><span>Fragment sahifasida ko‘rish</span>${ico("ico-external", 14)}</a>` : ""}
       </div>
 
+      ${!item ? `<div class="field-meta" id="sheet-nft-quote-box" hidden></div>` : ""}
+
       <div class="field-block">
         <label for="sheet-nft-wallet" class="field-label">Qabul qiluvchi TON hamyoni (UQ... / EQ...)</label>
         <div class="glass-input-wrap">
-          <input id="sheet-nft-wallet" class="glass-input mono" type="text" placeholder="UQ... yoki @username pastda">
+          <input id="sheet-nft-wallet" class="glass-input mono" type="text" placeholder="UQ... (yoki pastda @username kiriting)">
         </div>
       </div>
 
@@ -2119,6 +2364,46 @@
       $("#sheet-nft-wallet").value = "";
     });
 
+    $("#sheet-nft-wallet")?.addEventListener("input", () => {
+      if ($("#sheet-nft-wallet").value.trim()) {
+        $("#sheet-nft-username").value = "";
+      }
+    });
+
+    $("#sheet-nft-username")?.addEventListener("input", () => {
+      if ($("#sheet-nft-username").value.trim()) {
+        $("#sheet-nft-wallet").value = "";
+      }
+    });
+
+    if (!item) {
+      let nftQuoteTimer = null;
+      const quoteBox = $("#sheet-nft-quote-box");
+      $("#sheet-nft-addr")?.addEventListener("input", () => {
+        const addr = String($("#sheet-nft-addr").value || "").trim();
+        clearTimeout(nftQuoteTimer);
+        if (!addr || addr.length < 40) {
+          if (quoteBox) quoteBox.hidden = true;
+          return;
+        }
+        nftQuoteTimer = setTimeout(async () => {
+          if (!quoteBox) return;
+          quoteBox.hidden = false;
+          quoteBox.textContent = "Narx tekshirilmoqda...";
+          try {
+            const qResp = await apiFetch(`/api/v2/nft/quote?nft_address=${encodeURIComponent(addr)}`);
+            const q = qResp.result?.quote || qResp.result || {};
+            const price = q.cost_uzs || q.total_uzs || q.price_uzs;
+            quoteBox.textContent = price
+              ? `Taxminiy narx: ${formatUzs(price)}`
+              : "NFT xarid uchun tayyor.";
+          } catch (err) {
+            quoteBox.textContent = err.message;
+          }
+        }, 350);
+      });
+    }
+
     $("#sheet-nft-submit").addEventListener("click", async () => {
       const btn = $("#sheet-nft-submit");
       const nftAddress = String($("#sheet-nft-addr").value || "").trim();
@@ -2133,6 +2418,10 @@
         showToast("TON hamyon manzili yoki @username kiriting.", true);
         return;
       }
+      if (username && !/^[A-Za-z0-9_]{4,32}$/.test(username)) {
+        showToast("To‘g‘ri Telegram @username kiriting (4–32 belgi).", true);
+        return;
+      }
       setBtnLoading(btn, true, "Xarid bajarilmoqda...");
       try {
         await apiFetch("/api/v2/nft/buy", {
@@ -2140,13 +2429,14 @@
           body: JSON.stringify({
             nft_address: nftAddress,
             wallet_address: walletAddress,
-            username,
+            username: walletAddress ? "" : username,
             idempotency_key: makeIdempotencyKey("nftbuy"),
           }),
         });
         closeSheet();
         showToast("NFT Gift xaridi muvaffaqiyatli amalga oshirildi!");
         refreshBalance();
+        if (state.nftSubtab === "my") loadMyNfts();
       } catch (err) {
         showToast(err.message, true);
         setBtnLoading(btn, false);
@@ -2340,11 +2630,13 @@
         extra:
           o.type === "stars" && o.params?.amount
             ? `${formatNum(o.params.amount)} Stars`
-            : o.type === "nft_rent" && o.params?.days
-              ? `${o.params.days} kun`
-              : "",
+            : o.type === "premium" && o.params?.duration
+              ? `${o.params.duration} oy`
+              : o.type === "nft_rent" && o.params?.days
+                ? `${o.params.days} kun`
+                : "",
         id: String(o.order_id || ""),
-        amount: o.cost_uzs || 0,
+        amount: o.customer_sale_price_uzs || o.cost_uzs || 0,
         status: String(o.status || ""),
         createdAt: o.created_at || "",
         target: o.params?.username ? `@${o.params.username}` : "",
@@ -2387,6 +2679,7 @@
         nft_rent: "NFT Gift Ijara",
         apilarim_rent: "NFT Gift Ijara",
         nft_buy: "NFT Gift Sotuv",
+        nft: "NFT Gift Sotuv",
         apilarim_nft: "NFT Gift Sotuv",
       };
       const typeIcons = {
@@ -2399,6 +2692,7 @@
         nft_rent: "ico-clock",
         apilarim_rent: "ico-clock",
         nft_buy: "ico-nft",
+        nft: "ico-nft",
         apilarim_nft: "ico-nft",
       };
       const statusLabels = {
@@ -2923,12 +3217,20 @@
       showToast("Barcha dizayn va funksiya sozlamalari standartga qaytarildi.");
     });
 
-    // Glider focus/blur & resize sync
     attachTrackGliderEvents($("#desktop-nav"), ".nav-segment");
     attachTrackGliderEvents($("#mobile-dock"), ".dock-btn");
     $$(".segmented-control").forEach((ctrl) => attachTrackGliderEvents(ctrl, ".seg-btn"));
     window.addEventListener("resize", () => syncAllGliders(false));
     document.fonts?.ready?.then(() => syncAllGliders(false));
+    document.addEventListener("visibilitychange", () => {
+      if (
+        !document.hidden &&
+        state.view === "rent" &&
+        String(state.tgStatus?.status || "").toLowerCase() === "waiting"
+      ) {
+        refreshTgStatusOnly();
+      }
+    });
 
     try {
       tg?.BackButton?.onClick?.(() => {

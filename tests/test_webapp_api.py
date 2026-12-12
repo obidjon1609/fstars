@@ -127,15 +127,66 @@ class FakeGifterService:
 class FakeApilarimService:
     def __init__(self, gifts_response: dict) -> None:
         self.gifts_response = gifts_response
+        self.calls: list[tuple[str, dict]] = []
+        self.rent_my_by_customer: dict[str, list[dict]] = {}
+        self.tg_status_response: dict = {
+            "ok": False,
+            "httpStatus": 400,
+            "code": "VALIDATION_ERROR",
+            "message": "Start Telegram connection first",
+        }
+        self.tg_connect_response: dict = {
+            "ok": True,
+            "result": {
+                "status": "waiting",
+                "link": "https://t.me/oauth?startapp=test123",
+                "tg_deep_link": "tg://resolve?domain=oauth&startapp=test123",
+                "bridge_url": "https://example.com/bridge",
+            },
+        }
+        self.tg_display_response: dict = {"ok": True, "result": {"displayed": True}}
 
     async def get_nft_gifts(self, **kwargs) -> dict:
         return self.gifts_response
 
-    async def get_pricing(self) -> dict:
+    async def get_pricing(self, force: bool = False) -> dict:
         return {"ok": False, "httpStatus": 502}
+
+    async def get_services_status(self) -> dict:
+        return {"ok": True, "result": {"services": {}}}
+
+    async def get_balance(self) -> dict:
+        return {"ok": True, "result": {"balance_uzs": 100000}}
 
     async def get_nft_collections(self, *args, **kwargs) -> dict:
         return {"ok": True, "result": {"collections": []}}
+
+    async def get_rent_quote(self, *, nft_address: str, days: int) -> dict:
+        return {"ok": True, "result": {"quote": {"cost_uzs": 1000 * days}}}
+
+    async def buy_rent(self, **kwargs) -> dict:
+        self.calls.append(("buy_rent", kwargs))
+        return {"ok": True, "result": {"order_id": "rent-1"}}
+
+    async def get_my_rentals(self, customer_id: str = "") -> dict:
+        self.calls.append(("get_my_rentals", {"customer_id": customer_id}))
+        return {"ok": True, "result": {"items": self.rent_my_by_customer.get(customer_id, [])}}
+
+    async def tg_connect(self, customer_id: str) -> dict:
+        self.calls.append(("tg_connect", {"customer_id": customer_id}))
+        return self.tg_connect_response
+
+    async def tg_status(self, customer_id: str) -> dict:
+        self.calls.append(("tg_status", {"customer_id": customer_id}))
+        return self.tg_status_response
+
+    async def tg_display(self, *, nft_address: str, customer_id: str) -> dict:
+        self.calls.append(("tg_display", {"nft_address": nft_address, "customer_id": customer_id}))
+        return self.tg_display_response
+
+    async def tg_disconnect(self, customer_id: str) -> dict:
+        self.calls.append(("tg_disconnect", {"customer_id": customer_id}))
+        return {"ok": True, "result": {"status": "disconnected"}}
 
 
 class FakeTonService:
@@ -429,7 +480,9 @@ class WebAppApiTests(unittest.IsolatedAsyncioTestCase):
             {
                 "ok": False,
                 "code": "PAID_PLAN_REQUIRED",
-                "httpStatus": 403,
+                "httpStatus": 402,
+                "total_on_sale": 14683,
+                "provider": "marketapp",
                 "message": "Paid plan required",
             }
         )
@@ -442,6 +495,95 @@ class WebAppApiTests(unittest.IsolatedAsyncioTestCase):
         payload = await response.json()
         self.assertTrue(payload["ok"])
         self.assertTrue(payload["paid_plan_required"])
+        self.assertEqual(payload["total_on_sale"], 14683)
+        self.assertEqual(payload["provider"], "marketapp")
+
+    async def test_rent_customer_binding_and_tg_connect_display_flow(self) -> None:
+        fake_api = FakeApilarimService({"ok": True, "result": {"items": []}})
+        fake_api.rent_my_by_customer["tg_1001"] = [
+            {
+                "order_id": "r-user",
+                "nft_address": "0:" + "a" * 64,
+                "nft_name": "User NFT",
+                "customer_id": "tg_1001",
+                "cost_uzs": 1000,
+                "extend_daily_uzs": 100,
+                "extend_gas_uzs": 500,
+            }
+        ]
+        fake_api.rent_my_by_customer[""] = [
+            *fake_api.rent_my_by_customer["tg_1001"],
+            {
+                "order_id": "r-legacy",
+                "nft_address": "0:" + "d" * 64,
+                "nft_name": "Legacy NFT",
+                "customer_id": "",
+                "cost_uzs": 2000,
+                "extend_daily_uzs": 200,
+                "extend_gas_uzs": 500,
+            },
+        ]
+        self.app[APP_APILARIM_SERVICE] = fake_api
+
+        # 1. Buying rental attaches tg_<user_id> customer_id
+        buy_resp = await self.client.post(
+            "/api/v2/rent/buy",
+            headers=self._headers(1001),
+            json={"nft_address": "0:" + "a" * 64, "days": 3},
+        )
+        self.assertEqual(buy_resp.status, 200)
+        buy_call = next(c for name, c in fake_api.calls if name == "buy_rent")
+        self.assertEqual(buy_call["customer_id"], "tg_1001")
+        self.assertEqual(buy_call["sale_price_uzs"], 3600)
+
+        # 2. Non-admin gets only their own rentals (and markup applied to extend fields)
+        my_resp = await self.client.get("/api/v2/rent/my", headers=self._headers(1001))
+        self.assertEqual(my_resp.status, 200)
+        my_items = (await my_resp.json())["result"]["items"]
+        self.assertEqual([it["order_id"] for it in my_items], ["r-user"])
+        self.assertEqual(my_items[0]["extend_daily_uzs"], 120)
+
+        # 3. Admin sees legacy customer_id="" rentals merged with their own
+        admin_my = await self.client.get("/api/v2/rent/my", headers=self._headers(9001))
+        self.assertEqual(admin_my.status, 200)
+        admin_ids = [it["order_id"] for it in (await admin_my.json())["result"]["items"]]
+        self.assertIn("r-legacy", admin_ids)
+
+        # 4. tg/status returns 200 not_connected instead of 400 when not started
+        st_resp = await self.client.get("/api/v2/rent/tg/status", headers=self._headers(1001))
+        self.assertEqual(st_resp.status, 200)
+        st_json = await st_resp.json()
+        self.assertFalse(st_json["result"]["connected"])
+        self.assertEqual(st_json["result"]["status"], "not_connected")
+
+        # 5. tg/status normalizes connected=True when telegram object or connected status arrives
+        fake_api.tg_status_response = {
+            "ok": True,
+            "result": {"status": "connected", "telegram": {"username": "uz_user"}},
+        }
+        st_ok = await self.client.get("/api/v2/rent/tg/status", headers=self._headers(1001))
+        self.assertEqual(st_ok.status, 200)
+        self.assertTrue((await st_ok.json())["result"]["connected"])
+
+        # 6. tg/connect allows empty body and prevents customer_id spoofing by non-admin
+        conn_resp = await self.client.post(
+            "/api/v2/rent/tg/connect",
+            headers=self._headers(1001),
+            json={"customer_id": "tg_999999"},
+        )
+        self.assertEqual(conn_resp.status, 200)
+        conn_call = [c for name, c in fake_api.calls if name == "tg_connect"][-1]
+        self.assertEqual(conn_call["customer_id"], "tg_1001")
+
+        # 7. tg/display passes user's customer_id
+        disp_resp = await self.client.post(
+            "/api/v2/rent/tg/display",
+            headers=self._headers(1001),
+            json={"nft_address": "0:" + "a" * 64},
+        )
+        self.assertEqual(disp_resp.status, 200)
+        disp_call = [c for name, c in fake_api.calls if name == "tg_display"][-1]
+        self.assertEqual(disp_call["customer_id"], "tg_1001")
 
     async def test_order_params_json_roundtrip(self) -> None:
         await self.user_repo.get_or_create(1001, "uz_user", "Azizbek")
