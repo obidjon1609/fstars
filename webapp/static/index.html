@@ -43,7 +43,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=Manrope:wght@500;600;700;800&family=Onest:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="stylesheet" href="/static/styles.css?v=20261211-loader-v5">
+  <link rel="stylesheet" href="/static/styles.css?v=20261212-liquid-dock-v1">
 </head>
 <body>
   <!-- Crisp Vector Icon Sprite (Real Lucide-grade & Telegram Emblem SVGs) -->
@@ -57,6 +57,25 @@
         <stop stop-color="#60A5FA"/>
         <stop offset="1" stop-color="#2563EB"/>
       </linearGradient>
+      <filter id="liquid-glass-dock-filter" x="-12%" y="-24%" width="124%" height="148%" color-interpolation-filters="sRGB">
+        <feTurbulence
+          type="fractalNoise"
+          baseFrequency="0.008 0.032"
+          numOctaves="1"
+          seed="7"
+          result="lens-map"
+        />
+        <feGaussianBlur in="SourceGraphic" stdDeviation="0.45" result="soft-backdrop"/>
+        <feDisplacementMap
+          in="soft-backdrop"
+          in2="lens-map"
+          scale="17"
+          xChannelSelector="R"
+          yChannelSelector="G"
+          result="refracted-backdrop"
+        />
+        <feColorMatrix in="refracted-backdrop" type="saturate" values="1.42"/>
+      </filter>
     </defs>
 
     <!-- Telegram Star Filled Emblem -->
