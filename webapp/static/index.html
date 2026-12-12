@@ -44,7 +44,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=Manrope:wght@500;600;700;800&family=Onest:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="stylesheet" href="/static/styles.css?v=20261212-glass-mode-v1">
+  <link rel="stylesheet" href="/static/styles.css?v=20261212-promo-rental-blur-v2">
 </head>
 <body>
   <!-- Crisp Vector Icon Sprite (Real Lucide-grade & Telegram Emblem SVGs) -->
@@ -395,6 +395,17 @@
                   <svg viewBox="0 0 24 24" width="25" height="25"><use href="#ico-nft"/></svg>
                 </span>
               </button>
+              <button type="button" class="home-promo-card" data-nav="rent" data-promo-module="rent" data-promo-theme="rent">
+                <span class="promo-card-copy">
+                  <span class="promo-card-eyebrow">NFT IJARA</span>
+                  <strong>NFT sovg‘alarini ijaraga oling</strong>
+                  <span>Noyob sovg‘alarni muddatga ijaraga oling</span>
+                  <span class="promo-card-cta">Ijaraga olish <span aria-hidden="true">→</span></span>
+                </span>
+                <span class="promo-card-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="25" height="25"><use href="#ico-clock"/></svg>
+                </span>
+              </button>
               <button type="button" class="home-promo-card" data-nav="gifts" data-promo-module="gifts" data-promo-theme="gifts">
                 <span class="promo-card-copy">
                   <span class="promo-card-eyebrow">GIFT KATALOGI</span>
@@ -425,6 +436,15 @@
                   <span class="promo-card-cta">Bozorga o‘tish <span aria-hidden="true">→</span></span>
                 </span>
                 <span class="promo-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="25" height="25"><use href="#ico-nft"/></svg></span>
+              </button>
+              <button type="button" class="home-promo-card" data-nav="rent" data-promo-module="rent" data-promo-theme="rent" tabindex="-1">
+                <span class="promo-card-copy">
+                  <span class="promo-card-eyebrow">NFT IJARA</span>
+                  <strong>NFT sovg‘alarini ijaraga oling</strong>
+                  <span>Noyob sovg‘alarni muddatga ijaraga oling</span>
+                  <span class="promo-card-cta">Ijaraga olish <span aria-hidden="true">→</span></span>
+                </span>
+                <span class="promo-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="25" height="25"><use href="#ico-clock"/></svg></span>
               </button>
               <button type="button" class="home-promo-card" data-nav="gifts" data-promo-module="gifts" data-promo-theme="gifts" tabindex="-1">
                 <span class="promo-card-copy">
@@ -1112,12 +1132,12 @@
                 <button type="button" class="seg-btn is-active" data-glass-effect="liquid">Liquid Glass</button>
                 <button type="button" class="seg-btn" data-glass-effect="blur">Klassik blur</button>
               </div>
-              <span class="field-meta">Klassik blur darajasi pastdagi xiralik slayderi bilan boshqariladi.</span>
+              <span class="field-meta">Slayder navbar va panellarga ta’sir qiladi; Liquid Glass’da xiralik nozik diapazonda saqlanadi.</span>
             </div>
 
             <div class="studio-group">
               <div class="field-top">
-                <label for="studio-blur-slider" class="field-label">Panel xiraligi (Blur)</label>
+                <label for="studio-blur-slider" class="field-label">Panel va navbar xiraligi (Blur)</label>
                 <span class="field-meta tabular" id="studio-blur-val">18 px</span>
               </div>
               <input id="studio-blur-slider" class="ios-slider" type="range" min="8" max="44" step="2" value="24">
@@ -1369,6 +1389,6 @@
 
   <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
 
-  <script src="/static/app.js?v=20261212-glass-mode-v1"></script>
+  <script src="/static/app.js?v=20261212-promo-rental-blur-v2"></script>
 </body>
 </html>

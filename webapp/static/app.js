@@ -445,7 +445,9 @@
     } else {
       root.removeAttribute("data-motion");
     }
-    root.style.setProperty("--glass-blur", `${Number(cfg.blurPx ?? 18)}px`);
+    const blurPx = Number(cfg.blurPx ?? 18);
+    root.style.setProperty("--glass-blur", `${blurPx}px`);
+    root.style.setProperty("--glass-nav-blur", `${(blurPx * 1.3) / 24}px`);
 
     const bgHex = THEME_BG_MAP[resolvedScheme]?.[cfg.theme] || (resolvedScheme === "dark" ? "#0B0D13" : "#FAF6F0");
     $("#meta-theme-color")?.setAttribute("content", bgHex);
@@ -2443,8 +2445,97 @@
     if (dlg.open) dlg.close();
   }
 
+  function bindHomePromoDrag() {
+    const rail = $("#home-promo-rail");
+    const track = rail?.querySelector(".home-promo-track");
+    const primaryGroup = $("#home-promo-primary");
+    if (!rail || !track || !primaryGroup) return;
+
+    let activePointerId = null;
+    let activeAnimation = null;
+    let startX = 0;
+    let startTime = 0;
+    let groupWidth = 0;
+    let duration = 0;
+    let dragged = false;
+    let suppressClick = false;
+    let suppressClickTimer = 0;
+
+    rail.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0 || !event.isPrimary || activePointerId !== null) return;
+
+      const animation = track.getAnimations().find((item) => item.animationName === "homePromoMarquee");
+      const width = primaryGroup.getBoundingClientRect().width;
+      const animationDuration = animation?.effect?.getComputedTiming().duration;
+      if (
+        !animation ||
+        !width ||
+        typeof animationDuration !== "number" ||
+        !Number.isFinite(animationDuration) ||
+        animationDuration <= 0
+      ) {
+        return;
+      }
+
+      window.clearTimeout(suppressClickTimer);
+      suppressClick = false;
+      activePointerId = event.pointerId;
+      activeAnimation = animation;
+      startX = event.clientX;
+      startTime = Number(animation.currentTime) || 0;
+      groupWidth = width;
+      duration = animationDuration;
+      dragged = false;
+      rail.classList.add("is-pressing");
+    });
+
+    window.addEventListener("pointermove", (event) => {
+      if (event.pointerId !== activePointerId || !activeAnimation) return;
+      const deltaX = event.clientX - startX;
+      if (!dragged && Math.abs(deltaX) < 6) return;
+
+      dragged = true;
+      rail.classList.add("is-dragging");
+      if (event.cancelable) event.preventDefault();
+      const nextTime = startTime - (deltaX / groupWidth) * duration;
+      activeAnimation.currentTime = ((nextTime % duration) + duration) % duration;
+    });
+
+    const finishDrag = (event) => {
+      if (event.pointerId !== activePointerId) return;
+      activePointerId = null;
+      activeAnimation = null;
+      rail.classList.remove("is-dragging");
+      rail.classList.remove("is-pressing");
+
+      if (dragged) {
+        suppressClick = true;
+        suppressClickTimer = window.setTimeout(() => {
+          suppressClick = false;
+        }, 400);
+      }
+      dragged = false;
+    };
+
+    window.addEventListener("pointerup", finishDrag);
+    window.addEventListener("pointercancel", finishDrag);
+    rail.addEventListener(
+      "click",
+      (event) => {
+        if (!suppressClick) return;
+        event.preventDefault();
+        event.stopPropagation();
+        suppressClick = false;
+        window.clearTimeout(suppressClickTimer);
+      },
+      true
+    );
+  }
+
   // ----- Event Listeners -----
   function bindEvents() {
+    bindHomePromoDrag();
+
     $$("[data-nav]").forEach((el) => {
       el.addEventListener("click", (e) => {
         e.preventDefault();
