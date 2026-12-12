@@ -447,7 +447,8 @@
     }
     const blurPx = Number(cfg.blurPx ?? 18);
     root.style.setProperty("--glass-blur", `${blurPx}px`);
-    root.style.setProperty("--glass-nav-blur", `${(blurPx * 1.3) / 24}px`);
+    const navBlurPx = Math.min(3.9, Math.max(0.4, 1.3 + (blurPx - 24) * 0.13));
+    root.style.setProperty("--glass-nav-blur", `${navBlurPx}px`);
 
     const bgHex = THEME_BG_MAP[resolvedScheme]?.[cfg.theme] || (resolvedScheme === "dark" ? "#0B0D13" : "#FAF6F0");
     $("#meta-theme-color")?.setAttribute("content", bgHex);
