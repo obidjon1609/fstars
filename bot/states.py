@@ -50,3 +50,7 @@ class ApilarimNftState(StatesGroup):
     rent_asking_days = State()
     buy_asking_recipient = State()
     waiting_for_payment = State()
+
+
+class ApilarimGiftState(StatesGroup):
+    waiting_for_recipient = State()

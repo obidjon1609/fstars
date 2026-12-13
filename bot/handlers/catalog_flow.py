@@ -53,18 +53,6 @@ async def _open_catalog(
     )
 
 
-@router.message(DynamicButtonFilter("btn_gift"))
-async def open_gifts_catalog(
-    message: Message,
-    state: FSMContext,
-    product_repo: ProductRepository,
-    text_service: TextService,
-) -> None:
-    await _open_catalog(
-        message, state, "gift", "catalog_choose_gift", product_repo, text_service
-    )
-
-
 @router.message(DynamicButtonFilter("btn_premium"))
 async def open_premium_catalog(
     message: Message,

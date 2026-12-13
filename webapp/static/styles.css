@@ -814,18 +814,21 @@ body.is-loading .app-shell {
   flex-direction: column;
 }
 
-/* Top Bar */
+/* Top Bar — real glass (slider mustaqil) */
 .top-bar {
   position: sticky;
   top: 0;
   z-index: 30;
   width: 100%;
   padding: max(8px, env(safe-area-inset-top)) 12px 8px;
-  background: color-mix(in srgb, var(--topbar-bg) 62%, transparent);
-  backdrop-filter: blur(var(--glass-nav-blur, 1.3px)) saturate(1.28) contrast(1.02);
-  -webkit-backdrop-filter: blur(var(--glass-nav-blur, 1.3px)) saturate(1.28) contrast(1.02);
-  border-bottom: 1px solid color-mix(in srgb, var(--card-border) 82%, transparent);
-  box-shadow: 0 10px 28px -24px rgba(0, 0, 0, 0.46);
+  background: color-mix(in srgb, var(--topbar-bg) 58%, transparent);
+  backdrop-filter: blur(26px) saturate(1.7) contrast(1.06);
+  -webkit-backdrop-filter: blur(26px) saturate(1.7) contrast(1.06);
+  border-bottom: 1px solid color-mix(in srgb, var(--card-border) 70%, transparent);
+  box-shadow:
+    0 12px 30px -20px rgba(0, 0, 0, 0.5),
+    0 2px 10px -6px rgba(0, 0, 0, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.30);
   isolation: isolate;
 }
 
@@ -848,14 +851,21 @@ html[data-scheme="dark"] .top-bar::before {
 
 @supports (backdrop-filter: url("#liquid-glass-header-filter")) {
   .top-bar {
-    backdrop-filter: url("#liquid-glass-header-filter") blur(var(--glass-nav-blur, 1.3px)) saturate(1.28) contrast(1.02);
+    backdrop-filter: url("#liquid-glass-header-filter") blur(26px) saturate(1.7) contrast(1.06);
   }
 }
 
 @supports (-webkit-backdrop-filter: url("#liquid-glass-header-filter")) {
   .top-bar {
-    -webkit-backdrop-filter: url("#liquid-glass-header-filter") blur(var(--glass-nav-blur, 1.3px)) saturate(1.28) contrast(1.02);
+    -webkit-backdrop-filter: url("#liquid-glass-header-filter") blur(26px) saturate(1.7) contrast(1.06);
   }
+}
+
+html[data-scheme="dark"] .top-bar {
+  box-shadow:
+    0 12px 30px -20px rgba(0, 0, 0, 0.5),
+    0 2px 10px -6px rgba(0, 0, 0, 0.25),
+    inset 0 1px 0 rgba(255, 255, 255, 0.10);
 }
 
 html[data-glass-effect="blur"] .top-bar {
@@ -1000,6 +1010,61 @@ html[data-glass-effect="blur"] .top-bar::before {
 .nav-segment.is-active,
 .seg-btn.is-active {
   color: var(--ink-primary);
+}
+
+/* Navbar segmented control — real glass */
+#desktop-nav {
+  background: color-mix(in srgb, var(--glass-track) 62%, transparent);
+  backdrop-filter: blur(16px) saturate(1.55) contrast(1.04);
+  -webkit-backdrop-filter: blur(16px) saturate(1.55) contrast(1.04);
+  border: 1px solid color-mix(in srgb, var(--border-specular) 85%, transparent);
+  box-shadow:
+    0 10px 26px -16px rgba(0, 0, 0, 0.30),
+    inset 0 1px 0 rgba(255, 255, 255, 0.38);
+}
+
+#desktop-nav .nav-glider {
+  background:
+    radial-gradient(110% 170% at 50% 0%, rgba(255, 255, 255, 0.40), transparent 72%),
+    color-mix(in srgb, var(--glider-bg) 52%, transparent);
+  backdrop-filter: blur(10px) saturate(1.35);
+  -webkit-backdrop-filter: blur(10px) saturate(1.35);
+  border: 1px solid color-mix(in srgb, var(--glider-border) 80%, transparent);
+  box-shadow:
+    0 6px 16px -8px rgba(0, 0, 0, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.46),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.10);
+}
+
+html[data-scheme="dark"] #desktop-nav {
+  box-shadow:
+    0 10px 26px -16px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.10);
+}
+
+html[data-scheme="dark"] #desktop-nav .nav-glider {
+  background:
+    radial-gradient(110% 170% at 50% 0%, rgba(255, 255, 255, 0.14), transparent 72%),
+    color-mix(in srgb, var(--glider-bg) 52%, transparent);
+  box-shadow:
+    0 6px 16px -8px rgba(0, 0, 0, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.05);
+}
+
+html[data-glass-effect="blur"] #desktop-nav {
+  background: var(--glass-track);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+}
+
+html[data-glass-effect="blur"] #desktop-nav .nav-glider {
+  background: var(--glider-bg);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border: 1px solid var(--glider-border);
+  box-shadow: var(--glider-shadow);
 }
 
 .tab-count {
@@ -2573,6 +2638,13 @@ html[data-grid="single"] .gift-emoji-stage { font-size: 56px; }
   margin-bottom: 14px;
   border-radius: var(--radius-lg);
   max-width: 100%;
+  position: sticky;
+  top: 60px;
+  z-index: 20;
+}
+
+@media (min-width: 1024px) {
+  .filter-toolbar { top: 72px; }
 }
 
 .filter-search-wrap {
@@ -3217,6 +3289,52 @@ html[data-grid="single"] .gift-emoji-stage { font-size: 56px; }
   color: var(--ink-secondary);
 }
 
+/* Back-to-top floating button */
+.back-top-btn {
+  position: fixed;
+  right: 16px;
+  bottom: calc(92px + env(safe-area-inset-bottom));
+  z-index: 25;
+  width: 42px;
+  height: 42px;
+  opacity: 0;
+  transform: translateY(10px) scale(0.92);
+  pointer-events: none;
+  transition: opacity 200ms ease, transform 240ms var(--spring), background-color 180ms ease, border-color 180ms ease;
+}
+
+.back-top-btn.is-visible {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  pointer-events: auto;
+}
+
+@media (min-width: 1024px) {
+  .back-top-btn { bottom: 24px; }
+}
+
+/* Tap comfort: no grey flash / double-tap delay on controls */
+button,
+.nav-segment,
+.seg-btn,
+.dock-btn,
+.product-action-btn,
+.preset-tile,
+.collection-chip,
+.home-promo-card,
+.text-action-btn,
+.switch-row {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.nav-segment,
+.dock-btn,
+.seg-btn {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
 /* Mobile Floating Bottom Dock */
 .mobile-dock {
   position: fixed;
@@ -3231,9 +3349,9 @@ html[data-grid="single"] .gift-emoji-stage { font-size: 56px; }
   justify-content: space-between;
   padding: 4px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--dock-bg) 36%, transparent);
-  backdrop-filter: blur(var(--glass-nav-blur, 1.3px)) saturate(1.5) contrast(1.04);
-  -webkit-backdrop-filter: blur(var(--glass-nav-blur, 1.3px)) saturate(1.5) contrast(1.04);
+  background: color-mix(in srgb, var(--dock-bg) 40%, transparent);
+  backdrop-filter: blur(20px) saturate(1.55) contrast(1.04);
+  -webkit-backdrop-filter: blur(20px) saturate(1.55) contrast(1.04);
   border: 1px solid var(--border-specular);
   box-shadow:
     0 18px 38px -12px rgba(0, 0, 0, 0.24),
@@ -3264,13 +3382,13 @@ html[data-scheme="dark"] .mobile-dock::before {
 
 @supports (backdrop-filter: url("#liquid-glass-dock-filter")) {
   .mobile-dock {
-    backdrop-filter: url("#liquid-glass-dock-filter") blur(var(--glass-nav-blur, 1.3px)) saturate(1.5) contrast(1.04);
+    backdrop-filter: url("#liquid-glass-dock-filter") blur(20px) saturate(1.55) contrast(1.04);
   }
 }
 
 @supports (-webkit-backdrop-filter: url("#liquid-glass-dock-filter")) {
   .mobile-dock {
-    -webkit-backdrop-filter: url("#liquid-glass-dock-filter") blur(var(--glass-nav-blur, 1.3px)) saturate(1.5) contrast(1.04);
+    -webkit-backdrop-filter: url("#liquid-glass-dock-filter") blur(20px) saturate(1.55) contrast(1.04);
   }
 }
 
@@ -3315,7 +3433,9 @@ html[data-dock="icons"] .mobile-dock {
   border-radius: 999px;
   background:
     radial-gradient(100% 150% at 50% 0%, rgba(255, 255, 255, 0.32), transparent 72%),
-    color-mix(in srgb, var(--glider-bg) 42%, transparent);
+    color-mix(in srgb, var(--glider-bg) 46%, transparent);
+  backdrop-filter: blur(8px) saturate(1.3);
+  -webkit-backdrop-filter: blur(8px) saturate(1.3);
   border: 1px solid color-mix(in srgb, var(--glider-border) 72%, transparent);
   box-shadow:
     0 4px 12px rgba(0, 0, 0, 0.10),
@@ -3325,6 +3445,8 @@ html[data-dock="icons"] .mobile-dock {
 
 html[data-glass-effect="blur"] .mobile-dock .dock-glider {
   background: var(--glider-bg);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border: 1px solid var(--glider-border);
   box-shadow: var(--glider-shadow);
 }

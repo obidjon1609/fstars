@@ -4,6 +4,7 @@ from bot.handlers.admin_panel import router as admin_router
 from bot.handlers.apilarim_flow import router as apilarim_router
 from bot.handlers.catalog_flow import router as catalog_router
 from bot.handlers.contest import router as contest_router
+from bot.handlers.gift_flow import router as gift_router
 from bot.handlers.moderation import router as moderation_router
 from bot.handlers.navigation import router as navigation_router
 from bot.handlers.payment_handlers import router as payment_router
@@ -26,6 +27,7 @@ def get_main_router() -> Router:
     root.include_router(moderation_router)
     root.include_router(post_stars_router)
     root.include_router(catalog_router)
+    root.include_router(gift_router)
     root.include_router(topup_router)
     root.include_router(apilarim_router)
     root.include_router(user_menu_router)

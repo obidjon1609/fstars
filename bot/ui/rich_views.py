@@ -487,6 +487,9 @@ def build_orders_rich_message(orders: list[dict[str, Any]]) -> InputRichMessage:
     type_map = {
         "post_stars": "Post Stars",
         "gift": "Gift",
+        "apilarim_gift": "Gift",
+        "apilarim_rent": "NFT Ijara",
+        "apilarim_nft": "NFT Sotuv",
         "premium": "Premium",
         "stars": "Stars",
         "topup": "To‘ldirish",

@@ -46,7 +46,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=Manrope:wght@500;600;700;800&family=Onest:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="stylesheet" href="/static/styles.css?v=20261212-navbar-blur-responsive-v3">
+  <link rel="stylesheet" href="/static/styles.css?v=20261213-real-glass-navbar-v1">
 </head>
 <body>
   <!-- Crisp Vector Icon Sprite (Real Lucide-grade & Telegram Emblem SVGs) -->
@@ -179,6 +179,9 @@
     </symbol>
     <symbol id="ico-arrow-right" viewBox="0 0 24 24" fill="none">
       <path d="M5 12h14m0 0-5.5-5.5M19 12l-5.5 5.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="ico-arrow-up" viewBox="0 0 24 24" fill="none">
+      <path d="M12 19V5m0 0-5.5 5.5M12 5l5.5 5.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
     </symbol>
     <symbol id="ico-chevron-right" viewBox="0 0 24 24" fill="none">
       <path d="m9 6 6 6-6 6" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
@@ -502,7 +505,9 @@
                   placeholder="username"
                   autocomplete="off"
                   autocapitalize="none"
+                  autocorrect="off"
                   spellcheck="false"
+                  enterkeyhint="go"
                 >
                 <button type="button" class="input-verify-btn" id="btn-stars-lookup">
                   <svg class="svg-ico" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><use href="#ico-search"/></svg>
@@ -662,7 +667,9 @@
                 placeholder="username"
                 autocomplete="off"
                 autocapitalize="none"
+                autocorrect="off"
                 spellcheck="false"
+                enterkeyhint="go"
               >
               <button type="button" class="input-verify-btn" id="btn-premium-lookup">
                 <svg class="svg-ico" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><use href="#ico-search"/></svg>
@@ -698,12 +705,17 @@
             <h1 id="heading-gifts" class="section-title">Oddiy Giftlar</h1>
             <p class="section-desc">Profil bezagi va tabriklar uchun original Telegram sovg‘alari.</p>
           </div>
-          <div class="toolbar-cluster">
-            <div class="segmented-control glass-pill-track" id="gifts-filter-tabs">
-              <span class="seg-glider" aria-hidden="true"></span>
-              <button type="button" class="seg-btn is-active" data-gift-filter="all">Barchasi</button>
-              <button type="button" class="seg-btn" data-gift-filter="available">Mavjud</button>
-            </div>
+        </div>
+
+        <div class="glass-card filter-toolbar">
+          <div class="filter-search-wrap">
+            <svg class="search-ico" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><use href="#ico-search"/></svg>
+            <input id="gift-search" class="toolbar-input" type="search" placeholder="Gift nomi bo‘yicha qidirish..." aria-label="Gift qidirish" enterkeyhint="search">
+          </div>
+          <div class="segmented-control glass-pill-track" id="gifts-filter-tabs">
+            <span class="seg-glider" aria-hidden="true"></span>
+            <button type="button" class="seg-btn is-active" data-gift-filter="all">Barchasi</button>
+            <button type="button" class="seg-btn" data-gift-filter="available">Mavjud</button>
           </div>
         </div>
 
@@ -737,7 +749,7 @@
           <div class="glass-card filter-toolbar">
             <div class="filter-search-wrap">
               <svg class="search-ico" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><use href="#ico-search"/></svg>
-              <input id="rent-search" class="toolbar-input" type="search" placeholder="Gift nomi yoki raqami (#1234)...">
+              <input id="rent-search" class="toolbar-input" type="search" placeholder="Gift nomi yoki raqami (#1234)..." enterkeyhint="search">
             </div>
 
             <div class="filter-selects">
@@ -820,7 +832,7 @@
           <div class="glass-card filter-toolbar">
             <div class="filter-search-wrap">
               <svg class="search-ico" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><use href="#ico-search"/></svg>
-              <input id="nft-search" class="toolbar-input" type="search" placeholder="Kolleksiya yoki gift nomi...">
+              <input id="nft-search" class="toolbar-input" type="search" placeholder="Kolleksiya yoki gift nomi..." enterkeyhint="search">
             </div>
 
             <div class="filter-selects">
@@ -845,7 +857,7 @@
           <div class="glass-card filter-toolbar">
             <div class="filter-search-wrap">
               <svg class="search-ico" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><use href="#ico-search"/></svg>
-              <input id="nft-col-search" class="toolbar-input" type="search" placeholder="125+ kolleksiya ichidan qidirish...">
+              <input id="nft-col-search" class="toolbar-input" type="search" placeholder="125+ kolleksiya ichidan qidirish..." enterkeyhint="search">
             </div>
             <div class="filter-selects">
               <select id="nft-col-sort" class="glass-select" aria-label="Kolleksiya saralash">
@@ -1134,12 +1146,12 @@
                 <button type="button" class="seg-btn is-active" data-glass-effect="liquid">Liquid Glass</button>
                 <button type="button" class="seg-btn" data-glass-effect="blur">Klassik blur</button>
               </div>
-              <span class="field-meta">Liquid Glass’da xiralik 0.4–3.9 px, Klassik blur’da 2–44 px oralig‘ida ishlaydi.</span>
+              <span class="field-meta">Liquid Glass’da navbar doim real glass ko‘rinadi. Klassik blur rejimida xiralik 2–44 px oralig‘ida ishlaydi.</span>
             </div>
 
             <div class="studio-group">
               <div class="field-top">
-                <label for="studio-blur-slider" class="field-label">Panel, navbar va header xiraligi (Blur)</label>
+                <label for="studio-blur-slider" class="field-label">Panel va kartalar xiraligi (Blur)</label>
                 <span class="field-meta tabular" id="studio-blur-val">18 px</span>
               </div>
               <input id="studio-blur-slider" class="ios-slider" type="range" min="2" max="44" step="1" value="24">
@@ -1331,6 +1343,10 @@
     </main>
 
     <!-- Mobile Floating Bottom Dock -->
+    <button type="button" class="glass-icon-btn back-top-btn" id="btn-back-top" aria-label="Yuqoriga qaytish">
+      <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><use href="#ico-arrow-up"/></svg>
+    </button>
+
     <nav class="mobile-dock" id="mobile-dock" aria-label="Mobil navigatsiya">
       <span class="dock-glider" id="mobile-dock-glider" aria-hidden="true"></span>
       <button type="button" class="dock-btn is-active" data-nav="stars">
@@ -1391,6 +1407,6 @@
 
   <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
 
-  <script src="/static/app.js?v=20261212-nft-rental-fix-v2"></script>
+  <script src="/static/app.js?v=20261213-ux-polish-v2"></script>
 </body>
 </html>

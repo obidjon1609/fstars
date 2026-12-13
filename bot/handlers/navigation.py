@@ -24,6 +24,7 @@ from bot.ui.rich_views import (
 from bot.ui.telegram_ui import safe_answer
 from config import Config
 from database.repositories import OrderRepository, ProductRepository, UserRepository
+from services.apilarim_service import ApilarimService
 from services.channel_service import (
     CHECK_CALLBACK,
     get_required_channels,
@@ -37,7 +38,6 @@ from services.text_service import TextService
 router = Router()
 
 DEEP_LINK_SECTIONS: dict[str, tuple[str, str]] = {
-    "gift": ("gift", "catalog_choose_gift"),
     "premium": ("premium", "catalog_choose_premium"),
     "smm": ("smm", "catalog_choose_stars"),
     "stars": ("stars", "catalog_choose_stars"),
@@ -122,6 +122,7 @@ async def handle_start(
     user_repo: UserRepository,
     product_repo: ProductRepository,
     text_service: TextService,
+    apilarim_service: ApilarimService,
 ) -> None:
     await state.clear()
     referrer_id = None
@@ -143,7 +144,7 @@ async def handle_start(
 
     if deep_link:
         handled = await _dispatch_deep_link(
-            message, state, deep_link, product_repo, text_service
+            message, state, deep_link, product_repo, text_service, apilarim_service
         )
         if handled:
             return
@@ -171,7 +172,13 @@ async def _dispatch_deep_link(
     deep_link: str,
     product_repo: ProductRepository,
     text_service: TextService,
+    apilarim_service: ApilarimService,
 ) -> bool:
+    if deep_link == "gift":
+        from bot.handlers.gift_flow import _open_gift_catalog
+
+        await _open_gift_catalog(message, state, apilarim_service, text_service)
+        return True
     if deep_link in DEEP_LINK_SECTIONS:
         category, prompt_key = DEEP_LINK_SECTIONS[deep_link]
         await _open_catalog(

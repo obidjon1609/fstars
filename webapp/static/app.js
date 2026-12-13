@@ -127,6 +127,7 @@
     gifts: [],
     giftsLoaded: false,
     giftFilter: "all",
+    giftSearch: "",
 
     rentSubtab: "market",
     rentCollections: [],
@@ -868,6 +869,7 @@
       });
       const r = resp.result || {};
       showToast(`@${username} ga ${formatNum(amount)} Stars muvaffaqiyatli yuborildi!`);
+      triggerHaptic("medium");
       if (typeof r.balance_uzs !== "undefined") {
         state.apiBalance = { ...(state.apiBalance || {}), balance_uzs: r.balance_uzs };
         renderTopBalance();
@@ -954,6 +956,7 @@
         }),
       });
       showToast(`@${username} uchun ${state.premiumMonths} oylik Premium yuborildi!`);
+      triggerHaptic("medium");
       if (typeof resp.result?.balance_uzs !== "undefined") {
         state.apiBalance = { ...(state.apiBalance || {}), balance_uzs: resp.result.balance_uzs };
         renderTopBalance();
@@ -985,13 +988,18 @@
   function renderGiftsGrid() {
     const grid = $("#gifts-grid");
     if (!grid) return;
-    const list =
-      state.giftFilter === "available"
-        ? state.gifts.filter((g) => g.purchasable)
-        : state.gifts;
+    const query = String(state.giftSearch || "").trim().toLowerCase();
+    const list = state.gifts.filter((g) => {
+      if (state.giftFilter === "available" && !g.purchasable) return false;
+      if (!query) return true;
+      return String(g.title || "").toLowerCase().includes(query);
+    });
 
     if (list.length === 0) {
-      grid.innerHTML = `<div class="glass-card empty-state">${ico("ico-inbox", 28)}<span>Hozircha bu filtrda giftlar topilmadi.</span></div>`;
+      const emptyText = query
+        ? `“${esc(state.giftSearch.trim())}” bo‘yicha gift topilmadi.`
+        : "Hozircha bu filtrda giftlar topilmadi.";
+      grid.innerHTML = `<div class="glass-card empty-state">${ico("ico-inbox", 28)}<span>${emptyText}</span></div>`;
       return;
     }
 
@@ -1037,6 +1045,7 @@
   }
 
   function openGiftSheet(gift) {
+    triggerHaptic("light");
     const defaultUsername = state.user?.username || "";
     openSheet(`Gift yuborish`, `
       <div class="sheet-hero-preview">
@@ -1054,7 +1063,7 @@
         </div>
         <div class="glass-input-wrap">
           <span class="input-prefix">@</span>
-          <input id="sheet-gift-username" class="glass-input" type="text" value="${esc(defaultUsername)}" placeholder="username">
+          <input id="sheet-gift-username" class="glass-input" type="text" value="${esc(defaultUsername)}" placeholder="username" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go">
         </div>
       </div>
 
@@ -1064,7 +1073,7 @@
           <span class="field-meta">Max 128 belgi</span>
         </div>
         <div class="glass-input-wrap">
-          <input id="sheet-gift-comment" class="glass-input" type="text" maxlength="128" placeholder="Tabriklayman!">
+          <input id="sheet-gift-comment" class="glass-input" type="text" maxlength="128" placeholder="Tabriklayman!" enterkeyhint="send">
         </div>
       </div>
 
@@ -1110,6 +1119,7 @@
         });
         closeSheet();
         showToast(`"${gift.title}" @${username} ga yuborildi!`);
+        triggerHaptic("medium");
         if (typeof resp.result?.balance_uzs !== "undefined") {
           state.apiBalance = { ...(state.apiBalance || {}), balance_uzs: resp.result.balance_uzs };
           renderTopBalance();
@@ -1448,6 +1458,7 @@
   }
 
   function openRentSheet(item) {
+    triggerHaptic("light");
     let selectedDays = Number(item.min_days || 3);
     const minDays = Number(item.min_days || 1);
     const maxDays = Number(item.max_days || 30);
@@ -1561,6 +1572,7 @@
         });
         closeSheet();
         showToast(`${item.nft_name} (${selectedDays} kun) ijaraga olindi!`);
+        triggerHaptic("medium");
         if (typeof resp.result?.balance_uzs !== "undefined") {
           state.apiBalance = { ...(state.apiBalance || {}), balance_uzs: resp.result.balance_uzs };
           renderTopBalance();
@@ -2307,6 +2319,7 @@
   }
 
   function openNftBuySheet(item = null) {
+    triggerHaptic("light");
     const title = item?.nft_name || "NFT Gift sotib olish";
     const presetAddr = item?.nft_address || "";
     const priceLabel = item?.price_uzs ? formatUzs(item.price_uzs) : "Jonli API narxi";
@@ -2328,7 +2341,7 @@
       <div class="field-block">
         <label for="sheet-nft-addr" class="field-label">NFT TON manzili (nft_address)</label>
         <div class="glass-input-wrap">
-          <input id="sheet-nft-addr" class="glass-input mono" type="text" value="${esc(presetAddr)}" placeholder="EQ...">
+          <input id="sheet-nft-addr" class="glass-input mono" type="text" value="${esc(presetAddr)}" placeholder="EQ..." autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go">
         </div>
         ${item?.fragment_url ? `<a href="${esc(item.fragment_url)}" target="_blank" rel="noopener noreferrer" class="text-action-btn" style="padding-left:0;"><span>Fragment sahifasida ko‘rish</span>${ico("ico-external", 14)}</a>` : ""}
       </div>
@@ -2338,7 +2351,7 @@
       <div class="field-block">
         <label for="sheet-nft-wallet" class="field-label">Qabul qiluvchi TON hamyoni (UQ... / EQ...)</label>
         <div class="glass-input-wrap">
-          <input id="sheet-nft-wallet" class="glass-input mono" type="text" placeholder="UQ... (yoki pastda @username kiriting)">
+          <input id="sheet-nft-wallet" class="glass-input mono" type="text" placeholder="UQ... (yoki pastda @username kiriting)" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go">
         </div>
       </div>
 
@@ -2349,7 +2362,7 @@
         </div>
         <div class="glass-input-wrap">
           <span class="input-prefix">@</span>
-          <input id="sheet-nft-username" class="glass-input" type="text" value="${esc(defaultUsername)}" placeholder="username">
+          <input id="sheet-nft-username" class="glass-input" type="text" value="${esc(defaultUsername)}" placeholder="username" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go">
         </div>
       </div>
 
@@ -2435,6 +2448,7 @@
         });
         closeSheet();
         showToast("NFT Gift xaridi muvaffaqiyatli amalga oshirildi!");
+        triggerHaptic("medium");
         refreshBalance();
         if (state.nftSubtab === "my") loadMyNfts();
       } catch (err) {
@@ -2681,6 +2695,7 @@
         nft_buy: "NFT Gift Sotuv",
         nft: "NFT Gift Sotuv",
         apilarim_nft: "NFT Gift Sotuv",
+        apilarim_gift: "Oddiy Gift",
       };
       const typeIcons = {
         stars: "ico-star-fill",
@@ -2694,6 +2709,7 @@
         nft_buy: "ico-nft",
         nft: "ico-nft",
         apilarim_nft: "ico-nft",
+        apilarim_gift: "ico-gift",
       };
       const statusLabels = {
         completed: "Bajarildi",
@@ -2759,7 +2775,17 @@
   function openSheet(title, htmlContent) {
     const dlg = $("#action-sheet");
     $("#sheet-title").textContent = title;
-    $("#sheet-body").innerHTML = htmlContent;
+    const body = $("#sheet-body");
+    body.innerHTML = htmlContent;
+    // Enter tugmasi — forma submit tugmasini bosadi
+    body.querySelectorAll(".glass-input").forEach((input) => {
+      input.addEventListener("keydown", (e) => {
+        if (e.key !== "Enter") return;
+        e.preventDefault();
+        const submitBtn = body.querySelector(".btn-obsidian");
+        if (submitBtn && !submitBtn.disabled) submitBtn.click();
+      });
+    });
     if (!dlg.open) {
       dlg.showModal();
     }
@@ -2909,7 +2935,17 @@
     $("#btn-stars-lookup")?.addEventListener("click", () => {
       lookupUsername($("#stars-username").value, $("#stars-recipient-preview"));
     });
-    $("#stars-username")?.addEventListener("input", renderStarsSection);
+    let starsLookupTimer = null;
+    $("#stars-username")?.addEventListener("input", (e) => {
+      renderStarsSection();
+      clearTimeout(starsLookupTimer);
+      starsLookupTimer = setTimeout(() => {
+        const v = e.target.value.trim();
+        const preview = $("#stars-recipient-preview");
+        if (v) lookupUsername(v, preview);
+        else if (preview) preview.hidden = true;
+      }, 600);
+    });
 
     $("#stars-amount-input")?.addEventListener("input", (e) => {
       const raw = String(e.target.value || "").trim();
@@ -2964,9 +3000,25 @@
     $("#btn-premium-lookup")?.addEventListener("click", () => {
       lookupUsername($("#premium-username").value, $("#premium-recipient-preview"));
     });
+    let premiumLookupTimer = null;
+    $("#premium-username")?.addEventListener("input", (e) => {
+      clearTimeout(premiumLookupTimer);
+      premiumLookupTimer = setTimeout(() => {
+        const v = e.target.value.trim();
+        const preview = $("#premium-recipient-preview");
+        if (v) lookupUsername(v, preview);
+        else if (preview) preview.hidden = true;
+      }, 600);
+    });
     $("#btn-buy-premium")?.addEventListener("click", submitPremiumOrder);
 
     // Gifts controls
+    let giftSearchTimer = null;
+    $("#gift-search")?.addEventListener("input", (e) => {
+      state.giftSearch = e.target.value;
+      clearTimeout(giftSearchTimer);
+      giftSearchTimer = setTimeout(renderGiftsGrid, 160);
+    });
     $$("#gifts-filter-tabs [data-gift-filter]").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.giftFilter = btn.dataset.giftFilter;
@@ -3050,6 +3102,30 @@
 
     // Cabinet refresh
     $("#btn-refresh-orders")?.addEventListener("click", loadOrdersAndCabinet);
+
+    // Back-to-top
+    const backTopBtn = $("#btn-back-top");
+    const updateBackTop = () => {
+      backTopBtn?.classList.toggle("is-visible", window.scrollY > 560);
+    };
+    window.addEventListener("scroll", updateBackTop, { passive: true });
+    updateBackTop();
+    backTopBtn?.addEventListener("click", () => {
+      triggerHaptic("light");
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    });
+
+    // Idle prefetch: kataloglarni oldindan yuklab qo‘yish
+    const prefetchCatalogs = () => {
+      if (!state.giftsLoaded && isViewEnabled("gifts")) loadGifts();
+      if (isViewEnabled("rent") && !state.rentLoaded) loadRentMarketplace();
+      if (isViewEnabled("nft") && !state.nftLoaded) loadNftMarketplace();
+    };
+    if ("requestIdleCallback" in window) {
+      requestIdleCallback(prefetchCatalogs, { timeout: 5000 });
+    } else {
+      setTimeout(prefetchCatalogs, 3000);
+    }
 
     // ----- Design & Customization Studio Bindings -----
     function toggleQuickScheme() {

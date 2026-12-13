@@ -871,6 +871,121 @@ def apilarim_items_keyboard(
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
+GIFT_CATALOG_PAGE_SIZE = 8
+
+
+def apilarim_gifts_keyboard(
+    items: list[dict[str, Any]], page: int = 0
+) -> InlineKeyboardMarkup:
+    """items: [{"idx": int, "label": str}] — idx indexes the FSM gift_items list."""
+    total = len(items)
+    page_size = GIFT_CATALOG_PAGE_SIZE
+    total_pages = max(1, (total + page_size - 1) // page_size)
+    page = max(0, min(int(page), total_pages - 1))
+    rows: list[list[InlineKeyboardButton]] = []
+    for item in items[page * page_size : (page + 1) * page_size]:
+        rows.append(
+            [
+                _build_inline_button(
+                    text=str(item["label"])[:60],
+                    callback_data=f"gift_sel:{item['idx']}",
+                    icon_custom_emoji_id=ce_id("gift"),
+                )
+            ]
+        )
+    nav: list[InlineKeyboardButton] = []
+    if page > 0:
+        nav.append(
+            _build_inline_button(
+                text="◀ Oldingi",
+                callback_data=f"gift_page:{page - 1}",
+                icon_custom_emoji_id=ce_id("home"),
+            )
+        )
+    if total_pages > 1:
+        nav.append(
+            _build_inline_button(
+                text=f"{page + 1}/{total_pages}",
+                callback_data="gift_noop",
+                icon_custom_emoji_id=ce_id("bag"),
+            )
+        )
+    if page < total_pages - 1:
+        nav.append(
+            _build_inline_button(
+                text="Keyingi ▶",
+                callback_data=f"gift_page:{page + 1}",
+                icon_custom_emoji_id=ce_id("refresh"),
+            )
+        )
+    if nav:
+        rows.append(nav)
+    rows.append(
+        [
+            _build_inline_button(
+                text="Yopish",
+                callback_data="gift_close",
+                style="danger",
+                icon_custom_emoji_id=ce_id("cross"),
+            )
+        ]
+    )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def apilarim_gift_prompt_keyboard(anonymous: bool) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                _build_inline_button(
+                    text="Sovg‘alar ro‘yxati",
+                    callback_data="gift_back",
+                    icon_custom_emoji_id=ce_id("home"),
+                ),
+                _build_inline_button(
+                    text=(
+                        "Anonim: yoqilgan"
+                        if anonymous
+                        else "Anonim: o‘chirilgan"
+                    ),
+                    callback_data="gift_anon",
+                    style="primary" if anonymous else None,
+                    icon_custom_emoji_id=ce_id("user"),
+                ),
+            ],
+            [
+                _build_inline_button(
+                    text="Yopish",
+                    callback_data="gift_close",
+                    style="danger",
+                    icon_custom_emoji_id=ce_id("cross"),
+                )
+            ],
+        ]
+    )
+
+
+def apilarim_gift_error_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                _build_inline_button(
+                    text="Qayta urinish",
+                    callback_data="gift_retry",
+                    style="primary",
+                    icon_custom_emoji_id=ce_id("refresh"),
+                ),
+                _build_inline_button(
+                    text="Yopish",
+                    callback_data="gift_close",
+                    style="danger",
+                    icon_custom_emoji_id=ce_id("cross"),
+                ),
+            ]
+        ]
+    )
+
+
 def admin_apilarim_keyboard(enabled: dict[str, bool]) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = []
     for idx in range(0, len(APILARIM_SERVICES), 2):

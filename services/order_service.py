@@ -16,7 +16,7 @@ from services.referral_service import ReferralService
 
 logger = logging.getLogger(__name__)
 
-APILARIM_ORDER_TYPES = frozenset({"apilarim_rent", "apilarim_nft"})
+APILARIM_ORDER_TYPES = frozenset({"apilarim_rent", "apilarim_nft", "apilarim_gift"})
 
 
 def order_params(order: dict[str, Any]) -> dict[str, Any]:
@@ -140,20 +140,31 @@ class OrderService:
             await self._refund_order(order)
             return False, "not_configured"
 
-        nft_address = str(params.get("nft_address") or order.get("target") or "")
+        nft_address = str(params.get("nft_address") or "")
         sale_price = int(order.get("amount_uzs") or 0) or None
         if order_type == "apilarim_rent":
             resp = await self.apilarim_service.buy_rent(
-                nft_address=nft_address,
+                nft_address=nft_address or str(order.get("target") or ""),
                 days=int(order.get("quantity") or params.get("days") or 1),
                 customer_id=f"tg_{int(order['user_id'])}",
                 sale_price_uzs=sale_price,
                 idempotency_key=f"bot-{order_uid}",
             )
             action_label = "ijaraga olindi"
+        elif order_type == "apilarim_gift":
+            resp = await self.apilarim_service.buy_gift(
+                username=str(order.get("target") or "").lstrip("@"),
+                gift_id=str(params.get("gift_id") or ""),
+                comment=str(params.get("comment") or ""),
+                anonymous=bool(params.get("anonymous")),
+                account="user",
+                sale_price_uzs=sale_price,
+                idempotency_key=f"bot-{order_uid}",
+            )
+            action_label = "hadya qilindi"
         else:
             resp = await self.apilarim_service.buy_nft(
-                nft_address=nft_address,
+                nft_address=nft_address or str(order.get("target") or ""),
                 wallet_address=str(params.get("wallet_address") or ""),
                 username=str(params.get("username") or ""),
                 customer_id=f"tg_{int(order['user_id'])}",
@@ -163,7 +174,9 @@ class OrderService:
             action_label = "sotib olindi"
 
         if not resp.get("ok"):
-            error_code = extract_error_code(resp.get("error"), default="api_error")
+            error_code = extract_error_code(
+                resp.get("error") or resp.get("code"), default="api_error"
+            )
             await self.order_repo.update_status(order_uid, "api_failed")
             await self._refund_order(order)
             await self._notify_apilarim_error(bot, order, error_code)
@@ -177,13 +190,28 @@ class OrderService:
         await self.referral_service.award_bonus_for_order(
             bot, int(order["user_id"]), int(order["amount_uzs"])
         )
-        name = html.escape(str(params.get("nft_name") or nft_address))
+        name = html.escape(
+            str(
+                params.get("nft_name")
+                or params.get("gift_title")
+                or nft_address
+                or order.get("target")
+                or ""
+            )
+        )
+        if order_type == "apilarim_gift":
+            detail = (
+                f"{ce('gift')} {name} sovg‘asi "
+                f"{html.escape(str(order['target']))} ga yuborildi."
+            )
+        else:
+            detail = f"{ce('diamond')} {name} {action_label}."
         try:
             await bot.send_message(
                 int(order["user_id"]),
                 f"{ce('check')} <b>Buyurtma bajarildi!</b>\n\n"
                 f"{ce('card')} Buyurtma: <code>{html.escape(order_uid)}</code>\n"
-                f"{ce('diamond')} {name} {action_label}.",
+                f"{detail}",
                 message_effect_id=EFFECT_CELEBRATION,
             )
         except Exception as exc:
@@ -207,8 +235,17 @@ class OrderService:
             "service_unavailable": "Xizmat vaqtincha ishlamayapti.",
             "paid_plan_required": "NFT katalogi pullik tarif talab qiladi.",
             "validation_error": "Yuborilgan ma’lumotlar noto‘g‘ri.",
+            "gift_not_found": "Gift topilmadi yoki katalogdan o‘chirilgan.",
+            "gift_unavailable": "Bu gift hozir sotib bo‘lmaydi.",
+            "recipient_not_found": "Qabul qiluvchi topilmadi.",
         }
-        reason = error_map.get(error_code, f"Tizim xatoligi ({html.escape(error_code)}).")
+        key = str(error_code)
+        reason = (
+            error_map.get(key)
+            or error_map.get(key.lower())
+            or error_map.get(key.upper())
+            or f"Tizim xatoligi ({html.escape(key)})."
+        )
         try:
             await bot.send_message(
                 int(order["user_id"]),
