@@ -144,7 +144,7 @@
     rentReqSeq: 0,
     myRentals: [],
     rentalsError: "",
-    tgStatus: { connected: false, link: "" },
+    tgStatus: { connected: false, link: "", account_link_set: false, account_link: "" },
     tgPollTimer: null,
 
     nftSubtab: "market",
@@ -1623,6 +1623,41 @@
     return state.tgStatus;
   }
 
+  function openTcAccountLinkSheet(afterSave) {
+    const current = String(state.tgStatus?.account_link || "");
+    openSheet("tc:// havolani kiritish", `
+      <p class="card-sub">Telegram profilingizdagi NFT Gift’ni ulash uchun shaxsiy <code>tc://</code> havolangizni kiriting.</p>
+      <input id="sheet-tc-link" class="glass-input mono" type="text" value="${esc(current)}" placeholder="tc://account?id=..." autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="done">
+      <button type="button" class="btn-obsidian btn-full" id="sheet-tc-submit">
+        ${ico("ico-check-circle", 15)}
+        <span>Saqlash</span>
+      </button>
+    `);
+    $("#sheet-tc-submit")?.addEventListener("click", async () => {
+      const btn = $("#sheet-tc-submit");
+      const link = String($("#sheet-tc-link").value || "").trim();
+      if (!link.startsWith("tc://")) {
+        showToast("Havola tc:// bilan boshlanishi kerak.", true);
+        return;
+      }
+      setBtnLoading(btn, true, "Saqlanmoqda...");
+      try {
+        const resp = await apiFetch("/api/v2/rent/tg/account-link", {
+          method: "POST",
+          body: JSON.stringify({ account_link: link }),
+        });
+        state.tgStatus = { ...(state.tgStatus || {}), ...(resp.result || {}) };
+        closeSheet();
+        renderMyRentals();
+        showToast("tc:// havola saqlandi.");
+        if (typeof afterSave === "function") afterSave();
+      } catch (err) {
+        showToast(err.message, true);
+        setBtnLoading(btn, false);
+      }
+    });
+  }
+
   async function loadMyRentals() {
     const [rentResult, tgRes] = await Promise.all([
       apiFetch("/api/v2/rent/my").then((value) => ({ value })).catch((error) => ({ error })),
@@ -1704,6 +1739,22 @@
       }
     }
 
+    const linkEl = $("#tg-account-link");
+    if (linkEl) {
+      const st = state.tgStatus || {};
+      const hasLink = Boolean(st.account_link_set || String(st.account_link || "").trim());
+      linkEl.innerHTML = `
+        <span class="status-pill ${hasLink ? "is-online" : ""}">
+          ${ico(hasLink ? "ico-check-circle" : "ico-link", 13)}
+          ${hasLink ? "tc:// ulangan" : "tc:// kiritilmagan"}
+        </span>
+        <button type="button" class="btn-glass btn-sm" id="btn-tg-account-link">
+          ${hasLink ? "O‘zgartirish" : "tc:// havola kiritish"}
+        </button>
+      `;
+      $("#btn-tg-account-link")?.addEventListener("click", () => openTcAccountLinkSheet());
+    }
+
     if (!listEl) return;
     if (!state.myRentals.length) {
       const emptyMessage = state.rentalsError
@@ -1743,10 +1794,9 @@
 
     listEl.querySelectorAll("[data-display-nft]").forEach((btn) => {
       btn.addEventListener("click", async () => {
-        if (!isTgConnected(state.tgStatus)) {
-          showToast("Avval Telegram profilingizni ulang, so‘ng NFT’ni profilga chiqaring.", true);
-          const connectBtn = $("#btn-tg-connect") || btn;
-          await handleTgConnect(connectBtn);
+        if (!String(state.tgStatus?.account_link || "").trim()) {
+          showToast("Avval tc:// havolasini kiriting, so‘ng NFT’ni profilga chiqaring.", true);
+          openTcAccountLinkSheet(() => btn.click());
           return;
         }
         setBtnLoading(btn, true, "Chiqarilmoqda...");
@@ -1755,7 +1805,7 @@
             method: "POST",
             body: JSON.stringify({ nft_address: btn.dataset.displayNft }),
           });
-          showToast("NFT Gift Telegram profilingizga chiqarildi!");
+          showToast("So‘rov yuborildi. NFT Gift profilingizga chiqarilmoqda!");
           loadMyRentals();
         } catch (err) {
           showToast(err.message, true);

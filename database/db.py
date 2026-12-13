@@ -267,6 +267,7 @@ class DatabaseManager:
                 referrer_id INTEGER NULL,
                 referrals_count INTEGER DEFAULT 0,
                 register_bonus_paid INTEGER DEFAULT 0,
+                tc_account_link TEXT NULL,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
 
@@ -378,6 +379,10 @@ class DatabaseManager:
         if "register_bonus_paid" not in user_cols:
             await conn.execute(
                 "ALTER TABLE users ADD COLUMN register_bonus_paid INTEGER DEFAULT 0"
+            )
+        if "tc_account_link" not in user_cols:
+            await conn.execute(
+                "ALTER TABLE users ADD COLUMN tc_account_link TEXT NULL"
             )
         order_cursor = await conn.execute("PRAGMA table_info(orders)")
         order_cols = {row["name"] for row in await order_cursor.fetchall()}

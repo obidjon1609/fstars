@@ -575,7 +575,13 @@ class WebAppApiTests(unittest.IsolatedAsyncioTestCase):
         conn_call = [c for name, c in fake_api.calls if name == "tg_connect"][-1]
         self.assertEqual(conn_call["customer_id"], "tg_1001")
 
-        # 7. tg/display passes user's customer_id
+        # 7. tg/display passes user's customer_id (requires a saved tc:// account link)
+        link_resp = await self.client.post(
+            "/api/v2/rent/tg/account-link",
+            headers=self._headers(1001),
+            json={"account_link": "tc://account?id=1001"},
+        )
+        self.assertEqual(link_resp.status, 200)
         disp_resp = await self.client.post(
             "/api/v2/rent/tg/display",
             headers=self._headers(1001),

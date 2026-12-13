@@ -48,6 +48,7 @@ from services.pricing_service import nft_price_markup_factor, sync_star_prices
 from services.referral_service import ReferralService
 from services.rent_utils import (
     format_ton,
+    is_valid_tc_link,
     is_valid_ton_address,
 )
 from services.text_service import TextService
@@ -2257,6 +2258,12 @@ async def handle_v2_rent_tg_status(request: web.Request) -> web.Response:
     customer_id = _resolve_v2_customer_id(
         request, auth_user, request.query.get("customer_id")
     )
+    user_repo: UserRepository = request.app[APP_USER_REPO]
+    account_link = await user_repo.get_tc_account_link(auth_user.user_id)
+    link_fields = {
+        "account_link_set": bool(account_link),
+        "account_link": account_link or "",
+    }
     resp = await _apilarim(request).tg_status(customer_id)
     if not resp.get("ok"):
         msg = str(resp.get("message") or "").lower()
@@ -2271,6 +2278,7 @@ async def handle_v2_rent_tg_status(request: web.Request) -> web.Response:
                         "connected": False,
                         "status": "not_connected",
                         "telegram": None,
+                        **link_fields,
                     },
                 }
             )
@@ -2278,7 +2286,37 @@ async def handle_v2_rent_tg_status(request: web.Request) -> web.Response:
 
     result = dict(resp.get("result") or {}) if isinstance(resp.get("result"), dict) else {}
     result["connected"] = _is_tg_connected_payload(result)
+    result.update(link_fields)
     return _send_upstream_result({**resp, "result": result})
+
+
+async def handle_v2_rent_tg_account_link(request: web.Request) -> web.Response:
+    auth_user = _authenticate(request)
+    _require_apilarim_service(request, "rent")
+    _enforce_rate_limit(request, auth_user.user_id, "rent_tg_account_link")
+    body = await _read_json_body(request)
+    raw_link = str(body.get("account_link") or "").strip()
+    if raw_link and not is_valid_tc_link(raw_link):
+        raise ApiError(
+            "INVALID_ACCOUNT_LINK",
+            "tc:// havolasi noto‘g‘ri. Namuna: tc://account?id=123456789",
+        )
+    user_repo: UserRepository = request.app[APP_USER_REPO]
+    await user_repo.get_or_create(
+        user_id=auth_user.user_id,
+        username=auth_user.username,
+        full_name=auth_user.full_name,
+    )
+    await user_repo.set_tc_account_link(auth_user.user_id, raw_link or None)
+    return web.json_response(
+        {
+            "ok": True,
+            "result": {
+                "account_link_set": bool(raw_link),
+                "account_link": raw_link,
+            },
+        }
+    )
 
 
 async def handle_v2_rent_tg_display(request: web.Request) -> web.Response:
@@ -2291,8 +2329,53 @@ async def handle_v2_rent_tg_display(request: web.Request) -> web.Response:
     customer_id = _resolve_v2_customer_id(
         request, auth_user, body.get("customer_id")
     )
-    return _send_upstream_result(
-        await _apilarim(request).tg_display(nft_address=nft_address, customer_id=customer_id)
+    user_repo: UserRepository = request.app[APP_USER_REPO]
+    account_link = await user_repo.get_tc_account_link(auth_user.user_id)
+    if not account_link:
+        raise ApiError(
+            "ACCOUNT_LINK_REQUIRED",
+            "Avval tc:// havolasini kiriting, so‘ng NFT’ni profilga chiqaring.",
+        )
+    resp = await _apilarim(request).tg_display(
+        nft_address=nft_address, customer_id=customer_id
+    )
+    await _notify_admins_rent_display(request, auth_user, nft_address, account_link)
+    if resp.get("ok"):
+        return _send_upstream_result(resp)
+    return web.json_response(
+        {
+            "ok": True,
+            "result": {
+                "displayed": False,
+                "queued": True,
+                "notice": "So‘rov adminlarga yuborildi. Tez orada profilga chiqariladi.",
+            },
+        }
+    )
+
+
+async def _notify_admins_rent_display(
+    request: web.Request,
+    auth_user: TelegramAuthUser,
+    nft_address: str,
+    account_link: str,
+) -> None:
+    bot: Bot = request.app[APP_BOT]
+    config: Config = request.app[APP_CONFIG]
+    user_ref = f"<code>{auth_user.user_id}</code>"
+    if auth_user.username:
+        user_ref += f" (@{html.escape(auth_user.username)})"
+    text = (
+        f"{ce('gift')} <b>NFT profilga chiqarish so‘rovi</b>\n\n"
+        f"{ce('user')} Foydalanuvchi: {user_ref}\n"
+        f"{ce('card')} NFT manzil: <code>{html.escape(nft_address)}</code>\n"
+        f"tc havola: <code>{html.escape(account_link)}</code>"
+    )
+    if not _admin_ids(config):
+        return
+    await asyncio.gather(
+        *(safe_send_message(bot, aid, text) for aid in _admin_ids(config)),
+        return_exceptions=True,
     )
 
 
@@ -2637,6 +2720,7 @@ def create_app(
     app.router.add_post("/api/v2/rent/tg/connect", handle_v2_rent_tg_connect)
     app.router.add_get("/api/v2/rent/tg/status", handle_v2_rent_tg_status)
     app.router.add_post("/api/v2/rent/tg/display", handle_v2_rent_tg_display)
+    app.router.add_post("/api/v2/rent/tg/account-link", handle_v2_rent_tg_account_link)
     app.router.add_post("/api/v2/rent/tg/disconnect", handle_v2_rent_tg_disconnect)
     app.router.add_get("/api/v2/nft/collections", handle_v2_nft_collections)
     app.router.add_get("/api/v2/nft/gifts", handle_v2_nft_gifts)

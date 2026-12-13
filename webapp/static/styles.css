@@ -2770,6 +2770,16 @@ html[data-grid="single"] .gift-emoji-stage { font-size: 56px; }
   gap: 10px;
 }
 
+.tg-account-link {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-soft, rgba(0, 0, 0, 0.08));
+}
+
 .my-rentals-list {
   display: grid;
   grid-template-columns: 1fr;

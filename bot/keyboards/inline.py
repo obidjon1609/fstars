@@ -775,7 +775,8 @@ APILARIM_SERVICES: tuple[tuple[str, str], ...] = (
 )
 
 
-def apilarim_nft_menu_keyboard() -> InlineKeyboardMarkup:
+def apilarim_nft_menu_keyboard(has_tc_link: bool = False) -> InlineKeyboardMarkup:
+    link_label = "Profil: tc:// ulangan" if has_tc_link else "Profilni ulash (tc://)"
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
@@ -791,9 +792,124 @@ def apilarim_nft_menu_keyboard() -> InlineKeyboardMarkup:
                     style="primary",
                     icon_custom_emoji_id=ce_id("gift"),
                 ),
-            ]
+            ],
+            [
+                _build_inline_button(
+                    text=link_label,
+                    callback_data="apirm_tc_panel",
+                    style="primary",
+                    icon_custom_emoji_id=ce_id("key"),
+                )
+            ],
+            [
+                _build_inline_button(
+                    text="Mening ijaralarim",
+                    callback_data="apirm_my_rentals",
+                    icon_custom_emoji_id=ce_id("card"),
+                )
+            ],
         ]
     )
+
+
+def apilarim_profile_keyboard(has_tc_link: bool) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = [
+        [
+            _build_inline_button(
+                text="tc:// havolani o‘zgartirish" if has_tc_link else "tc:// havola kiritish",
+                callback_data="apirm_tc_set",
+                style="primary",
+                icon_custom_emoji_id=ce_id("key"),
+            )
+        ]
+    ]
+    if has_tc_link:
+        rows.append(
+            [
+                _build_inline_button(
+                    text="Ulanishni o‘chirish",
+                    callback_data="apirm_tc_remove",
+                    icon_custom_emoji_id=ce_id("cross"),
+                )
+            ]
+        )
+    rows.append(
+        [
+            _build_inline_button(
+                text="Orqaga",
+                callback_data="apirm_back",
+                icon_custom_emoji_id=ce_id("home"),
+            )
+        ]
+    )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def apilarim_rent_profile_keyboard(has_tc_link: bool) -> InlineKeyboardMarkup:
+    display_label = (
+        "Profilga chiqarish bilan"
+        if has_tc_link
+        else "tc:// havola kiritib chiqarish"
+    )
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                _build_inline_button(
+                    text=display_label,
+                    callback_data="apirm_rent_profile:yes",
+                    style="primary",
+                    icon_custom_emoji_id=ce_id("diamond"),
+                )
+            ],
+            [
+                _build_inline_button(
+                    text="Faqat ijaraga olish",
+                    callback_data="apirm_rent_profile:no",
+                    icon_custom_emoji_id=ce_id("card"),
+                )
+            ],
+        ]
+    )
+
+
+def apilarim_rentals_keyboard(
+    items: list[dict[str, Any]], has_tc_link: bool
+) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = []
+    for idx, item in enumerate(items[:10]):
+        name = str(item.get("nft_name") or item.get("title") or f"NFT #{idx + 1}")[:32]
+        displayed = int(item.get("displayed_count") or 0)
+        suffix = " ✓" if displayed > 0 else ""
+        rows.append(
+            [
+                _build_inline_button(
+                    text=f"Profilga chiqarish: {name}{suffix}",
+                    callback_data=f"apirm_display:{idx}",
+                    style="primary",
+                    icon_custom_emoji_id=ce_id("diamond"),
+                )
+            ]
+        )
+    if not has_tc_link:
+        rows.append(
+            [
+                _build_inline_button(
+                    text="tc:// havola kiritish",
+                    callback_data="apirm_tc_set",
+                    icon_custom_emoji_id=ce_id("key"),
+                )
+            ]
+        )
+    rows.append(
+        [
+            _build_inline_button(
+                text="Orqaga",
+                callback_data="apirm_back",
+                icon_custom_emoji_id=ce_id("home"),
+            )
+        ]
+    )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def apilarim_collections_keyboard(

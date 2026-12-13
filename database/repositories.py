@@ -92,6 +92,25 @@ class UserRepository:
         row = await cursor.fetchone()
         return dict(row) if row is not None else None
 
+    async def set_tc_account_link(self, user_id: int, link: str | None) -> None:
+        conn = self.db.get_connection()
+        await conn.execute(
+            "UPDATE users SET tc_account_link = ? WHERE user_id = ?",
+            (link, user_id),
+        )
+        await conn.commit()
+
+    async def get_tc_account_link(self, user_id: int) -> str | None:
+        conn = self.db.get_connection()
+        cursor = await conn.execute(
+            "SELECT tc_account_link FROM users WHERE user_id = ?", (user_id,)
+        )
+        row = await cursor.fetchone()
+        if row is None:
+            return None
+        value = str(row["tc_account_link"] or "").strip()
+        return value or None
+
     async def credit_balance(self, user_id: int, amount: float) -> None:
         conn = self.db.get_connection()
         await conn.execute(

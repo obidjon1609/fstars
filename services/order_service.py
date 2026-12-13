@@ -206,6 +206,8 @@ class OrderService:
             )
         else:
             detail = f"{ce('diamond')} {name} {action_label}."
+        if order_type == "apilarim_rent" and params.get("display_to_profile"):
+            detail += "\n" + await self._display_rent_to_profile(bot, order, params)
         try:
             await bot.send_message(
                 int(order["user_id"]),
@@ -217,6 +219,49 @@ class OrderService:
         except Exception as exc:
             logger.warning("Failed to notify user on apilarim order %s: %s", order_uid, exc)
         return True, "completed"
+
+    async def _display_rent_to_profile(
+        self, bot: Bot, order: dict[str, Any], params: dict[str, Any]
+    ) -> str:
+        user_id = int(order["user_id"])
+        nft_address = str(params.get("nft_address") or order.get("target") or "")
+        tc_link = str(params.get("tc_account_link") or "")
+        display_ok = False
+        if self.apilarim_service is not None and nft_address:
+            try:
+                resp = await self.apilarim_service.tg_display(
+                    nft_address=nft_address, customer_id=f"tg_{user_id}"
+                )
+                display_ok = bool(isinstance(resp, dict) and resp.get("ok"))
+            except Exception as exc:
+                logger.warning(
+                    "Rent display failed for order %s: %s",
+                    order.get("order_uid"),
+                    exc,
+                )
+        await self._notify_admins_rent_display(bot, order, nft_address, tc_link)
+        if display_ok:
+            return f"{ce('check')} NFT profilingizga chiqarildi."
+        return f"{ce('hourglass')} Profilga chiqarish so‘rovi adminlarga yuborildi."
+
+    async def _notify_admins_rent_display(
+        self,
+        bot: Bot,
+        order: dict[str, Any],
+        nft_address: str,
+        tc_link: str,
+    ) -> None:
+        text = (
+            f"{ce('gift')} <b>NFT profilga chiqarish so‘rovi</b>\n\n"
+            f"{ce('user')} Foydalanuvchi: <code>{order['user_id']}</code>\n"
+            f"{ce('card')} NFT manzil: <code>{html.escape(str(nft_address))}</code>\n"
+            f"tc havola: <code>{html.escape(str(tc_link))}</code>"
+        )
+        for admin_id in self.config.admin_ids:
+            try:
+                await bot.send_message(admin_id, text)
+            except Exception:
+                pass
 
     async def _refund_order(self, order: dict[str, Any]) -> None:
         await self.user_repo.credit_balance(

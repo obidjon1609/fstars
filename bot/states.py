@@ -48,6 +48,9 @@ class PromoState(StatesGroup):
 
 class ApilarimNftState(StatesGroup):
     rent_asking_days = State()
+    rent_asking_profile = State()
+    rent_asking_profile_link = State()
+    tg_link = State()
     buy_asking_recipient = State()
     waiting_for_payment = State()
 
