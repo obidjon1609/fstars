@@ -2638,13 +2638,6 @@ html[data-grid="single"] .gift-emoji-stage { font-size: 56px; }
   margin-bottom: 14px;
   border-radius: var(--radius-lg);
   max-width: 100%;
-  position: sticky;
-  top: 60px;
-  z-index: 20;
-}
-
-@media (min-width: 1024px) {
-  .filter-toolbar { top: 72px; }
 }
 
 .filter-search-wrap {
