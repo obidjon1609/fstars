@@ -36,6 +36,7 @@ SECTION_FOR_ORDER_TYPE: dict[str, str] = {
     "topup": "topup",
     "apilarim_rent": "nft",
     "apilarim_nft": "nft",
+    "apilarim_gift": "gift",
 }
 
 SECTION_LABELS: dict[str, str] = {
@@ -88,6 +89,7 @@ def _order_item_title(order: dict[str, Any]) -> str:
         "topup": "Balans to'ldirish",
         "apilarim_rent": "NFT ijara",
         "apilarim_nft": "NFT sotib olish",
+        "apilarim_gift": "Gift yuborish",
     }
     return labels.get(order_type, order_type)
 
