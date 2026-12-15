@@ -77,6 +77,7 @@ ALLOWED_SETTING_KEYS = frozenset(
         "ton_uzs_rate",
         "stars_uzs_rate",
         "ton_auto_verify",
+        "nft_markup_percent",
         "apilarim_stars_enabled",
         "apilarim_premium_enabled",
         "apilarim_gifts_enabled",
@@ -1375,6 +1376,9 @@ async def set_save_value(
                 )
                 return
             channel["title"] = channel_title
+    if key == "nft_markup_percent" and (not val.isdigit() or int(val) > 500):
+        await safe_answer(message, f"{ce('warning')} 0 dan 500 gacha butun son kiriting.")
+        return
     old_star_rate = (
         text_service.get_int_setting("stars_uzs_rate", 250)
         if key == "stars_uzs_rate"

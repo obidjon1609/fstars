@@ -180,7 +180,7 @@ async def main() -> None:
             )
             await bot.set_chat_menu_button(
                 menu_button=MenuButtonWebApp(
-                    text="FStars App",
+                    text="Market",
                     web_app=WebAppInfo(url=app_url),
                 )
             )

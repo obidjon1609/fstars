@@ -1396,6 +1396,7 @@ ADMIN_SETTING_INT_RANGES: dict[str, tuple[int, int]] = {
     "stars_uzs_rate": (1, 1_000_000),
     "ton_uzs_rate": (1, 10_000_000),
     "price_markup_percent": (0, 1_000),
+    "nft_markup_percent": (0, 500),
     "ref_bonus_amount": (0, 1_000_000),
 }
 
@@ -1688,9 +1689,14 @@ def _apply_bot_pricing(
     return data
 
 
-def _marked_upstream(resp: dict[str, Any], text_service: TextService) -> dict[str, Any]:
+def _marked_upstream(
+    resp: dict[str, Any],
+    text_service: TextService,
+    factor: float | None = None,
+) -> dict[str, Any]:
     """Apply the bot markup to customer-facing UZS prices in an upstream payload."""
-    factor = _price_markup_factor(text_service)
+    if factor is None:
+        factor = _price_markup_factor(text_service)
     if factor == 1.0 or not isinstance(resp, dict):
         return resp
     return _scale_price_fields(resp, factor)
@@ -1900,7 +1906,7 @@ async def handle_v2_bot_sync(request: web.Request) -> web.Response:
         try:
             await bot.set_chat_menu_button(
                 menu_button=MenuButtonWebApp(
-                    text="FStars App", web_app=WebAppInfo(url=app_url)
+                    text="Market", web_app=WebAppInfo(url=app_url)
                 )
             )
         except Exception as exc:

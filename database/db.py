@@ -14,6 +14,7 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "ref_bonus_amount": "5",
     "auto_price_enabled": "1",
     "price_markup_percent": "20",
+    "nft_markup_percent": "0",
     "rent_ton_wallet": "",
     "ton_wallet": "",
     "ton_uzs_rate": "35000",
