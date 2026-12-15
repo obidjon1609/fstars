@@ -46,7 +46,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=Manrope:wght@500;600;700;800&family=Onest:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="stylesheet" href="/static/styles.css?v=20261213-real-glass-navbar-v2">
+  <link rel="stylesheet" href="/static/styles.css?v=20261215-crystal-glass-v3">
 </head>
 <body>
   <!-- Crisp Vector Icon Sprite (Real Lucide-grade & Telegram Emblem SVGs) -->
@@ -60,44 +60,6 @@
         <stop stop-color="#60A5FA"/>
         <stop offset="1" stop-color="#2563EB"/>
       </linearGradient>
-      <filter id="liquid-glass-dock-filter" x="-12%" y="-24%" width="124%" height="148%" color-interpolation-filters="sRGB">
-        <feTurbulence
-          type="fractalNoise"
-          baseFrequency="0.008 0.032"
-          numOctaves="1"
-          seed="7"
-          result="lens-map"
-        />
-        <feGaussianBlur in="SourceGraphic" stdDeviation="0.45" result="soft-backdrop"/>
-        <feDisplacementMap
-          in="soft-backdrop"
-          in2="lens-map"
-          scale="17"
-          xChannelSelector="R"
-          yChannelSelector="G"
-          result="refracted-backdrop"
-        />
-        <feColorMatrix in="refracted-backdrop" type="saturate" values="1.42"/>
-      </filter>
-      <filter id="liquid-glass-header-filter" x="-8%" y="-20%" width="116%" height="140%" color-interpolation-filters="sRGB">
-        <feTurbulence
-          type="fractalNoise"
-          baseFrequency="0.003 0.02"
-          numOctaves="1"
-          seed="13"
-          result="header-lens-map"
-        />
-        <feGaussianBlur in="SourceGraphic" stdDeviation="0.2" result="soft-header-backdrop"/>
-        <feDisplacementMap
-          in="soft-header-backdrop"
-          in2="header-lens-map"
-          scale="8"
-          xChannelSelector="R"
-          yChannelSelector="G"
-          result="refracted-header-backdrop"
-        />
-        <feColorMatrix in="refracted-header-backdrop" type="saturate" values="1.25"/>
-      </filter>
     </defs>
 
     <!-- Telegram Star Filled Emblem -->
@@ -223,6 +185,10 @@
     <symbol id="ico-external" viewBox="0 0 24 24" fill="none">
       <path d="M14 4.5h5.5V10M10 14l9.5-9.5M18 13.5v5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6h5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
     </symbol>
+    <symbol id="ico-copy" viewBox="0 0 24 24" fill="none">
+      <rect x="9" y="9" width="11" height="11" rx="2.4" stroke="currentColor" stroke-width="1.8"/>
+      <path d="M6 15H5.5A2.5 2.5 0 0 1 3 12.5v-7A2.5 2.5 0 0 1 5.5 3h7A2.5 2.5 0 0 1 15 5.5V6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+    </symbol>
     <symbol id="ico-bot" viewBox="0 0 24 24" fill="none">
       <rect x="4" y="7" width="16" height="12" rx="3.5" stroke="currentColor" stroke-width="1.8"/>
       <path d="M12 3.5V7M9 12.5h.01M15 12.5h.01M9.5 16h5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
@@ -334,7 +300,7 @@
         <!-- Desktop Segmented Navigation -->
         <nav class="desktop-nav glass-pill-track" id="desktop-nav" aria-label="Asosiy bo‘limlar">
           <span class="nav-glider" id="desktop-nav-glider" aria-hidden="true"></span>
-          <button type="button" class="nav-segment is-active" data-nav="stars">Stars</button>
+          <button type="button" class="nav-segment is-active" data-nav="stars" aria-current="page">Stars</button>
           <button type="button" class="nav-segment" data-nav="premium">Premium</button>
           <button type="button" class="nav-segment" data-nav="gifts">Giftlar</button>
           <button type="button" class="nav-segment" data-nav="rent">NFT Ijara</button>
@@ -781,17 +747,52 @@
         </div>
 
         <div id="rent-my-pane" hidden>
-          <div class="glass-card tg-connect-card" id="tg-connect-panel">
-            <div class="tg-connect-copy">
-              <h2 class="card-heading">Telegram profilga chiqarish</h2>
-              <p class="card-sub">Ijaraga olingan NFT Gift’ni Fragment’ga kirmasdan to‘g‘ridan-to‘g‘ri Telegram profilingizda aks ettiring.</p>
+          <div class="glass-card fragment-hub-card" id="fragment-guide-panel">
+            <div class="fragment-hub-top">
+              <div class="tg-connect-copy">
+                <span class="kicker fragment-kicker">
+                  <svg class="svg-ico" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><use href="#ico-shield"/></svg>
+                  <span>Fragment &amp; tc:// Yo‘riqnoma</span>
+                </span>
+                <h2 class="card-heading">Ijaraga olingan NFT’ni Fragment orqali profilga ulash</h2>
+                <p class="card-sub">NFT’ni ijaraga olgandan so‘ng uni Fragment’da ko‘rinishi va Telegram profilingizga ulanishi uchun shaxsiy <code>tc://</code> havolangizni bog‘lang.</p>
+              </div>
+              <div class="fragment-hub-actions" id="fragment-hub-actions">
+                <a class="btn-glass btn-sm" href="https://fragment.com/my/gifts" target="_blank" rel="noopener noreferrer">
+                  <svg class="svg-ico" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><use href="#ico-external"/></svg>
+                  <span>Fragment.com</span>
+                </a>
+                <button type="button" class="btn-obsidian btn-sm" id="btn-fragment-tc-edit">
+                  <svg class="svg-ico" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><use href="#ico-link"/></svg>
+                  <span>tc:// havola ulash</span>
+                </button>
+              </div>
             </div>
-            <div class="tg-connect-actions" id="tg-connect-actions">
-              <button type="button" class="btn-obsidian" id="btn-tg-connect">
-                <svg class="svg-ico" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><use href="#ico-link"/></svg>
-                <span>Telegram ulash</span>
-              </button>
+
+            <div class="fragment-steps-grid" aria-label="Fragment ulash bosqichlari">
+              <div class="fragment-step-item">
+                <span class="fragment-step-num tabular">01</span>
+                <div class="fragment-step-copy">
+                  <strong>Fragment’ga kiring</strong>
+                  <span><code>fragment.com/my/gifts</code> sahifasida Telegram profilingiz va TON hamyonni oching.</span>
+                </div>
+              </div>
+              <div class="fragment-step-item">
+                <span class="fragment-step-num tabular">02</span>
+                <div class="fragment-step-copy">
+                  <strong><code>tc://</code> havolasini oling</strong>
+                  <span>TonConnect ulash oynasidan <code>tc://account?id=...</code> ko‘rinishidagi havolani nusxalang.</span>
+                </div>
+              </div>
+              <div class="fragment-step-item">
+                <span class="fragment-step-num tabular">03</span>
+                <div class="fragment-step-copy">
+                  <strong>NFT’ni profilga ulang</strong>
+                  <span>Havolani shu yerga saqlang va pastdagi NFT kartasida «Fragment orqali ulash»ni bosing.</span>
+                </div>
+              </div>
             </div>
+
             <div class="tg-account-link" id="tg-account-link"></div>
           </div>
 
@@ -1350,7 +1351,7 @@
 
     <nav class="mobile-dock" id="mobile-dock" aria-label="Mobil navigatsiya">
       <span class="dock-glider" id="mobile-dock-glider" aria-hidden="true"></span>
-      <button type="button" class="dock-btn is-active" data-nav="stars">
+      <button type="button" class="dock-btn is-active" data-nav="stars" aria-current="page">
         <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><use href="#ico-star"/></svg>
         <span>Stars</span>
       </button>
@@ -1408,6 +1409,6 @@
 
   <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
 
-  <script src="/static/app.js?v=20261213-ux-polish-v2"></script>
+  <script src="/static/app.js?v=20261215-fragment-tc-v3"></script>
 </body>
 </html>

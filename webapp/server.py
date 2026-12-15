@@ -2047,13 +2047,36 @@ async def handle_v2_gift_buy(request: web.Request) -> web.Response:
     if not gift_id:
         raise ApiError("MISSING_GIFT_ID", "Gift ID tanlanmadi.")
     comment = str(body.get("comment") or "").strip()[:128]
+    text_service: TextService = request.app[APP_TEXT_SERVICE]
+    sale_price = _sale_price_uzs(body)
+    if sale_price is None:
+        catalog = _marked_upstream(await _apilarim(request).get_gifts(), text_service)
+        res = catalog.get("result") if isinstance(catalog, dict) else None
+        items = (
+            res.get("gifts") or res.get("items") or []
+            if isinstance(res, dict)
+            else []
+        )
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            item_key = str(
+                item.get("id") or item.get("gift_id") or item.get("slug") or ""
+            ).strip()
+            if item_key == gift_id:
+                for pkey in ("price_uzs", "cost_uzs", "sale_price_uzs", "amount_uzs"):
+                    raw_price = item.get(pkey)
+                    if not isinstance(raw_price, bool) and isinstance(raw_price, (int, float)) and raw_price > 0:
+                        sale_price = float(raw_price)
+                        break
+                break
     data = await _apilarim(request).buy_gift(
         username=username,
         gift_id=gift_id,
         comment=comment,
         anonymous=bool(body.get("anonymous")),
         account="user",
-        sale_price_uzs=_sale_price_uzs(body),
+        sale_price_uzs=sale_price,
         idempotency_key=_idempotency_key(request, body),
     )
     if data.get("ok") and not auth_user.is_dev_fallback:
@@ -2336,25 +2359,45 @@ async def handle_v2_rent_tg_display(request: web.Request) -> web.Response:
         request, auth_user, body.get("customer_id")
     )
     user_repo: UserRepository = request.app[APP_USER_REPO]
-    account_link = await user_repo.get_tc_account_link(auth_user.user_id)
+    submitted_link = str(body.get("account_link") or "").strip()
+    if submitted_link:
+        if not is_valid_tc_link(submitted_link):
+            raise ApiError(
+                "INVALID_ACCOUNT_LINK",
+                "tc:// havolasi noto‘g‘ri. Namuna: tc://account?id=123456789",
+            )
+        await user_repo.get_or_create(
+            user_id=auth_user.user_id,
+            username=auth_user.username,
+            full_name=auth_user.full_name,
+        )
+        await user_repo.set_tc_account_link(auth_user.user_id, submitted_link)
+        account_link = submitted_link
+    else:
+        account_link = await user_repo.get_tc_account_link(auth_user.user_id)
     if not account_link:
         raise ApiError(
             "ACCOUNT_LINK_REQUIRED",
-            "Avval tc:// havolasini kiriting, so‘ng NFT’ni profilga chiqaring.",
+            "Avval Fragment’dan olingan tc:// havolasini kiriting, so‘ng NFT’ni profilga ulang.",
         )
     resp = await _apilarim(request).tg_display(
         nft_address=nft_address, customer_id=customer_id
     )
     await _notify_admins_rent_display(request, auth_user, nft_address, account_link)
     if resp.get("ok"):
-        return _send_upstream_result(resp)
+        result = dict(resp.get("result") or {}) if isinstance(resp.get("result"), dict) else {}
+        result.setdefault("account_link_set", True)
+        result.setdefault("account_link", account_link)
+        return _send_upstream_result({**resp, "result": result})
     return web.json_response(
         {
             "ok": True,
             "result": {
                 "displayed": False,
                 "queued": True,
-                "notice": "So‘rov adminlarga yuborildi. Tez orada profilga chiqariladi.",
+                "account_link_set": True,
+                "account_link": account_link,
+                "notice": "So‘rov qabul qilindi va tc:// havola bilan adminga yuborildi. Fragment orqali profilingizga tez orada ulanadi.",
             },
         }
     )

@@ -188,6 +188,27 @@ class FakeApilarimService:
         self.calls.append(("tg_disconnect", {"customer_id": customer_id}))
         return {"ok": True, "result": {"status": "disconnected"}}
 
+    async def get_gifts(self, force: bool = False) -> dict:
+        self.calls.append(("get_gifts", {"force": force}))
+        return {
+            "ok": True,
+            "result": {
+                "gifts": [
+                    {
+                        "id": "gift-rose-1",
+                        "title": "Atirgul",
+                        "stars": 25,
+                        "price_uzs": 10000,
+                        "is_available": True,
+                    }
+                ]
+            },
+        }
+
+    async def buy_gift(self, **kwargs) -> dict:
+        self.calls.append(("buy_gift", kwargs))
+        return {"ok": True, "result": {"order_id": "gift-ord-1", "balance_uzs": 88000}}
+
 
 class FakeTonService:
     def __init__(self) -> None:
@@ -625,6 +646,50 @@ class WebAppApiTests(unittest.IsolatedAsyncioTestCase):
         done = await repo.get(cid)
         self.assertEqual(done["status"], "finished")
         self.assertEqual(done["winner_id"], 1001)
+
+    async def test_v2_gift_buy_uses_apilarim_catalog_and_markup(self) -> None:
+        fake_api = FakeApilarimService({"ok": True, "result": {"items": []}})
+        await self.text_service.set_setting("price_markup_percent", "20")
+        self.app[APP_APILARIM_SERVICE] = fake_api
+
+        cat_resp = await self.client.get("/api/v2/gifts", headers=self._headers(1001))
+        self.assertEqual(cat_resp.status, 200)
+        cat_json = await cat_resp.json()
+        self.assertEqual(cat_json["result"]["gifts"][0]["price_uzs"], 12000)
+
+        buy_resp = await self.client.post(
+            "/api/v2/gift/buy",
+            headers=self._headers(1001),
+            json={"username": "uz_user", "gift_id": "gift-rose-1"},
+        )
+        self.assertEqual(buy_resp.status, 200)
+        buy_call = [c for name, c in fake_api.calls if name == "buy_gift"][-1]
+        self.assertEqual(buy_call["gift_id"], "gift-rose-1")
+        self.assertEqual(buy_call["sale_price_uzs"], 12000.0)
+
+    async def test_rent_tg_display_accepts_direct_tc_link_and_saves(self) -> None:
+        fake_api = FakeApilarimService({"ok": True, "result": {"items": []}})
+        self.app[APP_APILARIM_SERVICE] = fake_api
+
+        bad_resp = await self.client.post(
+            "/api/v2/rent/tg/display",
+            headers=self._headers(1001),
+            json={"nft_address": "0:" + "b" * 64, "account_link": "https://example.com"},
+        )
+        self.assertEqual(bad_resp.status, 400)
+        self.assertEqual((await bad_resp.json())["error"]["code"], "INVALID_ACCOUNT_LINK")
+
+        ok_resp = await self.client.post(
+            "/api/v2/rent/tg/display",
+            headers=self._headers(1001),
+            json={"nft_address": "0:" + "b" * 64, "account_link": "tc://account?id=2026"},
+        )
+        self.assertEqual(ok_resp.status, 200)
+        ok_json = await ok_resp.json()
+        self.assertTrue(ok_json["result"]["account_link_set"])
+        self.assertEqual(ok_json["result"]["account_link"], "tc://account?id=2026")
+        saved = await self.user_repo.get_tc_account_link(1001)
+        self.assertEqual(saved, "tc://account?id=2026")
 
 
 if __name__ == "__main__":

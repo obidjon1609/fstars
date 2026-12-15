@@ -87,28 +87,3 @@ class GifterService:
 
     async def get_price_info(self) -> dict[str, Any]:
         return await self._request("GET", "/v1/price")
-
-    async def get_gifts_catalog(self) -> dict[str, Any]:
-        return await self._request("GET", "/v1/gifts")
-
-    async def buy_gift(
-        self,
-        gift_id: str,
-        to: str,
-        client_ref: str,
-        anonymous: bool = False,
-        text: str | None = None,
-    ) -> dict[str, Any]:
-        payload: dict[str, Any] = {
-            "gift": gift_id,
-            "to": to,
-            "anonymous": anonymous,
-            "client_ref": client_ref,
-            "wait": False,
-        }
-        if text:
-            payload["text"] = text[:128]
-        return await self._request("POST", "/v1/gifts/buy", payload)
-
-    async def get_gift_order_status(self, external_id: int | str) -> dict[str, Any]:
-        return await self._request("GET", f"/v1/gifts/orders/{external_id}")
