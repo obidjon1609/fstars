@@ -209,6 +209,25 @@ def build_welcome_rich_message(
                 )
             ],
         ),
+        InputRichBlockButtons(
+            align="center",
+            buttons=[
+                RichMessageButton(
+                    text=[rich_ce("chart"), " Jonli kabinet"],
+                    callback_data="open_widget:cabinet",
+                    style="primary",
+                ),
+                RichMessageButton(
+                    text=[rich_ce("bag"), " Buyurtmalar"],
+                    callback_data="open_widget:orders",
+                ),
+                RichMessageButton(
+                    text=[rich_ce("star"), " Stars kalkulyator"],
+                    callback_data="open_widget:stars_calc",
+                    style="success",
+                ),
+            ],
+        ),
         InputRichBlockFooter(
             text=[rich_ce("fire"), " Quyidagi menyudan bo‘limni tanlang"]
         ),
@@ -261,14 +280,22 @@ def build_help_rich_message() -> InputRichMessage:
                 align="center",
                 buttons=[
                     RichMessageButton(
+                        text=[rich_ce("chart"), " Jonli kabinet"],
+                        callback_data="open_widget:cabinet",
+                        style="primary",
+                    ),
+                    RichMessageButton(
                         text=[rich_ce("bag"), " Buyurtmalarim"],
                         callback_data="open_widget:orders",
-                        style="primary",
+                    ),
+                    RichMessageButton(
+                        text=[rich_ce("star"), " Stars kalkulyator"],
+                        callback_data="open_widget:stars_calc",
+                        style="success",
                     ),
                     RichMessageButton(
                         text=[rich_ce("speech"), " Operatorga yozish"],
                         callback_data="support:new",
-                        style="success",
                     ),
                     RichMessageButton(
                         text=[rich_ce("gift"), " Promokod"],
@@ -331,6 +358,16 @@ def build_loyalty_rich_message(
             ),
             InputRichBlockParagraph(
                 text=["Darajangiz xaridlaringiz jami qiymatiga qarab yangilanadi."]
+            ),
+            InputRichBlockButtons(
+                align="center",
+                buttons=[
+                    RichMessageButton(
+                        text=[rich_ce("chart"), " Jonli kabinet"],
+                        callback_data="open_widget:cabinet",
+                        style="primary",
+                    ),
+                ],
             ),
             InputRichBlockFooter(text=[rich_ce("trophy"), " Xaridlar bilan keyingi darajaga chiqing"]),
         ]
@@ -457,6 +494,10 @@ def build_cabinet_rich_message(
                     style="success",
                 ),
                 RichMessageButton(
+                    text=[rich_ce("bag"), " Buyurtmalar vidjeti"],
+                    callback_data="open_widget:orders",
+                ),
+                RichMessageButton(
                     text=[rich_ce("trophy"), " Sodiqlik darajasi"],
                     callback_data="open_loyalty",
                 ),
@@ -580,6 +621,16 @@ def build_top_rich_message(top_users: list[dict[str, Any]]) -> InputRichMessage:
                 text=[rich_ce("trophy"), " ", RichTextBold(text="Eng faol xaridorlar (Top 10)")],
             ),
             InputRichBlockTable(is_bordered=True, is_striped=True, is_compact=True, cells=rows),
+            InputRichBlockButtons(
+                align="center",
+                buttons=[
+                    RichMessageButton(
+                        text=[rich_ce("chart"), " Jonli kabinet"],
+                        callback_data="open_widget:cabinet",
+                        style="primary",
+                    ),
+                ],
+            ),
             InputRichBlockFooter(
                 text=[rich_ce("crown"), " Ko‘proq xarid qiling va Top reytingdan joy oling!"]
             ),
