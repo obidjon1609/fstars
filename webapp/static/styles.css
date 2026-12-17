@@ -4473,3 +4473,200 @@ html[data-dock="full"] .mobile-dock .dock-glider {
     transform: none;
   }
 }
+
+
+/* =====================================================================
+   NFT LISTS: artwork first, 3 per row on every screen, endless scroll
+   (rent + market grids share .nft-grid; more items load via the sentinel)
+   ===================================================================== */
+html[data-grid] .nft-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+html .nft-grid .skeleton-card {
+  min-height: 0;
+  aspect-ratio: 3 / 4;
+  border-radius: 16px;
+}
+html .nft-grid .product-card {
+  border-radius: 16px;
+}
+html .nft-grid .product-media {
+  aspect-ratio: 1 / 1;
+}
+html .nft-grid .product-media img,
+html .nft-grid .nft-artwork-trigger {
+  width: 100%;
+  height: 100%;
+}
+html .nft-grid .nft-artwork-trigger {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: zoom-in;
+}
+html .nft-grid .product-body {
+  padding: 6px 7px 7px;
+  gap: 2px;
+}
+html .nft-grid .product-meta-line {
+  font-size: 8px;
+  letter-spacing: 0.01em;
+}
+html .nft-grid .product-title {
+  font-size: 10.5px;
+}
+html .nft-grid .product-price {
+  font-size: 10.5px;
+}
+html .nft-grid .product-subprice,
+html .nft-grid .product-body .field-meta {
+  font-size: 8.5px;
+}
+html .nft-grid .product-price-row {
+  padding-top: 2px;
+  gap: 1px 4px;
+}
+html .nft-grid .product-action-btn {
+  min-height: 26px;
+  margin-top: 4px;
+  padding: 0 6px;
+  border-radius: 8px;
+  font-size: 10px;
+}
+html .nft-grid .gift-emoji-stage {
+  font-size: 40px;
+}
+
+@media (min-width: 700px) {
+  html[data-grid] .nft-grid { gap: 14px; }
+  html .nft-grid .product-body { padding: 10px 11px 11px; gap: 3px; }
+  html .nft-grid .product-meta-line { font-size: 9.5px; }
+  html .nft-grid .product-title,
+  html .nft-grid .product-price { font-size: 12.5px; }
+  html .nft-grid .product-subprice,
+  html .nft-grid .product-body .field-meta { font-size: 10px; }
+  html .nft-grid .product-action-btn { min-height: 32px; font-size: 11.5px; margin-top: 6px; }
+}
+@media (min-width: 1024px) {
+  html[data-grid] .nft-grid { gap: 18px; }
+  html .nft-grid .product-card { border-radius: 20px; }
+  html .nft-grid .product-body { padding: 12px 14px 14px; }
+  html .nft-grid .product-title,
+  html .nft-grid .product-price { font-size: 14px; }
+  html .nft-grid .product-meta-line { font-size: 10.5px; }
+  html .nft-grid .product-action-btn { min-height: 38px; font-size: 12.5px; }
+}
+
+/* Rent / buy sheet: the NFT itself is the hero */
+.sheet-hero-preview.sheet-nft-focus {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  padding: 8px 8px 12px;
+}
+.sheet-hero-preview.sheet-nft-focus img,
+.sheet-hero-preview.sheet-nft-focus .sheet-emoji-box {
+  width: min(100%, 44dvh, 380px);
+  height: auto;
+  aspect-ratio: 1 / 1;
+  margin-inline: auto;
+  border-radius: 18px;
+  object-fit: cover;
+  font-size: 64px;
+}
+.sheet-hero-preview.sheet-nft-focus .recipient-info {
+  align-items: center;
+  text-align: center;
+}
+.sheet-hero-preview.sheet-nft-focus .recipient-info strong {
+  font-size: 15px;
+}
+.sheet-hero-preview.sheet-nft-focus .recipient-info span {
+  font-size: 11.5px;
+}
+
+/* =====================================================================
+   GLASS LOOK: painted glass (no blur, no transparency tricks).
+   Colour gradients + a soft top sheen + a shiny gradient rim.
+   The navbar / dock keep their real refraction (liquid-glass-nav).
+   ===================================================================== */
+html[data-scheme="light"] {
+  --gl-fill:
+    radial-gradient(110% 80% at 0% 0%, rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0) 58%),
+    radial-gradient(90% 70% at 100% 100%, color-mix(in srgb, var(--accent-color) 7%, transparent), transparent 62%),
+    linear-gradient(155deg, color-mix(in srgb, var(--glass-bg) 80%, #fff) 0%, var(--glass-bg) 40%, color-mix(in srgb, var(--glass-bg) 74%, var(--glass-well)) 100%);
+  --gl-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.60) 0%, rgba(255, 255, 255, 0) 46%);
+  --gl-rim: linear-gradient(135deg, #fff 0%, rgba(255, 255, 255, 0.72) 16%, color-mix(in srgb, var(--ink-primary) 13%, transparent) 50%, rgba(255, 255, 255, 0.6) 80%, #fff 100%);
+  --gl-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), inset 0 -1px 0 rgba(20, 20, 22, 0.05), 0 10px 26px -14px rgba(20, 20, 22, 0.24), 0 1px 2px rgba(20, 20, 22, 0.06);
+  --gl-well-fill: linear-gradient(180deg, color-mix(in srgb, var(--glass-well) 92%, #000) 0%, color-mix(in srgb, var(--glass-well) 85%, #fff) 100%);
+  --gl-well-rim: linear-gradient(180deg, rgba(20, 20, 22, 0.14) 0%, rgba(20, 20, 22, 0.04) 50%, rgba(255, 255, 255, 0.95) 100%);
+  --gl-well-shadow: inset 0 1px 3px rgba(20, 20, 22, 0.10);
+}
+html[data-scheme="dark"] {
+  --gl-fill:
+    radial-gradient(110% 80% at 0% 0%, rgba(255, 255, 255, 0.11), rgba(255, 255, 255, 0) 58%),
+    radial-gradient(90% 70% at 100% 100%, color-mix(in srgb, var(--accent-color) 12%, transparent), transparent 62%),
+    linear-gradient(155deg, color-mix(in srgb, var(--glass-bg-strong) 84%, #fff) 0%, var(--glass-bg-strong) 38%, var(--glass-bg) 100%);
+  --gl-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.10) 0%, rgba(255, 255, 255, 0) 44%);
+  --gl-rim: linear-gradient(135deg, rgba(255, 255, 255, 0.85) 0%, rgba(255, 255, 255, 0.24) 18%, rgba(255, 255, 255, 0.04) 50%, rgba(255, 255, 255, 0.16) 80%, rgba(255, 255, 255, 0.55) 100%);
+  --gl-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), inset 0 -1px 0 rgba(0, 0, 0, 0.38), 0 14px 30px -16px rgba(0, 0, 0, 0.75), 0 1px 2px rgba(0, 0, 0, 0.4);
+  --gl-well-fill: linear-gradient(180deg, color-mix(in srgb, var(--glass-well) 80%, #000) 0%, var(--glass-well) 100%);
+  --gl-well-rim: linear-gradient(180deg, rgba(0, 0, 0, 0.55) 0%, rgba(255, 255, 255, 0.06) 50%, rgba(255, 255, 255, 0.22) 100%);
+  --gl-well-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.45);
+}
+
+/* Raised glass: cards, sheets, tiles, chips, buttons */
+html[data-scheme] :is(
+  .glass-card, .glass-surface-subtle, .product-card, .premium-tier-card, .nft-featured-card,
+  .sheet-shell, .sheet-hero-preview, .recipient-preview, .btn-glass, .stepper-circle,
+  .glass-icon-btn, .collection-chip, .preset-tile, .theme-preset-card, .input-verify-btn,
+  .entry-icon-badge, .order-type-ico, .recipient-avatar, .rental-thumb, .sheet-close, .product-action-btn
+):not(.is-selected):not(.is-active):not(.liquid-glass-nav) {
+  border: 1px solid transparent;
+  background: var(--gl-sheen) padding-box, var(--gl-fill) padding-box, var(--gl-rim) border-box;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: var(--gl-shadow);
+}
+
+/* Inset glass: inputs, search, selects, steppers */
+html[data-scheme] :is(
+  .glass-input-wrap, .filter-search-wrap, .glass-select, .amount-stepper-row, .switch-row,
+  .sheet-addr-row, .fragment-step-copy code, .sheet-fragment-box code
+) {
+  border: 1px solid transparent;
+  background: var(--gl-well-fill) padding-box, var(--gl-well-rim) border-box;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: var(--gl-well-shadow);
+}
+
+/* The product "buy / rent" button keeps its solid hover from the base theme */
+html[data-scheme] .product-action-btn:hover:not(:disabled) {
+  background: var(--btn-primary-bg);
+  border-color: var(--btn-primary-bg);
+  color: var(--btn-primary-ink);
+}
+
+/* Primary buttons: glossy tinted glass in the accent colour */
+html[data-scheme] .btn-obsidian {
+  border: 1px solid transparent;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.30) 0%, rgba(255, 255, 255, 0) 52%) padding-box,
+    linear-gradient(180deg, color-mix(in srgb, var(--btn-primary-bg) 80%, #fff) 0%, var(--btn-primary-bg) 58%, color-mix(in srgb, var(--btn-primary-bg) 86%, #000) 100%) padding-box,
+    linear-gradient(135deg, rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0.18) 40%, rgba(255, 255, 255, 0.10) 62%, rgba(255, 255, 255, 0.65)) border-box;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.38), inset 0 -1px 0 rgba(0, 0, 0, 0.28), var(--btn-primary-shadow);
+}
+
+/* Selected / active states keep their colour, gain sheen + shine */
+html[data-scheme] :is(.preset-tile.is-selected, .collection-chip.is-active, .theme-preset-card.is-selected, .premium-tier-card.is-selected) {
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.24) 0%, rgba(255, 255, 255, 0) 52%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.42), inset 0 -1px 0 rgba(0, 0, 0, 0.22), 0 8px 18px -8px color-mix(in srgb, var(--btn-primary-bg) 55%, transparent);
+}
+
+/* Soft hover lift: brighter rim, no extra blur */
+html[data-scheme] :is(.product-card, .glass-card, .premium-tier-card, .collection-chip, .btn-glass, .preset-tile):hover {
+  box-shadow: var(--gl-shadow), 0 0 0 1px color-mix(in srgb, var(--accent-color) 14%, transparent);
+}

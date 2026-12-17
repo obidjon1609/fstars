@@ -1683,11 +1683,11 @@
     const maxDays = Number(item.max_days || 30);
 
     openSheet("NFT Gift Ijarasi", `
-      <div class="sheet-hero-preview">
+      <div class="sheet-hero-preview sheet-nft-focus">
         ${
           item.preview_url
             ? `<img src="${esc(item.preview_url)}" alt="${esc(item.nft_name)}">`
-            : `<div class="sheet-emoji-box">${ico("ico-nft", 28)}</div>`
+            : `<div class="sheet-emoji-box">${ico("ico-nft", 56)}</div>`
         }
         <div class="recipient-info">
           <strong>${esc(item.nft_name)}</strong>
@@ -2585,8 +2585,8 @@
     openSheet(title, `
       ${
         item
-          ? `<div class="sheet-hero-preview">
-               ${item.preview_url ? `<img src="${esc(item.preview_url)}" alt="">` : `<div class="sheet-emoji-box">${ico("ico-nft", 28)}</div>`}
+          ? `<div class="sheet-hero-preview sheet-nft-focus">
+               ${item.preview_url ? `<img src="${esc(item.preview_url)}" alt="${esc(title)}">` : `<div class="sheet-emoji-box">${ico("ico-nft", 56)}</div>`}
                <div class="recipient-info">
                  <strong>${esc(title)}</strong>
                  <span class="tabular">${esc(priceLabel)}${item.price_ton ? ` · ${item.price_ton} TON` : ""}</span>
