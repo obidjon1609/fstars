@@ -7,8 +7,9 @@ from aiogram.filters import Command, CommandObject
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 
+from bot.admin_ui import delete_admin_input, get_admin_panel, render_admin_panel
 from bot.filters import IsAdminFilter
-from bot.keyboards.inline import promo_admin_keyboard
+from bot.keyboards.inline import admin_input_keyboard, promo_admin_keyboard
 from bot.keyboards.reply import cancel_keyboard
 from bot.states import AdminState, PromoState
 from bot.ui.custom_emojis import ce
@@ -16,7 +17,7 @@ from bot.ui.rich_views import (
     build_promo_redeemed_rich_message,
     send_rich_or_fallback,
 )
-from bot.ui.telegram_ui import safe_answer, safe_edit_text
+from bot.ui.telegram_ui import safe_answer
 from database.repositories import AuditRepository, PromotionRepository
 from services.text_service import TextService
 
@@ -103,17 +104,19 @@ async def redeem_entered_promo(
 
 @router.callback_query(F.data == "promo_admin:new", IsAdminFilter())
 async def start_promo_creation(
-    callback: CallbackQuery, state: FSMContext, text_service: TextService
+    callback: CallbackQuery, state: FSMContext
 ) -> None:
     await state.set_state(AdminState.promo_waiting_details)
-    if callback.message:
-        await safe_answer(
-            callback.message,
-            f"{ce('gift')} Kod, balans bonusi, foydalanish limiti va ixtiyoriy amal qilish kunini kiriting:\n"
-            "<code>KOD SUMMA LIMIT [KUN]</code>\nMasalan: <code>YANGI500 5000 100 30</code>. "
-            "Kun o‘rniga 0 kiritsangiz, muddatsiz bo‘ladi.",
-            reply_markup=cancel_keyboard(text_service),
-        )
+    await render_admin_panel(
+        callback.bot,
+        callback.from_user.id,
+        f"{ce('gift')} Kod, balans bonusi, foydalanish limiti va ixtiyoriy amal qilish kunini kiriting:\n"
+        "<code>KOD SUMMA LIMIT [KUN]</code>\nMasalan: <code>YANGI500 5000 100 30</code>. "
+        "Kun o‘rniga 0 kiritsangiz, muddatsiz bo‘ladi.",
+        admin_input_keyboard(),
+        path="growth:promos",
+        message=callback.message,
+    )
     await callback.answer()
 
 
@@ -129,16 +132,30 @@ async def create_promo(
     promotion_repo: PromotionRepository,
     audit_repo: AuditRepository,
 ) -> None:
+    panel = get_admin_panel(message.from_user.id)
+    path = panel.path if panel else "growth:promos"
+
+    async def show_error(text: str) -> None:
+        await render_admin_panel(
+            message.bot,
+            message.from_user.id,
+            text,
+            admin_input_keyboard(),
+            path=path,
+            chat_id=message.chat.id,
+        )
+        await delete_admin_input(message)
+
     parts = message.text.split()
     if len(parts) not in {3, 4}:
-        await safe_answer(message, "Format: <code>KOD SUMMA LIMIT [KUN]</code>")
+        await show_error("Format: <code>KOD SUMMA LIMIT [KUN]</code>")
         return
     code = parts[0].upper()
     if not PROMO_CODE_RE.fullmatch(code):
-        await safe_answer(message, "Kod 3–24 ta lotin harfi, raqam, _ yoki - dan iborat bo‘lsin.")
+        await show_error("Kod 3–24 ta lotin harfi, raqam, _ yoki - dan iborat bo‘lsin.")
         return
     if not parts[1].isdigit() or not parts[2].isdigit():
-        await safe_answer(message, "Summa va limit musbat butun son bo‘lishi kerak.")
+        await show_error("Summa va limit musbat butun son bo‘lishi kerak.")
         return
     amount, limit = int(parts[1]), int(parts[2])
     days = int(parts[3]) if len(parts) == 4 and parts[3].isdigit() else -1
@@ -150,8 +167,7 @@ async def create_promo(
         or days < 0
         or days > 3650
     ):
-        await safe_answer(
-            message,
+        await show_error(
             "Summa 1–10 000 000, limit 1–100 000, amal qilish kuni 0–3650 oralig‘ida bo‘lsin.",
         )
         return
@@ -163,7 +179,7 @@ async def create_promo(
     if not await promotion_repo.create(
         code, amount, limit, expires_at, message.from_user.id
     ):
-        await safe_answer(message, f"{ce('warning')} Bu promo kod avval yaratilgan.")
+        await show_error(f"{ce('warning')} Bu promo kod avval yaratilgan.")
         return
     await audit_repo.log(
         message.from_user.id,
@@ -171,12 +187,16 @@ async def create_promo(
         f"code={code},amount={amount},limit={limit}",
     )
     await state.clear()
-    await safe_answer(
-        message,
+    await render_admin_panel(
+        message.bot,
+        message.from_user.id,
         f"{ce('check')} <b>{code}</b> promo kodi yaratildi.\n"
         f"Bonus: {amount:,} so‘m · Limit: {limit} ta.",
-        reply_markup=promo_admin_keyboard(await promotion_repo.list_recent()),
+        promo_admin_keyboard(await promotion_repo.list_recent()),
+        path="growth:promos",
+        chat_id=message.chat.id,
     )
+    await delete_admin_input(message)
 
 
 @router.callback_query(F.data.startswith("promo_admin:toggle:"), IsAdminFilter())
@@ -195,10 +215,13 @@ async def toggle_promo(
         return
     refreshed = await promotion_repo.list_recent()
     if callback.message:
-        await safe_edit_text(
-            callback.message,
+        await render_admin_panel(
+            callback.bot,
+            callback.from_user.id,
             f"{ce('gift')} <b>Promokodlar</b>\n\nRo‘yxatdagi kod ustiga bosib uni yoqing yoki o‘chiring.",
-            reply_markup=promo_admin_keyboard(refreshed),
+            promo_admin_keyboard(refreshed),
+            path="growth:promos",
+            message=callback.message,
         )
     await callback.answer("Holat yangilandi.")
 

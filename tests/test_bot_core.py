@@ -91,7 +91,12 @@ from services.channel_service import (
     take_deferred_update,
 )
 from services.gifter_service import extract_error_code
-from services.pricing_service import PricingService, nft_price_markup_factor
+from services.pricing_service import (
+    PricingService,
+    getStarsPrice,
+    nft_price_markup_factor,
+    sync_star_prices,
+)
 from services.rent_utils import (
     format_ton,
     is_valid_tc_link,
@@ -120,23 +125,71 @@ class FakeTextService:
     def get_setting(self, key: str, default: str = "") -> str:
         return self.settings.get(key, default)
 
+    def get_int_setting(self, key: str, default: int = 0) -> int:
+        try:
+            return int(self.settings.get(key, str(default)))
+        except ValueError:
+            return default
+
     async def set_setting(self, key: str, value: str) -> None:
         self.settings[key] = value
 
 
 class PricingServiceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_stars_catalog_prices_follow_shared_price(self) -> None:
+        class FakeProductRepository:
+            products = [
+                {
+                    "id": 1,
+                    "api_code": "stars_50",
+                    "title": "50 Stars",
+                    "price_uzs": 14_000,
+                }
+            ]
+
+            async def get_by_category(self, category: str, active_only: bool = True):
+                return self.products
+
+            async def update_price(self, product_id: int, price_uzs: int) -> None:
+                self.products[0]["price_uzs"] = price_uzs
+
+        texts = FakeTextService({"stars_price": "200"})
+        products = FakeProductRepository()
+
+        changed = await sync_star_prices(texts, products)
+
+        self.assertEqual(changed, 1)
+        self.assertEqual(products.products[0]["price_uzs"], 10_000)
+
+    async def test_text_service_refreshes_shared_price_after_admin_update(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db = DatabaseManager(str(Path(temp_dir) / "settings.sqlite"))
+            await db.connect()
+            service = TextService(TextRepository(db), SettingsRepository(db))
+            try:
+                await service.refresh()
+                self.assertEqual(getStarsPrice(service), 250)
+                await service.set_setting("stars_price", "200")
+                self.assertEqual(getStarsPrice(service), 200)
+            finally:
+                await db.close()
+
     async def test_sync_applies_markup_and_rounds_up(self) -> None:
         gifter = FakeGifterService(
             {"ok": True, "result": {"price_per_star": "250.5", "currency": "UZS"}}
         )
         texts = FakeTextService(
-            {"auto_price_enabled": "1", "price_markup_percent": "20"}
+            {
+                "auto_price_enabled": "1",
+                "price_markup_percent": "20",
+                "stars_price": "200",
+            }
         )
 
-        updated = await PricingService(gifter, texts).sync_post_star_price()
+        updated = await PricingService(gifter, texts).sync_stars_price()
 
         self.assertTrue(updated)
-        self.assertEqual(texts.settings["post_star_price_uzs"], "301")
+        self.assertEqual(texts.settings["stars_price"], "301")
 
     async def test_sync_adds_fixed_api_surcharge_per_star(self) -> None:
         gifter = FakeGifterService(
@@ -147,13 +200,14 @@ class PricingServiceTests(unittest.IsolatedAsyncioTestCase):
                 "auto_price_enabled": "1",
                 "price_markup_percent": "20",
                 "stars_api_surcharge_uzs": "5",
+                "stars_price": "200",
             }
         )
 
-        updated = await PricingService(gifter, texts).sync_post_star_price()
+        updated = await PricingService(gifter, texts).sync_stars_price()
 
         self.assertTrue(updated)
-        self.assertEqual(texts.settings["post_star_price_uzs"], "306")
+        self.assertEqual(texts.settings["stars_price"], "306")
 
     def test_nft_markup_modes(self) -> None:
         percent_settings = FakeTextService(
@@ -174,23 +228,62 @@ class PricingServiceTests(unittest.IsolatedAsyncioTestCase):
             {
                 "auto_price_enabled": "1",
                 "price_markup_percent": "20",
-                "post_star_price_uzs": "250",
+                "stars_price": "250",
             }
         )
 
-        updated = await PricingService(gifter, texts).sync_post_star_price()
+        updated = await PricingService(gifter, texts).sync_stars_price()
 
         self.assertFalse(updated)
-        self.assertEqual(texts.settings["post_star_price_uzs"], "250")
+        self.assertEqual(texts.settings["stars_price"], "250")
 
     async def test_disabled_sync_does_not_call_provider(self) -> None:
         gifter = FakeGifterService({"ok": True, "result": {"price_per_star": "250"}})
         texts = FakeTextService({"auto_price_enabled": "0"})
 
-        updated = await PricingService(gifter, texts).sync_post_star_price()
+        updated = await PricingService(gifter, texts).sync_stars_price()
 
         self.assertFalse(updated)
         self.assertEqual(gifter.calls, 0)
+
+    def test_shared_star_price_updates_and_calculates_package_cost(self) -> None:
+        texts = FakeTextService({"stars_price": "200"})
+
+        self.assertEqual(50 * getStarsPrice(texts), 10_000)
+        texts.settings["stars_price"] = "250"
+        self.assertEqual(50 * getStarsPrice(texts), 12_500)
+
+    async def test_database_migrates_legacy_star_prices(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db = DatabaseManager(str(Path(temp_dir) / "legacy.sqlite"))
+            await db.connect()
+            conn = db.get_connection()
+            try:
+                await conn.execute(
+                    "INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)",
+                    ("post_star_price_uzs", "250"),
+                )
+                await conn.execute(
+                    "INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)",
+                    ("stars_uzs_rate", "200"),
+                )
+                await conn.execute(
+                    "DELETE FROM system_settings WHERE key = 'stars_price'"
+                )
+                await db._seed_defaults()
+                cursor = await conn.execute(
+                    "SELECT value FROM system_settings WHERE key = 'stars_price'"
+                )
+                setting = await cursor.fetchone()
+                cursor = await conn.execute(
+                    "SELECT key FROM system_settings WHERE key IN (?, ?)",
+                    ("post_star_price_uzs", "stars_uzs_rate"),
+                )
+                legacy = await cursor.fetchall()
+                self.assertEqual(setting["value"], "200")
+                self.assertEqual(legacy, [])
+            finally:
+                await db.close()
 
 
 class RepositoryTests(unittest.IsolatedAsyncioTestCase):

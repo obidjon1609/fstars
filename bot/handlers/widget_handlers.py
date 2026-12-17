@@ -24,7 +24,7 @@ from database.repositories import (
 )
 from services.log_service import log_order_created
 from services.order_service import OrderService
-from services.pricing_service import PricingService
+from services.pricing_service import PricingService, getStarsPrice
 from services.text_service import TextService
 
 
@@ -89,7 +89,7 @@ async def cb_open_stars_calc_widget(
         return
     user = await user_repo.get_by_id(callback.from_user.id)
     balance = float(user["balance"]) if user else 0.0
-    price = text_service.get_int_setting("post_star_price_uzs", 250)
+    price = getStarsPrice(text_service)
     min_stars = text_service.get_int_setting("min_post_stars", 1)
     await callback.answer()
     await send_stars_calculator_widget(callback.message, price, min_stars, balance)
@@ -107,7 +107,7 @@ async def cb_open_admin_stats_widget(
         return
     total_users = await user_repo.count_users()
     stats = await order_repo.get_stats()
-    price = text_service.get_int_setting("post_star_price_uzs", 250)
+    price = getStarsPrice(text_service)
     auto_price = text_service.get_setting("auto_price_enabled", "1") == "1"
     await callback.answer()
     await send_admin_stats_widget(
@@ -162,7 +162,7 @@ async def handle_widget_query(
     if data == "stars_refresh":
         user = await user_repo.get_by_id(user_id)
         payload = {
-            "price": text_service.get_int_setting("post_star_price_uzs", 250),
+            "price": getStarsPrice(text_service),
             "min": text_service.get_int_setting("min_post_stars", 1),
             "balance": round(float(user["balance"])) if user else 0,
         }
@@ -183,7 +183,7 @@ async def handle_widget_query(
             )
             return
 
-        unit_price = text_service.get_int_setting("post_star_price_uzs", 250)
+        unit_price = getStarsPrice(text_service)
         amount_uzs = stars * unit_price
         current_state = await state.get_state()
         fsm_data = await state.get_data()
@@ -280,7 +280,7 @@ async def handle_widget_query(
             await text_service.set_setting("auto_price_enabled", nxt)
             await audit_repo.log(user_id, "widget_auto_price_toggle", nxt)
             if nxt == "1":
-                await pricing_service.sync_post_star_price()
+                await pricing_service.sync_stars_price()
         total_users = await user_repo.count_users()
         stats = await order_repo.get_stats()
         payload = {
@@ -288,7 +288,7 @@ async def handle_widget_query(
             "today_orders": stats["today_orders"],
             "total_orders": stats["total_orders"],
             "today_rev": stats["today_revenue"],
-            "star_price": text_service.get_int_setting("post_star_price_uzs", 250),
+            "star_price": getStarsPrice(text_service),
             "auto_price": text_service.get_setting("auto_price_enabled", "1") == "1",
         }
         await query.answer(json.dumps({"ok": True}))

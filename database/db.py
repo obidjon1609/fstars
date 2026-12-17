@@ -4,7 +4,7 @@ from bot.ui.custom_emojis import ce, ce_id
 
 
 DEFAULT_SETTINGS: dict[str, str] = {
-    "post_star_price_uzs": "250",
+    "stars_price": "250",
     "min_post_stars": "1",
     "card_number": "8600 0000 0000 0000",
     "card_holder": "Admin Name",
@@ -18,7 +18,6 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "rent_ton_wallet": "",
     "ton_wallet": "",
     "ton_uzs_rate": "35000",
-    "stars_uzs_rate": "250",
     "ton_auto_verify": "1",
     "apilarim_stars_enabled": "1",
     "apilarim_premium_enabled": "1",
@@ -50,10 +49,10 @@ DEFAULT_PRODUCTS: list[tuple[str, str | None, str, int, int]] = [
     ("premium", "prem_3m", "3 oylik Premium", 125000, 1),
     ("premium", "prem_6m", "6 oylik Premium", 220000, 1),
     ("premium", "prem_12m", "12 oylik Premium", 390000, 1),
-    ("stars", "stars_50", "50 ⭐ Stars", 14000, 1),
-    ("stars", "stars_100", "100 ⭐ Stars", 27000, 1),
-    ("stars", "stars_250", "250 ⭐ Stars", 65000, 1),
-    ("stars", "stars_500", "500 ⭐ Stars", 125000, 1),
+    ("stars", "stars_50", "50 ⭐ Stars", 0, 1),
+    ("stars", "stars_100", "100 ⭐ Stars", 0, 1),
+    ("stars", "stars_250", "250 ⭐ Stars", 0, 1),
+    ("stars", "stars_500", "500 ⭐ Stars", 0, 1),
     ("smm", "smm_subs_100", "100 Kanal obunachi", 9000, 1),
     ("smm", "smm_subs_500", "500 Kanal obunachi", 40000, 1),
     ("smm", "smm_views_1000", "1 000 Post ko‘rish", 5000, 1),
@@ -405,11 +404,51 @@ class DatabaseManager:
 
     async def _seed_defaults(self) -> None:
         conn = self.get_connection()
+        cursor = await conn.execute(
+            "SELECT key, value FROM system_settings WHERE key IN (?, ?, ?)",
+            ("stars_price", "post_star_price_uzs", "stars_uzs_rate"),
+        )
+        existing_settings = {row["key"]: row["value"] for row in await cursor.fetchall()}
         for key, value in DEFAULT_SETTINGS.items():
+            if key == "stars_price":
+                continue
             await conn.execute(
                 "INSERT OR IGNORE INTO system_settings (key, value) VALUES (?, ?)",
                 (key, value),
             )
+        stars_price = existing_settings.get("stars_price")
+        if stars_price is None:
+            post_price = existing_settings.get("post_star_price_uzs")
+            stars_rate = existing_settings.get("stars_uzs_rate")
+            default_price = DEFAULT_SETTINGS["stars_price"]
+            post_valid = bool(
+                post_price and post_price.isdigit() and int(post_price) > 0
+            )
+            rate_valid = bool(
+                stars_rate and stars_rate.isdigit() and int(stars_rate) > 0
+            )
+            if (
+                post_valid
+                and rate_valid
+                and post_price == default_price
+                and stars_rate != default_price
+            ):
+                stars_price = stars_rate
+            elif post_valid:
+                stars_price = post_price
+            elif rate_valid:
+                stars_price = stars_rate
+            else:
+                stars_price = DEFAULT_SETTINGS["stars_price"]
+        await conn.execute(
+            "INSERT INTO system_settings (key, value) VALUES ('stars_price', ?) "
+            "ON CONFLICT(key) DO NOTHING",
+            (stars_price,),
+        )
+        await conn.execute(
+            "DELETE FROM system_settings WHERE key IN (?, ?)",
+            ("post_star_price_uzs", "stars_uzs_rate"),
+        )
         for key, category, label, value, emoji_id in DEFAULT_BOT_TEXTS:
             await conn.execute(
                 "INSERT OR IGNORE INTO bot_texts (key, category, label, value, custom_emoji_id) VALUES (?, ?, ?, ?, ?)",

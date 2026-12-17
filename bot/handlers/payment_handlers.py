@@ -15,6 +15,7 @@ from config import Config
 from database.repositories import OrderRepository, UserRepository
 from services.log_service import log_order_paid
 from services.order_service import APILARIM_ORDER_TYPES, OrderService
+from services.pricing_service import getStarsPrice
 from services.referral_service import ReferralService
 from services.rent_utils import format_ton
 from services.text_service import TextService
@@ -139,7 +140,7 @@ async def handle_pay_stars_cb(
         await callback.answer("Buyurtma allaqachon ko‘rib chiqilgan.", show_alert=True)
         return
 
-    rate = text_service.get_int_setting("stars_uzs_rate", 250)
+    rate = getStarsPrice(text_service)
     stars_amount = uzs_to_stars(int(order["amount_uzs"]), rate)
     await callback.answer()
     await bot.send_invoice(
@@ -343,7 +344,7 @@ async def handle_back_invoice_cb(
     card_number = text_service.get_setting("card_number", "8600 0000 0000 0000")
     card_holder = text_service.get_setting("card_holder", "Admin Name")
     stars_amount = uzs_to_stars(
-        amount_uzs, text_service.get_int_setting("stars_uzs_rate", 250)
+        amount_uzs, getStarsPrice(text_service)
     )
     show_ton = bool(_get_ton_wallet(text_service))
     invoice = text_service.get_text(

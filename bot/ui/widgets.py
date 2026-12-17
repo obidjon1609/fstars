@@ -34,11 +34,11 @@ _WIDGET_CSS = (
 
 _STARS_CALC_HTML = f"""<!DOCTYPE html><html><head><meta charset="utf-8"><style>{_WIDGET_CSS}</style></head>
 <body class="light">
-<div class="hd"><span class="tt">⭐ Post Stars Kalkulyatori</span><span class="bg" id="pr">250 so'm/⭐</span></div>
+<div class="hd"><span class="tt">⭐ Post Stars Kalkulyatori</span><span class="bg" id="pr">—</span></div>
 <div class="row" id="ps"></div>
 <div class="gd">
   <div class="cd"><div class="lb">Tanlangan miqdor</div><div class="vl" id="qt">50 ⭐</div></div>
-  <div class="cd"><div class="lb">Jami summa</div><div class="vl" id="sm">12 500 so'm</div></div>
+  <div class="cd"><div class="lb">Jami summa</div><div class="vl" id="sm">—</div></div>
   <div class="cd"><div class="lb">Sizning balans</div><div class="vl" id="bl">0 so'm</div></div>
   <div class="cd"><div class="lb">Holat</div><div class="vl" id="st">—</div></div>
 </div>
@@ -52,7 +52,7 @@ _STARS_CALC_HTML = f"""<!DOCTYPE html><html><head><meta charset="utf-8"><style>{
 <div class="nt" id="nt"></div>
 <script>
 const W=window.TelegramWidget;
-let d={{price:250,min:1,balance:0,qty:50}},q=50;
+let d={{price:0,min:1,balance:0,qty:50}},q=50;
 const fmt=n=>Math.round(n).toString().replace(/\\B(?=(\\d{{3}})+(?!\\d))/g,' ');
 const th=()=>{{document.body.className=(W.colorScheme==='dark'?'dark':'light');}};
 const render=()=>{{
@@ -167,7 +167,7 @@ _ADMIN_STATS_WIDGET_HTML = f"""<!DOCTYPE html><html><head><meta charset="utf-8">
   <div class="cd"><div class="lb">👥 Foydalanuvchilar</div><div class="vl" id="us">0</div></div>
   <div class="cd"><div class="lb">📦 Bugungi / Jami</div><div class="vl" id="or">0 / 0</div></div>
   <div class="cd"><div class="lb">💵 Bugungi tushum</div><div class="vl" id="tr">0 so'm</div></div>
-  <div class="cd"><div class="lb">⭐ Post Star narxi</div><div class="vl" id="pr">250 so'm</div></div>
+  <div class="cd"><div class="lb">⭐ Stars narxi</div><div class="vl" id="pr">—</div></div>
 </div>
 <div class="row">
   <button class="ch" id="rf">🔄 Yangilash</button>

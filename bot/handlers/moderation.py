@@ -5,8 +5,14 @@ from typing import Any
 from aiogram import Bot, F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
+from bot.admin_ui import get_admin_panel, parent_menu, render_admin_panel
 from bot.filters import IsAdminFilter
-from bot.keyboards.inline import manual_fulfillment_keyboard, moderation_keyboard
+from bot.keyboards.inline import (
+    admin_order_list_keyboard,
+    admin_orders_keyboard,
+    manual_fulfillment_keyboard,
+    moderation_keyboard,
+)
 from bot.keyboards.reply import main_menu_keyboard
 from bot.ui.custom_emojis import (
     EFFECT_CELEBRATION,
@@ -180,6 +186,55 @@ async def _sync_admin_messages(
                 pass
 
 
+async def _refresh_admin_order_panel(
+    callback: CallbackQuery, bot: Bot, order_repo: OrderRepository
+) -> None:
+    panel = get_admin_panel(callback.from_user.id)
+    if not panel or not panel.path.startswith("orders"):
+        return
+
+    path = (
+        parent_menu(panel.path)
+        if panel.path.startswith("orders:detail:")
+        else panel.path
+    )
+    statuses = await order_repo.get_status_counts()
+    if path == "orders":
+        pending = [
+            order
+            for order in await order_repo.get_admin_orders("pending", limit=100)
+            if order.get("receipt_file_id")
+        ]
+        text = (
+            f"{ce('bag')} <b>Buyurtmalar</b>\n\n"
+            f"⏳ Chek kutmoqda: <b>{len(pending)}</b>\n"
+            f"🛠 Jarayonda: <b>{statuses.get('processing', 0)}</b>"
+        )
+        keyboard = admin_orders_keyboard(
+            len(pending), statuses.get("processing", 0)
+        )
+    elif path in {"orders:pending", "orders:processing"}:
+        status = path.rsplit(":", 1)[1]
+        orders = await order_repo.get_admin_orders(status, limit=100)
+        if status == "pending":
+            orders = [order for order in orders if order.get("receipt_file_id")]
+        text = (
+            f"{ce('bag')} <b>{'Chek kutayotgan buyurtmalar' if status == 'pending' else 'Jarayondagi buyurtmalar'}</b>\n\n"
+            f"Ro‘yxat: <b>{len(orders)}</b> ta"
+        )
+        keyboard = admin_order_list_keyboard(orders[:20], status)
+    else:
+        return
+
+    await render_admin_panel(
+        bot,
+        callback.from_user.id,
+        text,
+        keyboard,
+        path=path,
+    )
+
+
 @router.callback_query(F.data.startswith("mod_approve:"), IsAdminFilter())
 async def handle_mod_approve(
     callback: CallbackQuery,
@@ -234,6 +289,7 @@ async def handle_mod_approve(
     if order_type == "topup":
         await user_repo.credit_balance(user_id, float(amount_uzs))
         await order_repo.update_status(order_uid, "completed", processed_by=admin_id)
+        await _refresh_admin_order_panel(callback, bot, order_repo)
         await referral_service.award_bonus_for_order(bot, user_id, amount_uzs)
         try:
             await safe_send_message(
@@ -261,6 +317,7 @@ async def handle_mod_approve(
         except Exception:
             pass
         await order_service.execute_post_stars_order(bot, order)
+        await _refresh_admin_order_panel(callback, bot, order_repo)
         return
 
     if order_type in APILARIM_ORDER_TYPES:
@@ -276,10 +333,12 @@ async def handle_mod_approve(
         except Exception:
             pass
         await order_service.execute_apilarim_order(bot, order)
+        await _refresh_admin_order_panel(callback, bot, order_repo)
         return
 
     await user_repo.add_total_spent(user_id, float(amount_uzs))
     await order_repo.update_status(order_uid, "processing", processed_by=admin_id)
+    await _refresh_admin_order_panel(callback, bot, order_repo)
     try:
         await safe_send_message(
             bot,
@@ -343,6 +402,7 @@ async def handle_mod_reject(
     )
     await audit_repo.log(admin_id, "reject_order", order_uid)
     await callback.answer("Buyurtma rad etildi.")
+    await _refresh_admin_order_panel(callback, bot, order_repo)
 
     try:
         await safe_send_message(
@@ -374,6 +434,7 @@ async def handle_mod_complete(
         await callback.answer("Buyurtma allaqachon ko‘rib chiqilgan!", show_alert=True)
         return
     await audit_repo.log(admin_id, "manual_complete_order", order_uid)
+    await _refresh_admin_order_panel(callback, bot, order_repo)
     await referral_service.award_bonus_for_order(
         bot, int(order["user_id"]), int(order["amount_uzs"])
     )

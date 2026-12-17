@@ -148,7 +148,7 @@ async def bot_send_rich_or_fallback(
 def build_welcome_rich_message(
     full_name: str,
     welcome_html: str,
-    post_star_price: int,
+    stars_price: int,
     min_stars: int,
 ) -> InputRichMessage:
     blocks = [
@@ -178,7 +178,7 @@ def build_welcome_rich_message(
                 ],
                 [
                     _cell([rich_ce("star"), " Postga Stars"]),
-                    _cell([RichTextCode(text=f"{post_star_price:,} so‘m / ⭐"), f" (min {min_stars})"]),
+                    _cell([RichTextCode(text=f"{stars_price:,} so‘m / ⭐"), f" (min {min_stars})"]),
                 ],
                 [
                     _cell([rich_ce("stars"), " Hisobga Stars"]),
@@ -640,7 +640,7 @@ def build_invoice_rich_message(
 def build_admin_stats_rich_message(
     total_users: int,
     stats: dict[str, int],
-    post_star_price: int,
+    stars_price: int,
 ) -> InputRichMessage:
     return InputRichMessage(
         blocks=[
@@ -675,7 +675,7 @@ def build_admin_stats_rich_message(
                     ],
                     [
                         _cell([rich_ce("star"), " Post Star narxi"], is_header=True),
-                        _cell(RichTextBold(text=f"{post_star_price:,} so‘m")),
+                        _cell(RichTextBold(text=f"{stars_price:,} so‘m")),
                     ],
                 ],
             ),

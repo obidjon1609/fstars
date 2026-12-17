@@ -1,6 +1,5 @@
 import html
 import re
-from decimal import ROUND_CEILING, Decimal
 from typing import Any
 
 from aiogram import Bot, F, Router
@@ -22,6 +21,7 @@ from config import Config
 from database.db import LEGACY_DEFAULT_BOT_TEXTS
 from database.repositories import OrderRepository, UserRepository
 from services.apilarim_service import ApilarimService
+from services.pricing_service import getStarsPrice
 from services.text_service import TextService
 
 
@@ -58,29 +58,17 @@ def _gift_emoji(gift: dict[str, Any]) -> str:
     return str(gift.get("emoji") or "").strip()
 
 
-def _gift_price_uzs(gift: dict[str, Any]) -> int:
-    value = gift.get("price_uzs")
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return 0
-    return int(value) if value > 0 else 0
-
-
 def _gift_stars(gift: dict[str, Any]) -> int:
     value = gift.get("stars")
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return 0
+    if value <= 0 or int(value) != value:
+        return 0
     return int(value)
 
 
-def _gift_markup_factor(text_service: TextService) -> Decimal:
-    markup = text_service.get_int_setting("price_markup_percent", 20)
-    markup = max(0, min(500, markup))
-    return (Decimal("100") + markup) / Decimal("100")
-
-
 def _sell_price(gift: dict[str, Any], text_service: TextService) -> int:
-    amount = Decimal(str(_gift_price_uzs(gift))) * _gift_markup_factor(text_service)
-    return int(amount.to_integral_value(rounding=ROUND_CEILING))
+    return _gift_stars(gift) * getStarsPrice(text_service)
 
 
 def _gift_label(gift: dict[str, Any], text_service: TextService) -> str:
@@ -107,6 +95,7 @@ def _selected_gift(gift: dict[str, Any], text_service: TextService) -> dict[str,
         "gift_id": _gift_id(gift),
         "title": _gift_title(gift),
         "emoji": _gift_emoji(gift),
+        "stars": _gift_stars(gift),
         "price_uzs": _sell_price(gift, text_service),
     }
 
@@ -179,7 +168,7 @@ async def _open_gift_catalog(
         gift
         for gift in _extract_gifts(resp)
         if _gift_id(gift)
-        and _gift_price_uzs(gift) > 0
+        and _gift_stars(gift) > 0
         and gift.get("purchasable") is not False
     ]
     if not gifts:
@@ -271,7 +260,7 @@ async def gift_select_cb(
         await callback.answer("Gift topilmadi. Ro‘yxatni yangilang.", show_alert=True)
         return
     gift = items[idx]
-    if _gift_price_uzs(gift) <= 0 or not _gift_id(gift):
+    if _gift_stars(gift) <= 0 or not _gift_id(gift):
         await callback.answer("Bu gift hozir sotib bo‘lmaydi.", show_alert=True)
         return
     anonymous = bool(data.get("gift_anonymous"))
@@ -364,7 +353,8 @@ async def process_gift_recipient(
     data = await state.get_data()
     selected = data.get("selected_gift") or {}
     gift_id = str(selected.get("gift_id") or "")
-    price_uzs = int(selected.get("price_uzs") or 0)
+    stars = int(selected.get("stars") or 0)
+    price_uzs = stars * getStarsPrice(text_service)
     if not gift_id or price_uzs <= 0:
         await state.clear()
         await safe_answer(

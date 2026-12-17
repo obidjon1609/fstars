@@ -45,7 +45,14 @@ def nft_price_markup_factor(text_service: TextService) -> Decimal:
     return (Decimal("100") + percent) / Decimal("100")
 
 
-def _stars_product_count(product: dict[str, Any]) -> int | None:
+def getStarsPrice(text_service: TextService) -> int:
+    price = text_service.get_int_setting("stars_price")
+    if price <= 0:
+        raise ValueError("Stars narxi musbat butun son bo‘lishi kerak.")
+    return price
+
+
+def stars_product_count(product: dict[str, Any]) -> int | None:
     for source in (product.get("api_code"), product.get("title")):
         if not source:
             continue
@@ -55,33 +62,15 @@ def _stars_product_count(product: dict[str, Any]) -> int | None:
     return None
 
 
-async def sync_star_prices(
-    text_service: TextService, product_repo: Any, old_rate: int
-) -> int:
-    """Align every star-denominated price with the stars_uzs_rate setting.
-
-    Sets the Post Star sell price to the same rate, disables auto pricing,
-    and reprices all "stars" catalog products (count x rate, falling back
-    to proportional scaling when the star count cannot be parsed).
-    Returns the number of repriced products.
-    """
-    new_rate = text_service.get_int_setting("stars_uzs_rate", 250)
-    if new_rate <= 0:
-        return 0
-    await text_service.set_setting("post_star_price_uzs", str(new_rate))
-    await text_service.set_setting("auto_price_enabled", "0")
-
+async def sync_star_prices(text_service: TextService, product_repo: Any) -> int:
+    """Refresh stored prices for Stars packages from the shared unit price."""
+    unit_price = getStarsPrice(text_service)
     updated = 0
     for product in await product_repo.get_by_category("stars", active_only=False):
-        count = _stars_product_count(product)
-        if count:
-            new_price = count * new_rate
-        elif old_rate > 0:
-            new_price = max(
-                1, round(int(product["price_uzs"]) * new_rate / old_rate)
-            )
-        else:
+        count = stars_product_count(product)
+        if not count:
             continue
+        new_price = count * unit_price
         if new_price != int(product["price_uzs"]):
             await product_repo.update_price(int(product["id"]), new_price)
             updated += 1
@@ -90,12 +79,16 @@ async def sync_star_prices(
 
 class PricingService:
     def __init__(
-        self, gifter_service: GifterService, text_service: TextService
+        self,
+        gifter_service: GifterService,
+        text_service: TextService,
+        product_repo: Any | None = None,
     ) -> None:
         self.gifter_service = gifter_service
         self.text_service = text_service
+        self.product_repo = product_repo
 
-    async def sync_post_star_price(self) -> bool:
+    async def sync_stars_price(self) -> bool:
         if self.text_service.get_setting("auto_price_enabled", "1") != "1":
             return False
 
@@ -141,9 +134,12 @@ class PricingService:
         sell_price = math.ceil(
             provider_price * (Decimal(100) + markup) / Decimal(100) + surcharge
         )
-        await self.text_service.set_setting("post_star_price_uzs", str(sell_price))
+        await self.text_service.set_setting("stars_price", str(sell_price))
+        if self.product_repo is not None:
+            await sync_star_prices(self.text_service, self.product_repo)
         logger.info(
-            "Updated Post Star sell price from provider: cost=%s, markup=%s%%, surcharge=%s UZS, sell=%s UZS",
+            "Updated Stars price from provider: cost=%s, markup=%s%%, "
+            "surcharge=%s UZS, sell=%s UZS",
             provider_price,
             markup,
             surcharge,
@@ -154,9 +150,9 @@ class PricingService:
     async def run(self, interval_seconds: int = 300) -> None:
         while True:
             try:
-                await self.sync_post_star_price()
+                await self.sync_stars_price()
             except asyncio.CancelledError:
                 raise
             except Exception:
-                logger.exception("Automatic Post Star price sync failed")
+                logger.exception("Automatic Stars price sync failed")
             await asyncio.sleep(interval_seconds)

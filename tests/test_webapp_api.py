@@ -129,6 +129,7 @@ class FakeApilarimService:
         self.gifts_response = gifts_response
         self.calls: list[tuple[str, dict]] = []
         self.rent_my_by_customer: dict[str, list[dict]] = {}
+        self.rent_quote_response: dict | None = None
         self.tg_status_response: dict = {
             "ok": False,
             "httpStatus": 400,
@@ -162,10 +163,20 @@ class FakeApilarimService:
         return {"ok": True, "result": {"collections": []}}
 
     async def get_rent_quote(self, *, nft_address: str, days: int) -> dict:
-        return {"ok": True, "result": {"quote": {"cost_uzs": 1000 * days}}}
+        if self.rent_quote_response is not None:
+            return self.rent_quote_response
+        rent_uzs = 1000 * days
+        return {
+            "ok": True,
+            "result": {"quote": {"rent_uzs": rent_uzs, "cost_uzs": rent_uzs}},
+        }
 
     async def buy_rent(self, **kwargs) -> dict:
         self.calls.append(("buy_rent", kwargs))
+        return {"ok": True, "result": {"order_id": "rent-1"}}
+
+    async def extend_rent(self, **kwargs) -> dict:
+        self.calls.append(("extend_rent", kwargs))
         return {"ok": True, "result": {"order_id": "rent-1"}}
 
     async def get_my_rentals(self, customer_id: str = "") -> dict:
@@ -208,6 +219,10 @@ class FakeApilarimService:
     async def buy_gift(self, **kwargs) -> dict:
         self.calls.append(("buy_gift", kwargs))
         return {"ok": True, "result": {"order_id": "gift-ord-1", "balance_uzs": 88000}}
+
+    async def buy_stars(self, **kwargs) -> dict:
+        self.calls.append(("buy_stars", kwargs))
+        return {"ok": True, "result": {"order_id": "stars-ord-1"}}
 
 
 class FakeTonService:
@@ -477,6 +492,26 @@ class WebAppApiTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(nft_disabled.status, 403)
 
+    async def test_v2_stars_buy_uses_current_shared_price(self) -> None:
+        fake_api = FakeApilarimService({"ok": True, "result": {"items": []}})
+        self.app[APP_APILARIM_SERVICE] = fake_api
+        await self.text_service.set_setting("stars_price", "200")
+
+        for price, expected in (("200", 10_000), ("250", 12_500)):
+            await self.text_service.set_setting("stars_price", price)
+            response = await self.client.post(
+                "/api/v2/stars/buy",
+                headers=self._headers(1001),
+                json={
+                    "username": "uz_user",
+                    "amount": 50,
+                    "sale_price_uzs": 1,
+                },
+            )
+            self.assertEqual(response.status, 200)
+            buy_call = [call for name, call in fake_api.calls if name == "buy_stars"][-1]
+            self.assertEqual(buy_call["sale_price_uzs"], expected)
+
     async def test_nft_marketplace_returns_upstream_failure_status(self) -> None:
         self.app[APP_APILARIM_SERVICE] = FakeApilarimService(
             {
@@ -519,6 +554,69 @@ class WebAppApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload["total_on_sale"], 14683)
         self.assertEqual(payload["provider"], "marketapp")
 
+    async def test_rent_quotes_and_charges_exclude_ton_gas(self) -> None:
+        fake_api = FakeApilarimService({"ok": True, "result": {"items": []}})
+        fake_api.rent_quote_response = {
+            "ok": True,
+            "result": {
+                "quote": {
+                    "days": 3,
+                    "daily_uzs": 1000,
+                    "rent_uzs": 3000,
+                    "gas_ton": 0.02,
+                    "gas_uzs": 700,
+                    "cost_uzs": 3700,
+                }
+            },
+        }
+        fake_api.rent_my_by_customer["tg_1001"] = [
+            {
+                "order_id": "r-user",
+                "nft_address": "0:" + "a" * 64,
+                "nft_name": "User NFT",
+                "extend_daily_uzs": 1000,
+                "extend_gas_uzs": 500,
+            }
+        ]
+        self.app[APP_APILARIM_SERVICE] = fake_api
+
+        quote_resp = await self.client.get(
+            "/api/v2/rent/quote?nft_address=0%3A" + "a" * 64 + "&days=3",
+            headers=self._headers(1001),
+        )
+        self.assertEqual(quote_resp.status, 200)
+        quote = (await quote_resp.json())["result"]["quote"]
+        self.assertEqual(quote["cost_uzs"], quote["rent_uzs"])
+        self.assertNotIn("gas_ton", quote)
+        self.assertNotIn("gas_uzs", quote)
+
+        buy_resp = await self.client.post(
+            "/api/v2/rent/buy",
+            headers=self._headers(1001),
+            json={"nft_address": "0:" + "a" * 64, "days": 3},
+        )
+        self.assertEqual(buy_resp.status, 200)
+        buy_call = next(c for name, c in fake_api.calls if name == "buy_rent")
+        self.assertEqual(buy_call["sale_price_uzs"], quote["rent_uzs"])
+
+        extend_resp = await self.client.post(
+            "/api/v2/rent/extend",
+            headers=self._headers(1001),
+            json={
+                "nft_address": "0:" + "a" * 64,
+                "order_id": "r-user",
+                "days": 3,
+            },
+        )
+        self.assertEqual(extend_resp.status, 200)
+        extend_call = next(c for name, c in fake_api.calls if name == "extend_rent")
+        self.assertEqual(extend_call["sale_price_uzs"], quote["rent_uzs"])
+
+        my_resp = await self.client.get("/api/v2/rent/my", headers=self._headers(1001))
+        self.assertEqual(my_resp.status, 200)
+        rental = (await my_resp.json())["result"]["items"][0]
+        self.assertNotIn("extend_gas_uzs", rental)
+
     async def test_rent_customer_binding_and_tg_connect_display_flow(self) -> None:
         fake_api = FakeApilarimService({"ok": True, "result": {"items": []}})
         fake_api.rent_my_by_customer["tg_1001"] = [
@@ -555,14 +653,14 @@ class WebAppApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(buy_resp.status, 200)
         buy_call = next(c for name, c in fake_api.calls if name == "buy_rent")
         self.assertEqual(buy_call["customer_id"], "tg_1001")
-        self.assertEqual(buy_call["sale_price_uzs"], 3600)
+        self.assertEqual(buy_call["sale_price_uzs"], 3000)
 
         # 2. Non-admin gets only their own rentals (and markup applied to extend fields)
         my_resp = await self.client.get("/api/v2/rent/my", headers=self._headers(1001))
         self.assertEqual(my_resp.status, 200)
         my_items = (await my_resp.json())["result"]["items"]
         self.assertEqual([it["order_id"] for it in my_items], ["r-user"])
-        self.assertEqual(my_items[0]["extend_daily_uzs"], 120)
+        self.assertEqual(my_items[0]["extend_daily_uzs"], 100)
 
         # 3. Admin sees legacy customer_id="" rentals merged with their own
         admin_my = await self.client.get("/api/v2/rent/my", headers=self._headers(9001))
@@ -647,25 +745,33 @@ class WebAppApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(done["status"], "finished")
         self.assertEqual(done["winner_id"], 1001)
 
-    async def test_v2_gift_buy_uses_apilarim_catalog_and_markup(self) -> None:
+    async def test_v2_gift_buy_uses_shared_stars_price(self) -> None:
         fake_api = FakeApilarimService({"ok": True, "result": {"items": []}})
-        await self.text_service.set_setting("price_markup_percent", "20")
+        await self.text_service.set_setting("stars_price", "200")
         self.app[APP_APILARIM_SERVICE] = fake_api
 
         cat_resp = await self.client.get("/api/v2/gifts", headers=self._headers(1001))
         self.assertEqual(cat_resp.status, 200)
         cat_json = await cat_resp.json()
-        self.assertEqual(cat_json["result"]["gifts"][0]["price_uzs"], 12000)
+        self.assertEqual(cat_json["result"]["gifts"][0]["price_uzs"], 5000)
 
         buy_resp = await self.client.post(
             "/api/v2/gift/buy",
             headers=self._headers(1001),
-            json={"username": "uz_user", "gift_id": "gift-rose-1"},
+            json={
+                "username": "uz_user",
+                "gift_id": "gift-rose-1",
+                "sale_price_uzs": 1,
+            },
         )
         self.assertEqual(buy_resp.status, 200)
         buy_call = [c for name, c in fake_api.calls if name == "buy_gift"][-1]
         self.assertEqual(buy_call["gift_id"], "gift-rose-1")
-        self.assertEqual(buy_call["sale_price_uzs"], 12000.0)
+        self.assertEqual(buy_call["sale_price_uzs"], 5000.0)
+
+        await self.text_service.set_setting("stars_price", "250")
+        cat_resp = await self.client.get("/api/v2/gifts", headers=self._headers(1001))
+        self.assertEqual((await cat_resp.json())["result"]["gifts"][0]["price_uzs"], 6250)
 
     async def test_rent_tg_display_accepts_direct_tc_link_and_saves(self) -> None:
         fake_api = FakeApilarimService({"ok": True, "result": {"items": []}})

@@ -7,20 +7,26 @@ from aiogram import Bot, F, Router
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from bot.admin_ui import (
+    delete_admin_input,
+    get_admin_panel,
+    render_admin_panel,
+)
 from bot.filters import IsAdminFilter
 from bot.keyboards.inline import (
+    admin_confirm_keyboard,
     admin_contest_detail_keyboard,
     admin_contest_keyboard,
     admin_contests_list_keyboard,
     admin_hub_keyboard,
+    admin_input_keyboard,
 )
-from bot.keyboards.reply import ADMIN_BTN_CONTEST, cancel_keyboard
+from bot.keyboards.reply import ADMIN_BTN_CONTEST
 from bot.states import AdminState
 from bot.ui.custom_emojis import ce
-from bot.ui.telegram_ui import safe_answer, safe_edit_text, safe_send_message
+from bot.ui.telegram_ui import safe_send_message
 from config import Config
 from database.repositories import AuditRepository, ContestRepository
-from services.text_service import TextService
 
 
 logger = logging.getLogger(__name__)
@@ -77,46 +83,66 @@ def _contest_join_keyboard(contest_id: int) -> InlineKeyboardMarkup:
     )
 
 
-async def _open_contest_menu(message: Message, text_service: TextService) -> None:
-    await safe_answer(
-        message,
-        f"{ce('trophy')} <b>Konkurs boshqaruvi</b>\n\n"
-        "Konkurs e'lon qiling, ishtirokchilarni kuzating va g'olibni tanlang.",
-        reply_markup=admin_contest_keyboard(),
+async def _show_admin_input(
+    message: Message, text: str, reply_markup: InlineKeyboardMarkup | None = None
+) -> None:
+    panel = get_admin_panel(message.from_user.id)
+    await render_admin_panel(
+        message.bot,
+        message.from_user.id,
+        text,
+        reply_markup or admin_input_keyboard(),
+        path=panel.path if panel else "contests",
+        chat_id=message.chat.id,
     )
+    await delete_admin_input(message)
 
 
 @router.message(F.text.in_({ADMIN_BTN_CONTEST, "Konkurs"}), IsAdminFilter())
 async def open_contest_admin(
-    message: Message, state: FSMContext, text_service: TextService
+    message: Message, state: FSMContext, bot: Bot
 ) -> None:
     await state.clear()
-    await _open_contest_menu(message, text_service)
+    await render_admin_panel(
+        bot,
+        message.from_user.id,
+        f"{ce('laptop')} <b>Admin boshqaruv paneli</b>\n\nKerakli bo‘limni tanlang:",
+        admin_hub_keyboard(),
+        path="menu",
+        chat_id=message.chat.id,
+    )
+    await delete_admin_input(message)
 
 
 @router.callback_query(F.data == "contest_admin:menu", IsAdminFilter())
-async def contest_menu_cb(callback: CallbackQuery, text_service: TextService) -> None:
+async def contest_menu_cb(callback: CallbackQuery) -> None:
     if callback.message:
-        await safe_edit_text(
-            callback.message,
+        await render_admin_panel(
+            callback.bot,
+            callback.from_user.id,
             f"{ce('trophy')} <b>Konkurs boshqaruvi</b>\n\n"
             "Konkurs e'lon qiling, ishtirokchilarni kuzating va g'olibni tanlang.",
-            reply_markup=admin_contest_keyboard(),
+            admin_contest_keyboard(),
+            path="contests",
+            message=callback.message,
         )
     await callback.answer()
 
 
 @router.callback_query(F.data == "contest_admin:new", IsAdminFilter())
 async def contest_new_cb(
-    callback: CallbackQuery, state: FSMContext, text_service: TextService
+    callback: CallbackQuery, state: FSMContext
 ) -> None:
     await state.set_state(AdminState.contest_waiting_text)
-    await safe_answer(
-        callback.message,
+    await render_admin_panel(
+        callback.bot,
+        callback.from_user.id,
         f"{ce('memo')} <b>1/3 — Konkurs matni</b>\n\n"
         "Kanalga joylanadigan konkurs e'lon matnini yuboring "
         "(sovg'a shartlari, vaqti va h.k.):",
-        reply_markup=cancel_keyboard(text_service),
+        admin_input_keyboard(),
+        path="contests",
+        message=callback.message,
     )
     await callback.answer()
 
@@ -125,46 +151,54 @@ async def contest_new_cb(
     AdminState.contest_waiting_text, F.text, ~F.text.startswith("/"), IsAdminFilter()
 )
 async def contest_got_text(
-    message: Message, state: FSMContext, text_service: TextService
+    message: Message, state: FSMContext
 ) -> None:
     text = message.text.strip()
     if len(text) < 5 or len(text) > 4000:
-        await safe_answer(
+        await _show_admin_input(
             message, f"{ce('warning')} Matn 5–4000 belgi orasida bo'lsin."
         )
         return
     await state.update_data(contest_text=text)
     await state.set_state(AdminState.contest_waiting_channel)
-    await safe_answer(
-        message,
+    await render_admin_panel(
+        message.bot,
+        message.from_user.id,
         f"{ce('users')} <b>2/3 — Kanal</b>\n\n"
         "Konkurs e'lon qilinadigan kanalni kiriting:\n"
         "<code>@kanal_nomi</code>, <code>-100123...</code> yoki <code>t.me/kanal</code>",
-        reply_markup=cancel_keyboard(text_service),
+        admin_input_keyboard(),
+        path="contests",
+        chat_id=message.chat.id,
     )
+    await delete_admin_input(message)
 
 
 @router.message(
     AdminState.contest_waiting_channel, F.text, ~F.text.startswith("/"), IsAdminFilter()
 )
 async def contest_got_channel(
-    message: Message, state: FSMContext, text_service: TextService
+    message: Message, state: FSMContext
 ) -> None:
     channel = _parse_channel_ref(message.text)
     if not channel:
-        await safe_answer(
+        await _show_admin_input(
             message,
             f"{ce('warning')} Kanal noto'g'ri. @username, -100... ID yoki t.me/kanal ko'rinishida kiriting.",
         )
         return
     await state.update_data(contest_channel=channel)
     await state.set_state(AdminState.contest_waiting_prize)
-    await safe_answer(
-        message,
+    await render_admin_panel(
+        message.bot,
+        message.from_user.id,
         f"{ce('trophy')} <b>3/3 — Sovrin</b>\n\n"
         "Sovrin tavsifini yozing (masalan: <code>10 000 so'm balans</code>).",
-        reply_markup=cancel_keyboard(text_service),
+        admin_input_keyboard(),
+        path="contests",
+        chat_id=message.chat.id,
     )
+    await delete_admin_input(message)
 
 
 @router.message(
@@ -176,7 +210,6 @@ async def contest_got_prize(
     bot: Bot,
     contest_repo: ContestRepository,
     audit_repo: AuditRepository,
-    text_service: TextService,
 ) -> None:
     raw = message.text.strip()
     prize = None if raw.lower() in {"yo'q", "yoq", "-", "none"} else raw[:200]
@@ -206,24 +239,32 @@ async def contest_got_prize(
         await audit_repo.log(
             message.from_user.id, "contest_post_failed", f"#{contest_id} {exc}"
         )
-        await safe_answer(
-            message,
+        await render_admin_panel(
+            bot,
+            message.from_user.id,
             f"{ce('alert')} <b>Konkurs #{contest_id} yaratildi, lekin kanalga post yuborib bo'lmadi.</b>\n\n"
             f"Sabab: <code>{html.escape(str(exc)[:200])}</code>\n"
             "Bot kanalda admin ekanligini va kanal nomini to'g'riligini tekshiring.",
-            reply_markup=admin_hub_keyboard(),
+            admin_contest_keyboard(),
+            path="contests",
+            chat_id=message.chat.id,
         )
+        await delete_admin_input(message)
         return
     await audit_repo.log(message.from_user.id, "contest_create", f"#{contest_id} {channel}")
 
-    await safe_answer(
-        message,
+    await render_admin_panel(
+        bot,
+        message.from_user.id,
         f"{ce('check')} <b>Konkurs #{contest_id} e'lon qilindi!</b>\n\n"
         f"{ce('users')} Kanal: <code>{html.escape(channel)}</code>\n"
         f"{ce('trophy')} Sovrin: <b>{html.escape(str(prize) if prize else '—')}</b>\n\n"
         "G'olibni 'Faol konkurslar' orqali tanlang.",
-        reply_markup=admin_hub_keyboard(),
+        admin_contest_keyboard(),
+        path="contests",
+        chat_id=message.chat.id,
     )
+    await delete_admin_input(message)
 
 
 @router.callback_query(F.data.startswith("contest_admin:list"), IsAdminFilter())
@@ -236,10 +277,13 @@ async def contest_list_cb(callback: CallbackQuery, contest_repo: ContestReposito
         contests = await contest_repo.list_active()
         title = "Faol konkurslar"
     if callback.message:
-        await safe_edit_text(
-            callback.message,
+        await render_admin_panel(
+            callback.bot,
+            callback.from_user.id,
             f"{ce('trophy')} <b>{title}</b>\n\nKonkursni tanlang:",
-            reply_markup=admin_contests_list_keyboard(contests),
+            admin_contests_list_keyboard(contests),
+            path="contests:list",
+            message=callback.message,
         )
     await callback.answer()
 
@@ -270,18 +314,54 @@ async def contest_view_cb(
         f"{ce('users')} Ishtirokchilar: <b>{len(participants)}</b> ta{winner_line}"
     )
     if callback.message:
-        await safe_edit_text(
-            callback.message,
+        await render_admin_panel(
+            callback.bot,
+            callback.from_user.id,
             text,
-            reply_markup=admin_contest_detail_keyboard(
-                contest_id, contest["status"] == "active"
-            ),
+            admin_contest_detail_keyboard(contest_id, contest["status"] == "active"),
+            path=f"contests:detail:{contest_id}",
+            message=callback.message,
         )
     await callback.answer()
 
 
 @router.callback_query(F.data.startswith("contest_admin:finish:"), IsAdminFilter())
 async def contest_finish_cb(
+    callback: CallbackQuery,
+    contest_repo: ContestRepository,
+) -> None:
+    try:
+        contest_id = int(callback.data.rsplit(":", 1)[1])
+    except ValueError:
+        await callback.answer("Noto‘g‘ri konkurs.", show_alert=True)
+        return
+    contest = await contest_repo.get(contest_id)
+    if not contest or contest["status"] != "active":
+        await callback.answer("Konkurs topilmadi yoki allaqachon yakunlangan.", show_alert=True)
+        return
+    participants = await contest_repo.get_participants(contest_id)
+    if not participants:
+        await callback.answer("Hozircha ishtirokchilar yo'q.", show_alert=True)
+        return
+
+    if callback.message:
+        await render_admin_panel(
+            callback.bot,
+            callback.from_user.id,
+            f"{ce('warning')} <b>Konkursni yakunlash</b>\n\n"
+            f"#{contest_id} konkursidagi {len(participants)} ishtirokchidan g'olib "
+            "tasodifiy tanlanadi va kanalga e'lon qilinadi. Davom etasizmi?",
+            admin_confirm_keyboard(f"contest_admin:finish_confirm:{contest_id}"),
+            path=f"contests:detail:{contest_id}",
+            message=callback.message,
+        )
+    await callback.answer()
+
+
+@router.callback_query(
+    F.data.startswith("contest_admin:finish_confirm:"), IsAdminFilter()
+)
+async def contest_finish_confirm_cb(
     callback: CallbackQuery,
     bot: Bot,
     contest_repo: ContestRepository,
@@ -337,7 +417,6 @@ async def contest_finish_cb(
     except Exception as exc:
         logger.warning("Failed to DM contest winner %s: %s", winner_id, exc)
 
-    await callback.answer("G'olib tanlandi!")
     if callback.message:
         participants = await contest_repo.get_participants(contest_id)
         text = (
@@ -346,9 +425,15 @@ async def contest_finish_cb(
             f"{ce('crown')} G'olib: <b>{html.escape(winner_label)}</b>\n"
             f"{ce('users')} Ishtirokchilar: <b>{len(participants)}</b> ta"
         )
-        await safe_edit_text(
-            callback.message, text, reply_markup=admin_contest_detail_keyboard(contest_id, False)
+        await render_admin_panel(
+            callback.bot,
+            callback.from_user.id,
+            text,
+            admin_contest_detail_keyboard(contest_id, False),
+            path=f"contests:detail:{contest_id}",
+            message=callback.message,
         )
+    await callback.answer("G'olib tanlandi!")
 
 
 @router.callback_query(F.data.startswith("contest_join:"))

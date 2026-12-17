@@ -12,8 +12,8 @@ logger = logging.getLogger(__name__)
 NANO_TON = 1_000_000_000
 
 
-def uzs_to_stars(amount_uzs: int, stars_uzs_rate: int) -> int:
-    rate = max(1, int(stars_uzs_rate))
+def uzs_to_stars(amount_uzs: int, stars_price: int) -> int:
+    rate = max(1, int(stars_price))
     return max(1, math.ceil(int(amount_uzs) / rate))
 
 

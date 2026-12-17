@@ -111,7 +111,7 @@
     user: null,
     apiBalance: null,
     pricing: {
-      stars: { unit_uzs: 250, min_amount: 50, max_amount: 1_000_000 },
+      stars: { unit_uzs: 0, min_amount: 50, max_amount: 1_000_000 },
       premium: [
         { months: 3, price_uzs: 150_000 },
         { months: 6, price_uzs: 200_000 },
@@ -174,6 +174,110 @@
 
   const $ = (sel) => document.querySelector(sel);
   const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+
+  class LiquidGlassNav {
+    constructor() {
+      this.filterMap = $("#liquid-glass-displacement-map");
+      this.displacement = $("#liquid-glass-displacement");
+      this.surfaces = $$(".liquid-glass-nav");
+      this.setDisplacementMap();
+      this.syncDistortionScale();
+      this.bindInteractionState();
+    }
+
+    supportsSvgBackdropFilter() {
+      const filterValue = 'url("#liquid-glass-filter")';
+      return Boolean(
+        window.CSS?.supports?.("backdrop-filter", filterValue) ||
+        window.CSS?.supports?.("-webkit-backdrop-filter", filterValue)
+      );
+    }
+
+    setDisplacementMap() {
+      if (!this.filterMap || !this.supportsSvgBackdropFilter()) return;
+
+      const width = 512;
+      const height = 128;
+      const radius = height / 2;
+      const band = height * 0.22;
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const context = canvas.getContext("2d", { willReadFrequently: true });
+      if (!context) return;
+
+      const image = context.createImageData(width, height);
+      const cx = width / 2;
+      const cy = height / 2;
+      const halfW = width / 2;
+      const halfH = height / 2;
+      const cornerX = halfW - radius;
+      const cornerY = halfH - radius;
+
+      for (let y = 0; y < height; y += 1) {
+        for (let x = 0; x < width; x += 1) {
+          const qx = Math.abs(x + 0.5 - cx) - cornerX;
+          const qy = Math.abs(y + 0.5 - cy) - cornerY;
+          const outsideX = Math.max(qx, 0);
+          const outsideY = Math.max(qy, 0);
+          const outsideDistance = Math.hypot(outsideX, outsideY);
+          const signedDistance =
+            outsideDistance + Math.min(Math.max(qx, qy), 0) - radius;
+          const t = Math.min(1, Math.abs(signedDistance) / band);
+          const intensity = 1 - t * t * (3 - 2 * t);
+
+          let nx = 0;
+          let ny = 0;
+          if (qx > 0 && qy > 0 && outsideDistance > 0) {
+            nx = Math.sign(x + 0.5 - cx) * outsideX / outsideDistance;
+            ny = Math.sign(y + 0.5 - cy) * outsideY / outsideDistance;
+          } else if (qx > qy) {
+            nx = Math.sign(x + 0.5 - cx);
+          } else {
+            ny = Math.sign(y + 0.5 - cy);
+          }
+
+          const index = (y * width + x) * 4;
+          image.data[index] = Math.round(128 + nx * 84 * intensity);
+          image.data[index + 1] = Math.round(128 + ny * 84 * intensity);
+          image.data[index + 2] = 128;
+          image.data[index + 3] = 255;
+        }
+      }
+
+      context.putImageData(image, 0, 0);
+      const mapUrl = canvas.toDataURL("image/png");
+      this.filterMap.setAttribute("href", mapUrl);
+      this.filterMap.setAttributeNS(
+        "http://www.w3.org/1999/xlink",
+        "href",
+        mapUrl
+      );
+    }
+
+    syncDistortionScale() {
+      if (!this.displacement) return;
+      const rawScale = getComputedStyle(document.documentElement)
+        .getPropertyValue("--glass-distortion")
+        .trim();
+      const scale = Number.parseFloat(rawScale);
+      if (Number.isFinite(scale)) {
+        this.displacement.setAttribute("scale", String(Math.min(80, Math.max(40, scale))));
+      }
+    }
+
+    bindInteractionState() {
+      this.surfaces.forEach((surface) => {
+        const release = () => surface.classList.remove("is-pressed");
+        surface.addEventListener("pointerdown", () => {
+          surface.classList.add("is-pressed");
+        }, { passive: true });
+        window.addEventListener("pointerup", release, { passive: true });
+        window.addEventListener("pointercancel", release, { passive: true });
+        surface.addEventListener("pointerleave", release, { passive: true });
+      });
+    }
+  }
 
   function esc(val) {
     return String(val ?? "")
@@ -452,9 +556,9 @@
       root.removeAttribute("data-motion");
     }
     const blurPx = Number(cfg.blurPx ?? 18);
-    root.style.setProperty("--glass-blur", `${blurPx}px`);
-    const navBlurPx = Math.min(3.9, Math.max(0.4, 1.3 + (blurPx - 24) * 0.13));
-    root.style.setProperty("--glass-nav-blur", `${navBlurPx}px`);
+    const navBlurPx = Math.min(24, Math.max(8, blurPx * (2 / 3)));
+    root.style.setProperty("--glass-card-blur", `${blurPx}px`);
+    root.style.setProperty("--glass-blur", `${navBlurPx}px`);
 
     const bgHex = THEME_BG_MAP[resolvedScheme]?.[cfg.theme] || (resolvedScheme === "dark" ? "#0B0D13" : "#FAF6F0");
     $("#meta-theme-color")?.setAttribute("content", bgHex);
@@ -795,8 +899,8 @@
 
   // ----- SECTION 1: STARS -----
   function renderStarsSection({ syncInput = true } = {}) {
-    const starsCfg = state.pricing.stars || { unit_uzs: 250, min_amount: 50, max_amount: 1_000_000 };
-    const unit = Number(starsCfg.unit_uzs || 250);
+    const starsCfg = state.pricing.stars || { unit_uzs: 0, min_amount: 50, max_amount: 1_000_000 };
+    const unit = Number(starsCfg.unit_uzs || 0);
     const min = Number(starsCfg.min_amount || 50);
     const max = Number(starsCfg.max_amount || 1_000_000);
 
@@ -860,7 +964,7 @@
       return;
     }
 
-    const totalUzs = amount * Number(state.pricing.stars?.unit_uzs || 250);
+    const totalUzs = amount * Number(state.pricing.stars?.unit_uzs || 0);
     setBtnLoading(btn, true, "Yuborilmoqda...");
     try {
       const resp = await apiFetch("/api/v2/stars/buy", {
@@ -1499,9 +1603,8 @@
       </div>
 
       <dl class="summary-list" id="rent-quote-breakdown">
-        <div class="summary-row"><dt>Ijara to‘lovi</dt><dd class="tabular">Hisoblanmoqda...</dd></div>
-        <div class="summary-row"><dt>TON tarmoq gazi</dt><dd class="tabular">${formatUzs(item.gas_uzs)}</dd></div>
-        <div class="summary-row"><dt>Jami narx</dt><dd class="tabular"><strong>${formatUzs(item.min_price_uzs)}</strong></dd></div>
+        <div class="summary-row"><dt>${selectedDays} kunlik ijara (taxminiy)</dt><dd class="tabular">${formatUzs(Number(item.price_per_day_uzs || 0) * selectedDays)}</dd></div>
+        <div class="summary-row"><dt>Jami to‘lov</dt><dd class="tabular"><strong>${formatUzs(Number(item.price_per_day_uzs || 0) * selectedDays)}</strong></dd></div>
       </dl>
 
       <button type="button" class="btn-obsidian btn-full" id="sheet-rent-buy">
@@ -1512,14 +1615,11 @@
 
     function renderEstimateBreakdown() {
       const daily = Number(item.price_per_day_uzs || 0);
-      const gas = Number(item.gas_uzs || 0);
       if (daily > 0) {
         const rentPart = daily * selectedDays;
-        const estTotal = rentPart + gas;
         $("#rent-quote-breakdown").innerHTML = `
           <div class="summary-row"><dt>${selectedDays} kunlik ijara (taxminiy)</dt><dd class="tabular">${formatUzs(rentPart)}</dd></div>
-          <div class="summary-row"><dt>TON tarmoq gazi</dt><dd class="tabular">${formatUzs(gas)}</dd></div>
-          <div class="summary-row"><dt>Jami narx</dt><dd class="tabular"><strong>${formatUzs(estTotal)}</strong></dd></div>
+          <div class="summary-row"><dt>Jami to‘lov</dt><dd class="tabular"><strong>${formatUzs(rentPart)}</strong></dd></div>
         `;
       }
     }
@@ -1537,12 +1637,11 @@
         if (q) {
           $("#rent-quote-breakdown").innerHTML = `
             <div class="summary-row"><dt>${q.days} kunlik ijara (${formatUzs(q.daily_uzs)}/kun)</dt><dd class="tabular">${formatUzs(q.rent_uzs)}</dd></div>
-            <div class="summary-row"><dt>TON tarmoq gazi (${q.gas_ton} TON)</dt><dd class="tabular">${formatUzs(q.gas_uzs)}</dd></div>
-            <div class="summary-row"><dt>Jami to‘lov</dt><dd class="tabular"><strong>${formatUzs(q.cost_uzs)}</strong></dd></div>
+            <div class="summary-row"><dt>Jami to‘lov</dt><dd class="tabular"><strong>${formatUzs(q.rent_uzs)}</strong></dd></div>
           `;
           const buyBtn = $("#sheet-rent-buy");
           if (buyBtn && !buyBtn.disabled) {
-            buyBtn.innerHTML = `<span>Ijaraga olish · ${formatUzs(q.cost_uzs)}</span>${ico("ico-arrow-right", 17, "svg-ico-arrow")}`;
+            buyBtn.innerHTML = `<span>Ijaraga olish · ${formatUzs(q.rent_uzs)}</span>${ico("ico-arrow-right", 17, "svg-ico-arrow")}`;
           }
         }
       } catch {
@@ -1932,15 +2031,14 @@
     let days = 3;
     const maxDays = Math.max(1, Number(rental.extend_max_days || 30));
     const daily = Number(rental.extend_daily_uzs || 0);
-    const gas = Number(rental.extend_gas_uzs || 0);
-    const calcExtendTotal = (d) => (daily > 0 ? d * daily + gas : 0);
+    const calcExtendTotal = (d) => (daily > 0 ? d * daily : 0);
     const initTotal = calcExtendTotal(days);
     openSheet("Ijarani uzaytirish", `
       <div class="sheet-hero-preview">
         ${rental.preview_url ? `<img src="${esc(rental.preview_url)}" alt="">` : `<div class="sheet-emoji-box">${ico("ico-nft", 28)}</div>`}
         <div class="recipient-info">
           <strong>${esc(rental.nft_name)}</strong>
-          <span class="tabular">1 kunlik qo‘shimcha: ${formatUzs(daily)} + gaz ${formatUzs(gas)}</span>
+          <span class="tabular">1 kunlik qo‘shimcha: ${formatUzs(daily)}</span>
         </div>
       </div>
       <div class="field-block">
@@ -2620,7 +2718,7 @@
     setBtnLoading(button, true, "...");
     try {
       if (order.kind === "stars") {
-        const unit = Number(state.pricing.stars?.unit_uzs || 250);
+        const unit = Number(state.pricing.stars?.unit_uzs || 0);
         await apiFetch("/api/v2/stars/buy", {
           method: "POST",
           body: JSON.stringify({
@@ -3376,6 +3474,7 @@
   }
 
   document.body.classList.add("is-loading");
+  new LiquidGlassNav();
   bindEvents();
   setupInfiniteScroll();
   applyCustomization(false);

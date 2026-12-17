@@ -20,6 +20,7 @@ from database.db import LEGACY_DEFAULT_BOT_TEXTS
 from database.repositories import OrderRepository, ProductRepository, UserRepository
 from services.log_service import log_order_created
 from services.order_service import OrderService
+from services.pricing_service import getStarsPrice, stars_product_count
 from services.text_service import TextService
 from services.ton_service import uzs_to_stars
 
@@ -37,6 +38,16 @@ async def _open_catalog(
     text_service: TextService,
 ) -> None:
     products = await product_repo.get_by_category(category, active_only=True)
+    if category == "stars":
+        unit_price = getStarsPrice(text_service)
+        products = [
+            {
+                **product,
+                "price_uzs": stars_product_count(product) * unit_price,
+            }
+            for product in products
+            if stars_product_count(product)
+        ]
     if not products:
         await safe_answer(
             message,
@@ -101,9 +112,16 @@ async def process_product_choice(
     products = await product_repo.get_by_category(category, active_only=True)
     selected = None
     for product in products:
-        expected = f"{product['title']} — {int(product['price_uzs']):,} so‘m"
+        product_price = int(product["price_uzs"])
+        if category == "stars":
+            count = stars_product_count(product)
+            if not count:
+                continue
+            product_price = count * getStarsPrice(text_service)
+        expected = f"{product['title']} — {product_price:,} so‘m"
         if message.text.strip() == expected:
             selected = product
+            selected["price_uzs"] = product_price
             break
 
     if not selected:
@@ -158,6 +176,16 @@ async def process_target_input(
     category = data.get("category", "gift")
     product_title = str(data.get("product_title", "Mahsulot"))
     amount_uzs = int(data.get("price_uzs", 0))
+    quantity = 1
+    if category == "stars":
+        product = await product_repo.get_by_id(int(data["product_id"]))
+        count = stars_product_count(product) if product else None
+        if not count:
+            await state.clear()
+            await safe_answer(message, f"{ce('warning')} Stars paketi topilmadi.")
+            return
+        quantity = count
+        amount_uzs = count * getStarsPrice(text_service)
     order_uid = OrderService.generate_order_uid()
 
     created = await order_repo.create_order(
@@ -165,7 +193,7 @@ async def process_target_input(
         user_id=message.from_user.id,
         order_type=category,
         target=target,
-        quantity=1,
+        quantity=quantity,
         amount_uzs=amount_uzs,
         payment_method="p2p_card",
         status="pending",
@@ -198,7 +226,7 @@ async def process_target_input(
         card_holder=card_holder,
     )
     stars_amount = uzs_to_stars(
-        amount_uzs, text_service.get_int_setting("stars_uzs_rate", 250)
+        amount_uzs, getStarsPrice(text_service)
     )
     show_ton_btn = bool(
         text_service.get_setting("ton_wallet")

@@ -15,6 +15,7 @@ from config import Config
 from database.repositories import OrderRepository, UserRepository
 from services.log_service import log_order_created
 from services.order_service import OrderService
+from services.pricing_service import getStarsPrice
 from services.text_service import TextService
 from services.ton_service import uzs_to_stars
 
@@ -57,7 +58,7 @@ async def process_post_link(
 
     await state.update_data(post_link=link)
     await state.set_state(PostStarsState.waiting_for_amount)
-    price = text_service.get_int_setting("post_star_price_uzs", 250)
+    price = getStarsPrice(text_service)
     min_stars = text_service.get_int_setting("min_post_stars", 1)
     user = await user_repo.get_by_id(message.from_user.id)
     balance = float(user["balance"]) if user else 0.0
@@ -103,7 +104,7 @@ async def process_post_stars_amount(
         await state.clear()
         return
 
-    unit_price = text_service.get_int_setting("post_star_price_uzs", 250)
+    unit_price = getStarsPrice(text_service)
     amount_uzs = stars * unit_price
     if amount_uzs <= 0 or amount_uzs > MAX_ORDER_UZS:
         await safe_answer(message, f"{ce('warning')} Buyurtma summasi ruxsat etilgan limitdan oshdi.")
@@ -148,7 +149,7 @@ async def process_post_stars_amount(
         card_holder=card_holder,
     )
     stars_amount = uzs_to_stars(
-        amount_uzs, text_service.get_int_setting("stars_uzs_rate", 250)
+        amount_uzs, getStarsPrice(text_service)
     )
     show_ton_btn = bool(
         text_service.get_setting("ton_wallet")

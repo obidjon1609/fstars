@@ -33,6 +33,7 @@ from services.channel_service import (
     normalize_channel_ref,
     take_deferred_update,
 )
+from services.pricing_service import getStarsPrice
 from services.text_service import TextService
 
 router = Router()
@@ -154,7 +155,7 @@ async def handle_start(
     rich_msg = build_welcome_rich_message(
         full_name=full_name,
         welcome_html=welcome,
-        post_star_price=text_service.get_int_setting("post_star_price_uzs", 250),
+        stars_price=getStarsPrice(text_service),
         min_stars=text_service.get_int_setting("min_post_stars", 1),
     )
     await send_rich_or_fallback(

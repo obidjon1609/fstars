@@ -44,7 +44,12 @@ from services.apilarim_service import ApilarimService
 from services.gifter_service import GifterService
 from services.log_service import log_order_created, log_order_paid
 from services.order_service import OrderService, APILARIM_ORDER_TYPES
-from services.pricing_service import nft_price_markup_factor, sync_star_prices
+from services.pricing_service import (
+    getStarsPrice,
+    nft_price_markup_factor,
+    stars_product_count,
+    sync_star_prices,
+)
 from services.referral_service import ReferralService
 from services.rent_utils import (
     format_ton,
@@ -308,7 +313,7 @@ async def _fulfill_paid_order(
 
 def _serialize_order(order: dict[str, Any], text_service: TextService) -> dict[str, Any]:
     amount_uzs = int(order["amount_uzs"])
-    stars_rate = text_service.get_int_setting("stars_uzs_rate", 250)
+    stars_rate = getStarsPrice(text_service)
     ton_rate = text_service.get_int_setting("ton_uzs_rate", 35000)
     wallet = _get_ton_wallet(text_service)
     amount_nano = uzs_to_nano_ton(amount_uzs, ton_rate) if wallet else 0
@@ -410,9 +415,8 @@ async def handle_bootstrap(request: web.Request) -> web.Response:
                 else "",
             },
             "rates": {
-                "post_star_price_uzs": text_service.get_int_setting("post_star_price_uzs", 250),
                 "min_post_stars": text_service.get_int_setting("min_post_stars", 1),
-                "stars_uzs_rate": text_service.get_int_setting("stars_uzs_rate", 250),
+                "stars_price": getStarsPrice(text_service),
                 "ton_uzs_rate": text_service.get_int_setting("ton_uzs_rate", 35000),
             },
             "payments": {
@@ -436,9 +440,9 @@ async def handle_catalog(request: web.Request) -> web.Response:
     product_repo: ProductRepository = request.app[APP_PRODUCT_REPO]
     text_service: TextService = request.app[APP_TEXT_SERVICE]
 
-    stars_rate = text_service.get_int_setting("stars_uzs_rate", 250)
+    stars_rate = getStarsPrice(text_service)
     ton_rate = text_service.get_int_setting("ton_uzs_rate", 35000)
-    post_star_price = text_service.get_int_setting("post_star_price_uzs", 250)
+    stars_price = getStarsPrice(text_service)
     min_post_stars = text_service.get_int_setting("min_post_stars", 1)
 
     raw_products = await product_repo.get_active_catalog()
@@ -446,9 +450,15 @@ async def handle_catalog(request: web.Request) -> web.Response:
     counts: dict[str, int] = {"stars": 0, "premium": 0, "smm": 0, "gift": 0}
     for row in raw_products:
         cat = str(row["category"])
+        if cat == "stars":
+            stars_count = stars_product_count(row)
+            if not stars_count:
+                continue
+            price_uzs = stars_count * stars_rate
+        else:
+            price_uzs = int(row["price_uzs"])
         if cat in counts:
             counts[cat] += 1
-        price_uzs = int(row["price_uzs"])
         ton_nano = uzs_to_nano_ton(price_uzs, ton_rate)
         products.append(
             {
@@ -468,7 +478,7 @@ async def handle_catalog(request: web.Request) -> web.Response:
             "ok": True,
             "counts": counts,
             "post_stars": {
-                "price_uzs": post_star_price,
+                "price_uzs": stars_price,
                 "min_stars": min_post_stars,
                 "presets": [50, 100, 250, 500, 1000],
             },
@@ -500,7 +510,7 @@ async def _build_payment_payload(
     text_service: TextService = app[APP_TEXT_SERVICE]
     order_uid = str(order["order_uid"])
     amount_uzs = int(order["amount_uzs"])
-    stars_rate = text_service.get_int_setting("stars_uzs_rate", 250)
+    stars_rate = getStarsPrice(text_service)
     ton_rate = text_service.get_int_setting("ton_uzs_rate", 35000)
 
     if payment_method == "telegram_stars":
@@ -574,7 +584,7 @@ async def handle_create_order(request: web.Request) -> web.Response:
 
     if order_type == "post_stars":
         min_stars = text_service.get_int_setting("min_post_stars", 1)
-        unit_price = text_service.get_int_setting("post_star_price_uzs", 250)
+        unit_price = getStarsPrice(text_service)
         link, qty = validate_post_stars_input(
             str(body.get("link") or body.get("target") or ""),
             body.get("quantity"),
@@ -1383,6 +1393,12 @@ async def handle_admin_product_price(request: web.Request) -> web.Response:
     product = await product_repo.get_by_id(product_id)
     if product is None:
         raise ApiError("product_not_found", "Mahsulot topilmadi.", status=404)
+    if product["category"] == "stars":
+        raise ApiError(
+            "derived_price",
+            "Stars paketi narxi yagona Stars narxidan avtomatik hisoblanadi.",
+            status=400,
+        )
     await product_repo.update_price(product_id, price_uzs)
     await audit_repo.log(
         admin_user.user_id, "webapp_update_price", f"{product_id}:{price_uzs}"
@@ -1391,9 +1407,8 @@ async def handle_admin_product_price(request: web.Request) -> web.Response:
 
 
 ADMIN_SETTING_INT_RANGES: dict[str, tuple[int, int]] = {
-    "post_star_price_uzs": (100, 1_000_000),
+    "stars_price": (1, 1_000_000),
     "min_post_stars": (1, 10_000),
-    "stars_uzs_rate": (1, 1_000_000),
     "ton_uzs_rate": (1, 10_000_000),
     "price_markup_percent": (0, 1_000),
     "nft_markup_percent": (0, 500),
@@ -1491,11 +1506,6 @@ async def handle_admin_settings_set(request: web.Request) -> web.Response:
     text_service: TextService = request.app[APP_TEXT_SERVICE]
     audit_repo: AuditRepository = request.app[APP_AUDIT_REPO]
     product_repo: ProductRepository = request.app[APP_PRODUCT_REPO]
-    old_star_rate = (
-        text_service.get_int_setting("stars_uzs_rate", 250)
-        if "stars_uzs_rate" in {str(k) for k in values.keys()}
-        else 0
-    )
     updated: dict[str, str] = {}
     try:
         for key, raw in values.items():
@@ -1504,8 +1514,10 @@ async def handle_admin_settings_set(request: web.Request) -> web.Response:
             updated[str(key)] = clean
     finally:
         await text_service.refresh()
-    if "stars_uzs_rate" in updated:
-        await sync_star_prices(text_service, product_repo, old_star_rate)
+    if "stars_price" in updated:
+        if "auto_price_enabled" not in updated:
+            await text_service.set_setting("auto_price_enabled", "0")
+        await sync_star_prices(text_service, product_repo)
     await audit_repo.log(
         admin_user.user_id,
         "webapp_update_settings",
@@ -1638,7 +1650,7 @@ def _apply_bot_pricing(
 ) -> dict[str, Any]:
     """Merge bot admin price settings into the upstream pricing payload (with local fallback)."""
     factor = _price_markup_factor(text_service)
-    star_price = text_service.get_int_setting("post_star_price_uzs", 250)
+    star_price = getStarsPrice(text_service)
     ton_rate = text_service.get_int_setting("ton_uzs_rate", 35000)
     markup_percent = text_service.get_int_setting("price_markup_percent", 20)
     nft_factor = nft_price_markup_factor(text_service)
@@ -1647,7 +1659,7 @@ def _apply_bot_pricing(
     if not isinstance(pricing_data, dict):
         return {
             "stars": {
-                "unit_uzs": star_price if star_price > 0 else 250,
+                "unit_uzs": star_price,
                 "min_amount": 50,
                 "max_amount": 1_000_000,
             },
@@ -1711,21 +1723,29 @@ def _marked_nft_upstream(
     return _scale_price_fields(resp, factor)
 
 
-def _extract_quote_cost(resp: dict[str, Any]) -> int | None:
-    """Best-effort extraction of a UZS cost from an upstream quote response."""
+def _without_ton_gas_fields(node: Any) -> Any:
+    if isinstance(node, dict):
+        return {
+            key: _without_ton_gas_fields(value)
+            for key, value in node.items()
+            if "gas" not in str(key).casefold()
+        }
+    if isinstance(node, list):
+        return [_without_ton_gas_fields(item) for item in node]
+    return node
+
+
+def _extract_rent_quote_cost(resp: dict[str, Any]) -> int | None:
+    """Extract the rental amount without any TON network gas charges."""
     if not isinstance(resp, dict):
         return None
     result = resp.get("result")
-    candidates: list[Any] = []
-    if isinstance(result, dict):
-        quote = result.get("quote")
-        if isinstance(quote, dict):
-            candidates.extend(
-                [quote.get("cost_uzs"), quote.get("total_uzs"), quote.get("rent_uzs")]
-            )
-        candidates.extend(
-            [result.get("cost_uzs"), result.get("total_uzs"), result.get("price_uzs")]
-        )
+    if not isinstance(result, dict):
+        return None
+    quote = result.get("quote")
+    if not isinstance(quote, dict):
+        return None
+    candidates = [quote.get("rent_uzs")]
     for value in candidates:
         if isinstance(value, bool):
             continue
@@ -1734,6 +1754,52 @@ def _extract_quote_cost(resp: dict[str, Any]) -> int | None:
         if isinstance(value, str) and value.replace(",", "").replace(" ", "").isdigit():
             return int(value.replace(",", "").replace(" ", ""))
     return None
+
+
+def _priced_gift_catalog(
+    response: dict[str, Any], text_service: TextService
+) -> dict[str, Any]:
+    if not response.get("ok"):
+        return response
+    result = response.get("result")
+    if isinstance(result, list):
+        source = result
+        key = None
+    elif isinstance(result, dict):
+        key = next(
+            (
+                name
+                for name in ("gifts", "items", "list")
+                if isinstance(result.get(name), list)
+            ),
+            None,
+        )
+        if key is None:
+            return response
+        source = result[key]
+    else:
+        return response
+
+    unit_price = getStarsPrice(text_service)
+    gifts: list[dict[str, Any]] = []
+    for gift in source:
+        if not isinstance(gift, dict):
+            continue
+        stars = gift.get("stars")
+        if (
+            isinstance(stars, bool)
+            or not isinstance(stars, (int, float))
+            or stars <= 0
+            or int(stars) != stars
+        ):
+            continue
+        priced_gift = dict(gift)
+        priced_gift["price_uzs"] = int(stars) * unit_price
+        gifts.append(priced_gift)
+
+    if key is None:
+        return {**response, "result": gifts}
+    return {**response, "result": {**result, key: gifts}}
 
 
 async def _notify_v2_user(
@@ -1978,10 +2044,7 @@ async def handle_v2_stars_buy(request: web.Request) -> web.Response:
     username = _clean_telegram_username(body.get("username"))
     amount = parse_positive_int(body.get("amount"), "Stars miqdori", 50, 1_000_000)
     text_service: TextService = request.app[APP_TEXT_SERVICE]
-    star_price = text_service.get_int_setting("post_star_price_uzs", 0)
-    sale_price = (
-        amount * star_price if star_price > 0 else _sale_price_uzs(body)
-    )
+    sale_price = amount * getStarsPrice(text_service)
     data = await _apilarim(request).buy_stars(
         username=username,
         amount=amount,
@@ -2034,7 +2097,7 @@ async def handle_v2_gifts(request: web.Request) -> web.Response:
     _require_apilarim_service(request, "gifts")
     text_service: TextService = request.app[APP_TEXT_SERVICE]
     data = await _apilarim(request).get_gifts(request.query.get("refresh") == "1")
-    return _send_upstream_result(_marked_upstream(data, text_service))
+    return _send_upstream_result(_priced_gift_catalog(data, text_service))
 
 
 async def handle_v2_gift_buy(request: web.Request) -> web.Response:
@@ -2048,28 +2111,48 @@ async def handle_v2_gift_buy(request: web.Request) -> web.Response:
         raise ApiError("MISSING_GIFT_ID", "Gift ID tanlanmadi.")
     comment = str(body.get("comment") or "").strip()[:128]
     text_service: TextService = request.app[APP_TEXT_SERVICE]
-    sale_price = _sale_price_uzs(body)
-    if sale_price is None:
-        catalog = _marked_upstream(await _apilarim(request).get_gifts(), text_service)
-        res = catalog.get("result") if isinstance(catalog, dict) else None
-        items = (
-            res.get("gifts") or res.get("items") or []
-            if isinstance(res, dict)
-            else []
+    catalog = await _apilarim(request).get_gifts()
+    if not catalog.get("ok"):
+        return _send_upstream_result(catalog)
+    result = catalog.get("result") if isinstance(catalog, dict) else None
+    items = (
+        next(
+            (
+                result[key]
+                for key in ("gifts", "items", "list")
+                if isinstance(result.get(key), list)
+            ),
+            [],
         )
-        for item in items:
-            if not isinstance(item, dict):
-                continue
-            item_key = str(
-                item.get("id") or item.get("gift_id") or item.get("slug") or ""
-            ).strip()
-            if item_key == gift_id:
-                for pkey in ("price_uzs", "cost_uzs", "sale_price_uzs", "amount_uzs"):
-                    raw_price = item.get(pkey)
-                    if not isinstance(raw_price, bool) and isinstance(raw_price, (int, float)) and raw_price > 0:
-                        sale_price = float(raw_price)
-                        break
-                break
+        if isinstance(result, dict)
+        else result if isinstance(result, list) else []
+    )
+    selected_gift = next(
+        (
+            item
+            for item in items
+            if isinstance(item, dict)
+            and str(item.get("id") or item.get("gift_id") or item.get("slug") or "").strip()
+            == gift_id
+            and item.get("purchasable") is not False
+        ),
+        None,
+    )
+    if selected_gift is None:
+        raise ApiError("GIFT_NOT_FOUND", "Gift topilmadi.", status=404)
+    gift_stars = selected_gift.get("stars")
+    if (
+        isinstance(gift_stars, bool)
+        or not isinstance(gift_stars, (int, float))
+        or gift_stars <= 0
+        or int(gift_stars) != gift_stars
+    ):
+        raise ApiError(
+            "GIFT_PRICE_UNAVAILABLE",
+            "Gift uchun Stars miqdori aniqlanmagan.",
+            status=400,
+        )
+    sale_price = int(gift_stars) * getStarsPrice(text_service)
     data = await _apilarim(request).buy_gift(
         username=username,
         gift_id=gift_id,
@@ -2128,7 +2211,9 @@ async def handle_v2_rent_gifts(request: web.Request) -> web.Response:
         cursor=str(q.get("cursor") or "").strip(),
     )
     text_service: TextService = request.app[APP_TEXT_SERVICE]
-    return _send_upstream_result(_marked_nft_upstream(data, text_service))
+    return _send_upstream_result(
+        _without_ton_gas_fields(_marked_nft_upstream(data, text_service))
+    )
 
 
 async def handle_v2_rent_quote(request: web.Request) -> web.Response:
@@ -2140,7 +2225,24 @@ async def handle_v2_rent_quote(request: web.Request) -> web.Response:
         raise ApiError("VALIDATION_ERROR", "nft_address parametri kerak.")
     text_service: TextService = request.app[APP_TEXT_SERVICE]
     data = await _apilarim(request).get_rent_quote(nft_address=nft_address, days=days)
-    return _send_upstream_result(_marked_nft_upstream(data, text_service))
+    marked_data = _marked_nft_upstream(data, text_service)
+    if marked_data.get("ok"):
+        result = marked_data.get("result")
+        quote = result.get("quote") if isinstance(result, dict) else None
+        if isinstance(quote, dict):
+            rent_cost = _extract_rent_quote_cost(marked_data)
+            if rent_cost is None:
+                raise ApiError(
+                    "PRICE_UNAVAILABLE",
+                    "Ijara narxini tarmoq gazisiz aniqlab bo‘lmadi.",
+                    status=502,
+                )
+            result = dict(result)
+            quote = _without_ton_gas_fields(quote)
+            quote["cost_uzs"] = rent_cost
+            result["quote"] = quote
+            marked_data = {**marked_data, "result": result}
+    return _send_upstream_result(_without_ton_gas_fields(marked_data))
 
 
 async def handle_v2_rent_buy(request: web.Request) -> web.Response:
@@ -2154,14 +2256,17 @@ async def handle_v2_rent_buy(request: web.Request) -> web.Response:
     days = parse_positive_int(body.get("days"), "Ijara muddati", 1, 365)
     apilarim = _apilarim(request)
     text_service: TextService = request.app[APP_TEXT_SERVICE]
-    sale_price = _sale_price_uzs(body)
-    if sale_price is None:
-        quote_resp = await apilarim.get_rent_quote(
-            nft_address=nft_address, days=days
+    quote_resp = await apilarim.get_rent_quote(
+        nft_address=nft_address, days=days
+    )
+    rent_cost = _extract_rent_quote_cost(quote_resp)
+    if rent_cost is None:
+        raise ApiError(
+            "PRICE_UNAVAILABLE",
+            "Ijara narxini tarmoq gazisiz aniqlab bo‘lmadi.",
+            status=502,
         )
-        cost = _extract_quote_cost(quote_resp)
-        if cost:
-            sale_price = _marked_price(cost, nft_price_markup_factor(text_service))
+    sale_price = _marked_price(rent_cost, nft_price_markup_factor(text_service))
     data = await apilarim.buy_rent(
         nft_address=nft_address,
         days=days,
@@ -2176,7 +2281,7 @@ async def handle_v2_rent_buy(request: web.Request) -> web.Response:
             "NFT Gift ijaraga olindi",
             f"{days} kunlik NFT ijara muvaffaqiyatli rasmiylashtirildi.",
         )
-    return _send_upstream_result(data)
+    return _send_upstream_result(_without_ton_gas_fields(data))
 
 
 async def handle_v2_rent_extend(request: web.Request) -> web.Response:
@@ -2191,12 +2296,20 @@ async def handle_v2_rent_extend(request: web.Request) -> web.Response:
     days = parse_positive_int(body.get("days"), "Uzaytirish kunlari", 1, 365)
     apilarim = _apilarim(request)
     text_service: TextService = request.app[APP_TEXT_SERVICE]
-    sale_price = _sale_price_uzs(body)
-    if sale_price is None and nft_address:
+    sale_price = None
+    if nft_address:
         quote_resp = await apilarim.get_rent_quote(nft_address=nft_address, days=days)
-        cost = _extract_quote_cost(quote_resp)
-        if cost:
-            sale_price = _marked_price(cost, nft_price_markup_factor(text_service))
+        rent_cost = _extract_rent_quote_cost(quote_resp)
+        if rent_cost is not None:
+            sale_price = _marked_price(
+                rent_cost, nft_price_markup_factor(text_service)
+            )
+    if sale_price is None:
+        raise ApiError(
+            "PRICE_UNAVAILABLE",
+            "Ijara narxini tarmoq gazisiz aniqlash uchun NFT manzili kerak.",
+            status=502,
+        )
     data = await apilarim.extend_rent(
         nft_address=nft_address,
         order_id=order_id,
@@ -2211,7 +2324,7 @@ async def handle_v2_rent_extend(request: web.Request) -> web.Response:
             "NFT ijara uzaytirildi",
             f"Ijara muddati yana {days} kunga uzaytirildi.",
         )
-    return _send_upstream_result(data)
+    return _send_upstream_result(_without_ton_gas_fields(data))
 
 
 async def _fetch_user_rentals(
@@ -2263,7 +2376,9 @@ async def handle_v2_rent_my(request: web.Request) -> web.Response:
     text_service: TextService = request.app[APP_TEXT_SERVICE]
     config: Config = request.app[APP_CONFIG]
     data = await _fetch_user_rentals(_apilarim(request), auth_user, config, customer_id)
-    return _send_upstream_result(_marked_nft_upstream(data, text_service))
+    return _send_upstream_result(
+        _without_ton_gas_fields(_marked_nft_upstream(data, text_service))
+    )
 
 
 async def handle_v2_rent_tg_connect(request: web.Request) -> web.Response:

@@ -33,6 +33,7 @@ from services import (
     TextService,
     TonService,
 )
+from services.pricing_service import sync_star_prices
 from webapp.server import create_app, start_server, stop_server
 
 
@@ -109,6 +110,7 @@ async def main() -> None:
 
     text_service = TextService(text_repo, settings_repo)
     await text_service.refresh()
+    await sync_star_prices(text_service, product_repo)
 
     gifter_service = GifterService(
         base_url=config.gifter_api_url,
@@ -131,7 +133,7 @@ async def main() -> None:
         referral_service=referral_service,
         apilarim_service=apilarim_service,
     )
-    pricing_service = PricingService(gifter_service, text_service)
+    pricing_service = PricingService(gifter_service, text_service, product_repo)
     ton_service = TonService(
         ton_api_url=config.ton_api_url,
         ton_api_key=config.ton_api_key,

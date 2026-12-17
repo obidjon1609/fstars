@@ -20,7 +20,6 @@ class TopupState(StatesGroup):
 
 class AdminState(StatesGroup):
     cms_waiting_value = State()
-    price_waiting_post_star = State()
     price_waiting_markup = State()
     price_waiting_nft_markup = State()
     price_waiting_stars_surcharge = State()
@@ -30,6 +29,7 @@ class AdminState(StatesGroup):
     ref_waiting_amount = State()
     settings_waiting_value = State()
     broadcast_waiting_message = State()
+    broadcast_waiting_confirmation = State()
     promo_waiting_details = State()
     loyalty_waiting_thresholds = State()
     support_waiting_reply = State()

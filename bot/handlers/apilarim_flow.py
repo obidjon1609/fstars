@@ -28,7 +28,7 @@ from database.repositories import OrderRepository, UserRepository
 from services.apilarim_service import ApilarimService
 from services.log_service import log_order_created
 from services.order_service import OrderService
-from services.pricing_service import nft_price_markup_factor
+from services.pricing_service import getStarsPrice, nft_price_markup_factor
 from services.rent_utils import is_valid_tc_link, is_valid_ton_address
 from services.text_service import TextService
 from services.ton_service import uzs_to_stars
@@ -231,7 +231,7 @@ async def _send_payment(
         card_holder=card_holder,
     )
     stars_amount = uzs_to_stars(
-        amount_uzs, text_service.get_int_setting("stars_uzs_rate", 250)
+        amount_uzs, getStarsPrice(text_service)
     )
     show_ton_btn = bool(
         text_service.get_setting("ton_wallet")

@@ -13,6 +13,7 @@ from config import Config
 from database.repositories import OrderRepository
 from services.log_service import log_order_created
 from services.order_service import OrderService
+from services.pricing_service import getStarsPrice
 from services.text_service import TextService
 from services.ton_service import uzs_to_stars
 
@@ -91,7 +92,7 @@ async def process_topup_amount(
         card_holder=card_holder,
     )
     stars_amount = uzs_to_stars(
-        amount_uzs, text_service.get_int_setting("stars_uzs_rate", 250)
+        amount_uzs, getStarsPrice(text_service)
     )
     show_ton_btn = bool(
         text_service.get_setting("ton_wallet")
