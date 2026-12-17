@@ -878,42 +878,6 @@ body.is-loading .app-shell {
   );
 }
 
-html[data-scheme="dark"] .top-bar {
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--surface-solid) 96%, rgba(255, 255, 255, 0.08)) 0%,
-    color-mix(in srgb, var(--surface-solid) 95%, var(--bg-ivory) 5%) 100%
-  );
-  border-bottom-color: rgba(255, 255, 255, 0.11);
-  box-shadow:
-    0 16px 34px -18px rgba(0, 0, 0, 0.65),
-    0 2px 8px rgba(0, 0, 0, 0.34),
-    inset 0 1px 0 rgba(255, 255, 255, 0.16),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.38);
-}
-
-html[data-scheme="dark"] .top-bar::before {
-  background:
-    linear-gradient(
-      115deg,
-      rgba(255, 255, 255, 0.09) 0%,
-      rgba(255, 255, 255, 0.02) 30%,
-      transparent 55%,
-      color-mix(in srgb, var(--accent-color) 8%, transparent) 100%
-    );
-}
-
-html[data-scheme="dark"] .top-bar::after {
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(255, 255, 255, 0.16) 25%,
-    color-mix(in srgb, var(--accent-color) 32%, rgba(255, 255, 255, 0.24)) 50%,
-    rgba(255, 255, 255, 0.16) 75%,
-    transparent 100%
-  );
-}
-
 html[data-glass-effect="blur"] .top-bar::before,
 html[data-glass-effect="blur"] .top-bar::after {
   opacity: 0.45;
@@ -1102,19 +1066,6 @@ html[data-scheme="dark"] #desktop-nav {
   box-shadow:
     inset 0 1px 2px rgba(0, 0, 0, 0.42),
     0 8px 18px -12px rgba(0, 0, 0, 0.55);
-}
-
-html[data-scheme="dark"] #desktop-nav .nav-glider {
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--glider-bg) 96%, rgba(255, 255, 255, 0.14)) 0%,
-    color-mix(in srgb, var(--glider-bg) 92%, var(--accent-color) 8%) 100%
-  );
-  border-color: color-mix(in srgb, rgba(255, 255, 255, 0.18) 80%, var(--accent-color) 20%);
-  box-shadow:
-    0 6px 16px -6px rgba(0, 0, 0, 0.55),
-    inset 0 1px 0 rgba(255, 255, 255, 0.24),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.25);
 }
 
 .tab-count {
@@ -3602,30 +3553,6 @@ button,
   );
 }
 
-html[data-scheme="dark"] .mobile-dock {
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--surface-solid) 96%, rgba(255, 255, 255, 0.10)) 0%,
-    color-mix(in srgb, var(--surface-solid) 94%, #000000 6%) 100%
-  );
-  border-color: rgba(255, 255, 255, 0.14);
-  box-shadow:
-    0 22px 44px -10px rgba(0, 0, 0, 0.65),
-    0 6px 16px rgba(0, 0, 0, 0.36),
-    inset 0 1px 0 rgba(255, 255, 255, 0.20),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.42);
-}
-
-html[data-scheme="dark"] .mobile-dock::before {
-  background: linear-gradient(
-    118deg,
-    rgba(255, 255, 255, 0.11) 0%,
-    rgba(255, 255, 255, 0.02) 34%,
-    transparent 58%,
-    color-mix(in srgb, var(--accent-color) 10%, transparent) 100%
-  );
-}
-
 html[data-glass-effect="blur"] .mobile-dock::before {
   opacity: 0.4;
 }
@@ -3670,18 +3597,6 @@ html[data-dock="icons"] .mobile-dock {
     0 1px 3px rgba(15, 23, 42, 0.06),
     inset 0 1px 0 rgba(255, 255, 255, 0.96),
     inset 0 -1px 0 color-mix(in srgb, var(--accent-color) 12%, transparent);
-}
-
-html[data-scheme="dark"] .dock-glider {
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--glider-bg) 92%, rgba(255, 255, 255, 0.14)) 0%,
-    color-mix(in srgb, var(--glider-bg) 88%, var(--accent-color) 12%) 100%
-  );
-  border-color: color-mix(in srgb, rgba(255, 255, 255, 0.18) 76%, var(--accent-color) 24%);
-  box-shadow:
-    0 6px 16px -4px rgba(0, 0, 0, 0.55),
-    inset 0 1px 0 rgba(255, 255, 255, 0.22);
 }
 
 .dock-btn {
