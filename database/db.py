@@ -1,4 +1,6 @@
+import asyncio
 import os
+from contextlib import asynccontextmanager
 import aiosqlite
 from bot.ui.custom_emojis import ce, ce_id
 
@@ -215,29 +217,57 @@ class DatabaseManager:
     def __init__(self, db_path: str) -> None:
         self.db_path = db_path
         self.conn: aiosqlite.Connection | None = None
+        self.tx_conn: aiosqlite.Connection | None = None
+        self.tx_lock = asyncio.Lock()
 
     async def connect(self) -> None:
         db_dir = os.path.dirname(self.db_path)
         if db_dir:
             os.makedirs(db_dir, exist_ok=True)
-        self.conn = await aiosqlite.connect(self.db_path)
+        self.conn = await aiosqlite.connect(self.db_path, isolation_level=None)
         self.conn.row_factory = aiosqlite.Row
         await self.conn.execute("PRAGMA journal_mode=WAL;")
         await self.conn.execute("PRAGMA synchronous=NORMAL;")
         await self.conn.execute("PRAGMA foreign_keys=ON;")
+        await self.conn.execute("PRAGMA busy_timeout=5000;")
         await self._create_tables()
         await self._seed_defaults()
         await self.conn.commit()
+        self.tx_conn = await aiosqlite.connect(self.db_path, isolation_level=None)
+        self.tx_conn.row_factory = aiosqlite.Row
+        await self.tx_conn.execute("PRAGMA foreign_keys=ON;")
+        await self.tx_conn.execute("PRAGMA busy_timeout=5000;")
 
     async def close(self) -> None:
-        if self.conn is not None:
-            await self.conn.close()
-            self.conn = None
+        for conn in (self.tx_conn, self.conn):
+            if conn is not None:
+                await conn.close()
+        self.tx_conn = None
+        self.conn = None
 
     def get_connection(self) -> aiosqlite.Connection:
         if self.conn is None:
             raise RuntimeError("Database connection is not initialized")
         return self.conn
+
+    @asynccontextmanager
+    async def transaction(self):
+        """Run a multi-statement IMMEDIATE transaction on a dedicated connection.
+
+        The shared connection is autocommit-only. Transactions are serialized
+        through ``tx_lock`` so concurrent handlers cannot interleave statements
+        inside one SQLite transaction.
+        """
+        if self.tx_conn is None:
+            raise RuntimeError("Database connection is not initialized")
+        async with self.tx_lock:
+            conn = self.tx_conn
+            await conn.execute("BEGIN IMMEDIATE")
+            try:
+                yield conn
+            finally:
+                if conn.in_transaction:
+                    await conn.rollback()
 
     async def create_backup_snapshot(self, dest_path: str) -> str:
         conn = self.get_connection()

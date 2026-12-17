@@ -20,9 +20,7 @@ class UserRepository:
         full_name: str,
         referrer_id: int | None = None,
     ) -> tuple[dict[str, Any], bool]:
-        conn = self.db.get_connection()
-        await conn.execute("BEGIN IMMEDIATE")
-        try:
+        async with self.db.transaction() as conn:
             cursor = await conn.execute(
                 "SELECT * FROM users WHERE user_id = ?", (user_id,)
             )
@@ -57,14 +55,9 @@ class UserRepository:
             await conn.commit()
             created = await self.get_by_id(user_id)
             return created or {}, created_now
-        except Exception:
-            await conn.rollback()
-            raise
 
     async def claim_register_bonus(self, user_id: int) -> int | None:
-        conn = self.db.get_connection()
-        await conn.execute("BEGIN IMMEDIATE")
-        try:
+        async with self.db.transaction() as conn:
             cursor = await conn.execute(
                 """
                 UPDATE users
@@ -74,7 +67,6 @@ class UserRepository:
                 (user_id,),
             )
             if cursor.rowcount == 0:
-                await conn.rollback()
                 return None
             row_cursor = await conn.execute(
                 "SELECT referrer_id FROM users WHERE user_id = ?", (user_id,)
@@ -82,9 +74,6 @@ class UserRepository:
             row = await row_cursor.fetchone()
             await conn.commit()
             return int(row["referrer_id"]) if row and row["referrer_id"] else None
-        except Exception:
-            await conn.rollback()
-            raise
 
     async def get_by_id(self, user_id: int) -> dict[str, Any] | None:
         conn = self.db.get_connection()
@@ -120,28 +109,20 @@ class UserRepository:
         await conn.commit()
 
     async def deduct_balance_atomic(self, user_id: int, amount: float) -> bool:
-        conn = self.db.get_connection()
-        await conn.execute("BEGIN IMMEDIATE")
-        try:
+        async with self.db.transaction() as conn:
             cursor = await conn.execute(
                 "UPDATE users SET balance = balance - ?, total_spent = total_spent + ? WHERE user_id = ? AND balance >= ?",
                 (amount, amount, user_id, amount),
             )
             if cursor.rowcount == 0:
-                await conn.rollback()
                 return False
             await conn.commit()
             return True
-        except Exception:
-            await conn.rollback()
-            raise
 
     async def pay_order_from_balance(
         self, order_uid: str, user_id: int, amount: int
     ) -> bool:
-        conn = self.db.get_connection()
-        await conn.execute("BEGIN IMMEDIATE")
-        try:
+        async with self.db.transaction() as conn:
             balance_cursor = await conn.execute(
                 """
                 UPDATE users
@@ -151,7 +132,6 @@ class UserRepository:
                 (amount, amount, user_id, amount),
             )
             if balance_cursor.rowcount == 0:
-                await conn.rollback()
                 return False
 
             order_cursor = await conn.execute(
@@ -164,13 +144,9 @@ class UserRepository:
                 (order_uid, user_id, amount),
             )
             if order_cursor.rowcount == 0:
-                await conn.rollback()
                 return False
             await conn.commit()
             return True
-        except Exception:
-            await conn.rollback()
-            raise
 
     async def add_total_spent(self, user_id: int, amount: float) -> None:
         conn = self.db.get_connection()
@@ -724,9 +700,7 @@ class SupportTicketRepository:
         self.db = db
 
     async def create(self, user_id: int, body: str) -> int:
-        conn = self.db.get_connection()
-        await conn.execute("BEGIN IMMEDIATE")
-        try:
+        async with self.db.transaction() as conn:
             cursor = await conn.execute(
                 "INSERT INTO support_tickets (user_id) VALUES (?)", (user_id,)
             )
@@ -737,16 +711,11 @@ class SupportTicketRepository:
             )
             await conn.commit()
             return ticket_id
-        except Exception:
-            await conn.rollback()
-            raise
 
     async def add_message(
         self, ticket_id: int, sender_id: int, body: str
     ) -> bool:
-        conn = self.db.get_connection()
-        await conn.execute("BEGIN IMMEDIATE")
-        try:
+        async with self.db.transaction() as conn:
             cursor = await conn.execute(
                 """
                 INSERT INTO support_ticket_messages (ticket_id, sender_id, body)
@@ -756,7 +725,6 @@ class SupportTicketRepository:
                 (sender_id, body, ticket_id),
             )
             if cursor.rowcount == 0:
-                await conn.rollback()
                 return False
             await conn.execute(
                 "UPDATE support_tickets SET updated_at = CURRENT_TIMESTAMP WHERE id = ?",
@@ -764,9 +732,6 @@ class SupportTicketRepository:
             )
             await conn.commit()
             return True
-        except Exception:
-            await conn.rollback()
-            raise
 
     async def get(self, ticket_id: int) -> dict[str, Any] | None:
         conn = self.db.get_connection()
@@ -832,30 +797,24 @@ class PromotionRepository:
             return False
 
     async def redeem(self, code: str, user_id: int) -> tuple[str, int]:
-        conn = self.db.get_connection()
-        await conn.execute("BEGIN IMMEDIATE")
-        try:
+        async with self.db.transaction() as conn:
             cursor = await conn.execute(
                 "SELECT * FROM promo_codes WHERE code = ?", (code,)
             )
             promo = await cursor.fetchone()
             if not promo or not promo["is_active"]:
-                await conn.rollback()
                 return "unavailable", 0
             if promo["expires_at"] and str(promo["expires_at"]) <= datetime.now().strftime(
                 "%Y-%m-%d %H:%M:%S"
             ):
-                await conn.rollback()
                 return "expired", 0
             redeemed = await conn.execute(
                 "SELECT 1 FROM promo_redemptions WHERE code = ? AND user_id = ?",
                 (code, user_id),
             )
             if await redeemed.fetchone():
-                await conn.rollback()
                 return "already_used", 0
             if int(promo["used_count"]) >= int(promo["max_uses"]):
-                await conn.rollback()
                 return "exhausted", 0
 
             await conn.execute(
@@ -871,13 +830,9 @@ class PromotionRepository:
                 (int(promo["credit_amount"]), user_id),
             )
             if balance_cursor.rowcount == 0:
-                await conn.rollback()
                 return "user_missing", 0
             await conn.commit()
             return "redeemed", int(promo["credit_amount"])
-        except Exception:
-            await conn.rollback()
-            raise
 
     async def list_recent(self, limit: int = 20) -> list[dict[str, Any]]:
         conn = self.db.get_connection()
