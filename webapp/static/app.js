@@ -175,106 +175,208 @@
   const $ = (sel) => document.querySelector(sel);
   const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 
+  /*
+   * Liquid Glass (real refraction).
+   * Every .liquid-glass-nav gets its OWN SVG filter + displacement map, generated at the
+   * element's exact pixel size (and per-corner radii) so the rim refracts correctly on
+   * both the wide top bar and the narrow dock. The map follows a convex-squircle bezel
+   * profile and Snell's law (n = 1.5), which is what makes the edge look like thick glass.
+   * SVG filters inside backdrop-filter only work in Chromium; everywhere else
+   * (iOS/macOS Safari, Firefox) CSS falls back to blur + saturation + rim light.
+   */
   class LiquidGlassNav {
     constructor() {
-      this.filterMap = $("#liquid-glass-displacement-map");
-      this.displacement = $("#liquid-glass-displacement");
+      this.defs = $("#liquid-glass-defs");
       this.surfaces = $$(".liquid-glass-nav");
-      this.setDisplacementMap();
-      this.syncDistortionScale();
+      this.refract = this.supportsRefraction();
+      document.documentElement.setAttribute("data-lg", this.refract ? "refract" : "blur");
       this.bindInteractionState();
+      if (!this.refract || !this.defs || typeof ResizeObserver === "undefined") return;
+
+      this.profile = this.buildProfile();
+      this.pending = new Set();
+      this.raf = 0;
+      this.observer = new ResizeObserver((entries) => {
+        entries.forEach((entry) => this.pending.add(entry.target));
+        if (!this.raf) {
+          this.raf = requestAnimationFrame(() => {
+            this.raf = 0;
+            this.pending.forEach((layer) => this.build(layer));
+            this.pending.clear();
+          });
+        }
+      });
+      this.surfaces.forEach((surface, i) => {
+        const layer = surface.querySelector(".glass-distortion");
+        if (!layer) return;
+        surface.dataset.lgId = `lg-filter-${i}`;
+        this.observer.observe(layer);
+      });
     }
 
-    supportsSvgBackdropFilter() {
-      const filterValue = 'url("#liquid-glass-filter")';
-      return Boolean(
-        window.CSS?.supports?.("backdrop-filter", filterValue) ||
-        window.CSS?.supports?.("-webkit-backdrop-filter", filterValue)
-      );
+    supportsRefraction() {
+      const ua = navigator.userAgent || "";
+      const chromium = /Chrome\/|Chromium\//.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS/.test(ua);
+      return chromium && Boolean(window.CSS?.supports?.("backdrop-filter", 'url("#x")'));
     }
 
-    setDisplacementMap() {
-      if (!this.filterMap || !this.supportsSvgBackdropFilter()) return;
+    // Lateral ray displacement across the bezel, normalised to 0..1 (index 0 = outer edge).
+    buildProfile() {
+      const steps = 128;
+      const n = 1.5;
+      const slopeGain = 1.1;
+      const raw = new Float32Array(steps);
+      let max = 0;
+      for (let i = 0; i < steps; i += 1) {
+        const x = Math.min(1, Math.max(0.002, i / (steps - 1)));
+        const slope = Math.pow(1 - x, 3) * Math.pow(1 - Math.pow(1 - x, 4), -0.75);
+        const theta = Math.atan(slope * slopeGain);
+        const refracted = Math.asin(Math.sin(theta) / n);
+        raw[i] = Math.tan(theta - refracted);
+        max = Math.max(max, raw[i]);
+      }
+      return raw.map((v) => v / max);
+    }
 
-      const width = 512;
-      const height = 128;
-      const radius = height / 2;
-      const band = height * 0.22;
+    readRadii(layer, w, h) {
+      const cs = getComputedStyle(layer);
+      const limit = Math.min(w, h) / 2;
+      const px = (value) => {
+        const num = Number.parseFloat(value) || 0;
+        return Math.min(limit, value.includes("%") ? (num / 100) * Math.min(w, h) : num);
+      };
+      return {
+        tl: px(cs.borderTopLeftRadius),
+        tr: px(cs.borderTopRightRadius),
+        br: px(cs.borderBottomRightRadius),
+        bl: px(cs.borderBottomLeftRadius),
+      };
+    }
+
+    build(layer) {
+      const surface = layer.parentElement;
+      const id = surface?.dataset.lgId;
+      const w = layer.offsetWidth;
+      const h = layer.offsetHeight;
+      if (!id || w < 8 || h < 8) return;
+      const key = `${w}x${h}`;
+      if (surface.dataset.lgKey === key) return;
+      surface.dataset.lgKey = key;
+
+      const radii = this.readRadii(layer, w, h);
+      const strength = Math.min(1.6, Math.max(0.5, (parseFloat(
+        getComputedStyle(document.documentElement).getPropertyValue("--glass-distortion")) || 56) / 56));
+      const bezel = Math.min(h * 0.5, Math.max(10, h * 0.42));   // px of rim that refracts
+      const maxShift = bezel * 1.05 * strength;                   // px the rim pulls from
+      const mapUrl = this.renderMap(w, h, radii, bezel);
+      if (!mapUrl) return;
+
+      const NS = "http://www.w3.org/2000/svg";
+      let filter = this.defs.querySelector(`#${id}`);
+      if (!filter) {
+        filter = document.createElementNS(NS, "filter");
+        filter.setAttribute("id", id);
+        filter.setAttribute("color-interpolation-filters", "sRGB");
+        const image = document.createElementNS(NS, "feImage");
+        image.setAttribute("result", "map");
+        image.setAttribute("preserveAspectRatio", "none");
+        const disp = document.createElementNS(NS, "feDisplacementMap");
+        disp.setAttribute("in", "SourceGraphic");
+        disp.setAttribute("in2", "map");
+        disp.setAttribute("xChannelSelector", "R");
+        disp.setAttribute("yChannelSelector", "G");
+        filter.append(image, disp);
+        this.defs.appendChild(filter);
+      }
+      filter.setAttribute("x", "0");
+      filter.setAttribute("y", "0");
+      filter.setAttribute("width", String(w));
+      filter.setAttribute("height", String(h));
+      filter.setAttribute("filterUnits", "userSpaceOnUse");
+      filter.setAttribute("primitiveUnits", "userSpaceOnUse");
+      const image = filter.querySelector("feImage");
+      image.setAttribute("x", "0");
+      image.setAttribute("y", "0");
+      image.setAttribute("width", String(w));
+      image.setAttribute("height", String(h));
+      image.setAttribute("href", mapUrl);
+      filter.querySelector("feDisplacementMap").setAttribute("scale", String(maxShift * 2));
+      surface.style.setProperty("--lg-filter", `url(#${id})`);
+    }
+
+    renderMap(w, h, radii, bezel) {
       const canvas = document.createElement("canvas");
-      canvas.width = width;
-      canvas.height = height;
-      const context = canvas.getContext("2d", { willReadFrequently: true });
-      if (!context) return;
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return "";
+      const img = ctx.createImageData(w, h);
+      const data = img.data;
+      const hw = w / 2;
+      const hh = h / 2;
+      const last = this.profile.length - 1;
 
-      const image = context.createImageData(width, height);
-      const cx = width / 2;
-      const cy = height / 2;
-      const halfW = width / 2;
-      const halfH = height / 2;
-      const cornerX = halfW - radius;
-      const cornerY = halfH - radius;
-
-      for (let y = 0; y < height; y += 1) {
-        for (let x = 0; x < width; x += 1) {
-          const qx = Math.abs(x + 0.5 - cx) - cornerX;
-          const qy = Math.abs(y + 0.5 - cy) - cornerY;
-          const outsideX = Math.max(qx, 0);
-          const outsideY = Math.max(qy, 0);
-          const outsideDistance = Math.hypot(outsideX, outsideY);
-          const signedDistance =
-            outsideDistance + Math.min(Math.max(qx, qy), 0) - radius;
-          const t = Math.min(1, Math.abs(signedDistance) / band);
-          const intensity = 1 - t * t * (3 - 2 * t);
-
+      for (let y = 0; y < h; y += 1) {
+        const py = y + 0.5 - hh;
+        for (let x = 0; x < w; x += 1) {
+          const px = x + 0.5 - hw;
+          const r = px < 0 ? (py < 0 ? radii.tl : radii.bl) : (py < 0 ? radii.tr : radii.br);
+          const qx = Math.abs(px) - (hw - r);
+          const qy = Math.abs(py) - (hh - r);
+          let depth;
           let nx = 0;
           let ny = 0;
-          if (qx > 0 && qy > 0 && outsideDistance > 0) {
-            nx = Math.sign(x + 0.5 - cx) * outsideX / outsideDistance;
-            ny = Math.sign(y + 0.5 - cy) * outsideY / outsideDistance;
+          if (qx > 0 && qy > 0) {
+            const len = Math.hypot(qx, qy) || 1;
+            depth = r - len;
+            nx = (Math.sign(px) * qx) / len;
+            ny = (Math.sign(py) * qy) / len;
           } else if (qx > qy) {
-            nx = Math.sign(x + 0.5 - cx);
+            depth = hw - Math.abs(px);
+            nx = Math.sign(px);
           } else {
-            ny = Math.sign(y + 0.5 - cy);
+            depth = hh - Math.abs(py);
+            ny = Math.sign(py);
           }
-
-          const index = (y * width + x) * 4;
-          image.data[index] = Math.round(128 + nx * 84 * intensity);
-          image.data[index + 1] = Math.round(128 + ny * 84 * intensity);
-          image.data[index + 2] = 128;
-          image.data[index + 3] = 255;
+          let vx = 0;
+          let vy = 0;
+          if (depth >= 0 && depth < bezel) {
+            const mag = this.profile[Math.min(last, Math.round((depth / bezel) * last))];
+            vx = -nx * mag;   // sample from further inside: rim magnifies/bends content inward
+            vy = -ny * mag;
+          }
+          const i = (y * w + x) * 4;
+          data[i] = Math.round(127.5 + 127.5 * vx);
+          data[i + 1] = Math.round(127.5 + 127.5 * vy);
+          data[i + 2] = 128;
+          data[i + 3] = 255;
         }
       }
-
-      context.putImageData(image, 0, 0);
-      const mapUrl = canvas.toDataURL("image/png");
-      this.filterMap.setAttribute("href", mapUrl);
-      this.filterMap.setAttributeNS(
-        "http://www.w3.org/1999/xlink",
-        "href",
-        mapUrl
-      );
-    }
-
-    syncDistortionScale() {
-      if (!this.displacement) return;
-      const rawScale = getComputedStyle(document.documentElement)
-        .getPropertyValue("--glass-distortion")
-        .trim();
-      const scale = Number.parseFloat(rawScale);
-      if (Number.isFinite(scale)) {
-        this.displacement.setAttribute("scale", String(Math.min(80, Math.max(40, scale))));
-      }
+      ctx.putImageData(img, 0, 0);
+      return canvas.toDataURL("image/png");
     }
 
     bindInteractionState() {
       this.surfaces.forEach((surface) => {
         const release = () => surface.classList.remove("is-pressed");
-        surface.addEventListener("pointerdown", () => {
-          surface.classList.add("is-pressed");
+        let frame = 0;
+        surface.addEventListener("pointerdown", () => surface.classList.add("is-pressed"), { passive: true });
+        surface.addEventListener("pointermove", (event) => {
+          if (event.pointerType === "touch" || frame) return;
+          frame = requestAnimationFrame(() => {
+            frame = 0;
+            const box = surface.getBoundingClientRect();
+            surface.style.setProperty("--mx", `${event.clientX - box.left}px`);
+            surface.style.setProperty("--my", `${event.clientY - box.top}px`);
+          });
         }, { passive: true });
         window.addEventListener("pointerup", release, { passive: true });
         window.addEventListener("pointercancel", release, { passive: true });
-        surface.addEventListener("pointerleave", release, { passive: true });
+        surface.addEventListener("pointerleave", () => {
+          release();
+          surface.style.removeProperty("--mx");
+          surface.style.removeProperty("--my");
+        }, { passive: true });
       });
     }
   }

@@ -71,7 +71,7 @@
   --glass-card-blur: 24px;
   --glass-sat: 160%;
   --glass-distortion: 56;
-  --glass-tint: rgba(255, 255, 255, 0.10);
+  --glass-tint: rgba(255, 255, 255, 0.24);
   --glass-radius: 999px;
   --card-pad-base: 16px;
   --pad-scale: 1;
@@ -4279,10 +4279,10 @@ dialog.glass-sheet::backdrop {
   -webkit-backdrop-filter: blur(var(--glass-blur, 16px)) saturate(1.8) brightness(1.05);
 }
 
-@supports (backdrop-filter: url("#liquid-glass-filter")) {
-  .glass-distortion {
-    backdrop-filter: url("#liquid-glass-filter") blur(2px) saturate(1.6) brightness(1.1);
-  }
+/* Real refraction: Chromium only. JS sets html[data-lg="refract"] and a per-surface --lg-filter. */
+html[data-lg="refract"]:not([data-glass-effect="blur"]) .glass-distortion {
+  backdrop-filter: var(--lg-filter, blur(12px)) blur(3px) saturate(1.8) brightness(1.08);
+  -webkit-backdrop-filter: var(--lg-filter, blur(12px)) blur(3px) saturate(1.8) brightness(1.08);
 }
 
 .glass-tint {
@@ -4295,15 +4295,24 @@ dialog.glass-sheet::backdrop {
   opacity: 0.78;
   background:
     radial-gradient(
-      ellipse at 12% 0%,
-      rgba(255, 255, 255, 0.30) 0%,
-      rgba(255, 255, 255, 0.09) 28%,
-      transparent 58%
+      circle at var(--mx, 14%) var(--my, 0%),
+      rgba(255, 255, 255, 0.34) 0%,
+      rgba(255, 255, 255, 0.08) 32%,
+      transparent 60%
+    ),
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.20),
+      transparent 40%,
+      transparent 72%,
+      rgba(255, 255, 255, 0.10)
     );
   box-shadow:
-    inset 1px 1px 0 rgba(255, 255, 255, 0.5),
-    inset -1px -1px 0 rgba(255, 255, 255, 0.15),
-    inset 0 0 12px rgba(255, 255, 255, 0.12);
+    inset 0 1px 1px rgba(255, 255, 255, 0.75),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.30),
+    inset 1px 0 1px rgba(255, 255, 255, 0.22),
+    inset -1px 0 1px rgba(255, 255, 255, 0.22),
+    inset 0 0 16px rgba(255, 255, 255, 0.10);
   transition: opacity 220ms ease;
 }
 
