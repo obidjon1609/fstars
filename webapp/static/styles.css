@@ -71,7 +71,7 @@
   --glass-card-blur: 24px;
   --glass-sat: 160%;
   --glass-distortion: 56;
-  --glass-tint: rgba(255, 255, 255, 0.24);
+  --glass-tint: rgba(255, 255, 255, 0.10);
   --glass-radius: 999px;
   --card-pad-base: 16px;
   --pad-scale: 1;
@@ -4281,8 +4281,8 @@ dialog.glass-sheet::backdrop {
 
 /* Real refraction: Chromium only. JS sets html[data-lg="refract"] and a per-surface --lg-filter. */
 html[data-lg="refract"]:not([data-glass-effect="blur"]) .glass-distortion {
-  backdrop-filter: var(--lg-filter, blur(12px)) blur(3px) saturate(1.8) brightness(1.08);
-  -webkit-backdrop-filter: var(--lg-filter, blur(12px)) blur(3px) saturate(1.8) brightness(1.08);
+  backdrop-filter: var(--lg-filter, blur(12px)) blur(calc(var(--glass-blur, 16px) * 0.06)) saturate(1.6) brightness(1.1);
+  -webkit-backdrop-filter: var(--lg-filter, blur(12px)) blur(calc(var(--glass-blur, 16px) * 0.06)) saturate(1.6) brightness(1.1);
 }
 
 .glass-tint {

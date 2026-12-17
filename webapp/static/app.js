@@ -264,10 +264,13 @@
       surface.dataset.lgKey = key;
 
       const radii = this.readRadii(layer, w, h);
-      const strength = Math.min(1.6, Math.max(0.5, (parseFloat(
-        getComputedStyle(document.documentElement).getPropertyValue("--glass-distortion")) || 56) / 56));
-      const bezel = Math.min(h * 0.5, Math.max(10, h * 0.42));   // px of rim that refracts
-      const maxShift = bezel * 1.05 * strength;                   // px the rim pulls from
+      const rootStyle = getComputedStyle(document.documentElement);
+      // --glass-distortion (default 56) scales how hard the rim bends the backdrop.
+      const strength = Math.min(1.6, Math.max(0.5, (parseFloat(rootStyle.getPropertyValue("--glass-distortion")) || 56) / 56));
+      // The whole pill height is lens bezel, so the content bends across the full rim.
+      const bezel = Math.min(h * 0.5, 36);
+      // Never sample further than the element is tall (stays inside the backdrop image).
+      const shift = Math.min(h * 0.5, bezel * 1.05 * strength) * 2;
       const mapUrl = this.renderMap(w, h, radii, bezel);
       if (!mapUrl) return;
 
@@ -277,30 +280,35 @@
         filter = document.createElementNS(NS, "filter");
         filter.setAttribute("id", id);
         filter.setAttribute("color-interpolation-filters", "sRGB");
-        const image = document.createElementNS(NS, "feImage");
-        image.setAttribute("result", "map");
-        image.setAttribute("preserveAspectRatio", "none");
-        const disp = document.createElementNS(NS, "feDisplacementMap");
-        disp.setAttribute("in", "SourceGraphic");
-        disp.setAttribute("in2", "map");
-        disp.setAttribute("xChannelSelector", "R");
-        disp.setAttribute("yChannelSelector", "G");
-        filter.append(image, disp);
+        filter.setAttribute("filterUnits", "userSpaceOnUse");
+        filter.setAttribute("primitiveUnits", "userSpaceOnUse");
+        // Chromatic aberration: R, G and B are refracted with slightly different strength,
+        // isolated per channel, then screen-blended back together (colour fringes on the rim).
+        filter.innerHTML = `
+          <feImage class="lg-map" result="map" preserveAspectRatio="none"/>
+          <feDisplacementMap class="lg-r" in="SourceGraphic" in2="map" xChannelSelector="R" yChannelSelector="G" result="dr"/>
+          <feColorMatrix in="dr" type="matrix" values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0" result="r"/>
+          <feDisplacementMap class="lg-g" in="SourceGraphic" in2="map" xChannelSelector="R" yChannelSelector="G" result="dg"/>
+          <feColorMatrix in="dg" type="matrix" values="0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0" result="g"/>
+          <feDisplacementMap class="lg-b" in="SourceGraphic" in2="map" xChannelSelector="R" yChannelSelector="G" result="db"/>
+          <feColorMatrix in="db" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0" result="b"/>
+          <feBlend in="r" in2="g" mode="screen" result="rg"/>
+          <feBlend in="rg" in2="b" mode="screen"/>`;
         this.defs.appendChild(filter);
       }
       filter.setAttribute("x", "0");
       filter.setAttribute("y", "0");
       filter.setAttribute("width", String(w));
       filter.setAttribute("height", String(h));
-      filter.setAttribute("filterUnits", "userSpaceOnUse");
-      filter.setAttribute("primitiveUnits", "userSpaceOnUse");
-      const image = filter.querySelector("feImage");
+      const image = filter.querySelector(".lg-map");
       image.setAttribute("x", "0");
       image.setAttribute("y", "0");
       image.setAttribute("width", String(w));
       image.setAttribute("height", String(h));
       image.setAttribute("href", mapUrl);
-      filter.querySelector("feDisplacementMap").setAttribute("scale", String(maxShift * 2));
+      filter.querySelector(".lg-r").setAttribute("scale", String(shift));
+      filter.querySelector(".lg-g").setAttribute("scale", String(shift * 0.95));
+      filter.querySelector(".lg-b").setAttribute("scale", String(shift * 0.9));
       surface.style.setProperty("--lg-filter", `url(#${id})`);
     }
 
@@ -362,7 +370,7 @@
         let frame = 0;
         surface.addEventListener("pointerdown", () => surface.classList.add("is-pressed"), { passive: true });
         surface.addEventListener("pointermove", (event) => {
-          if (event.pointerType === "touch" || frame) return;
+          if (event.pointerType === "touch" || frame || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
           frame = requestAnimationFrame(() => {
             frame = 0;
             const box = surface.getBoundingClientRect();
