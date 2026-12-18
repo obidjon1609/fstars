@@ -45,6 +45,15 @@ def _as_rich_list(value: RichTextUnion | list[Any]) -> list[Any]:
     return value if isinstance(value, list) else [value]
 
 
+def _button_rows(
+    buttons: list[RichMessageButton], per_row: int = 2
+) -> list[InputRichBlockButtons]:
+    return [
+        InputRichBlockButtons(align="center", buttons=buttons[i : i + per_row])
+        for i in range(0, len(buttons), per_row)
+    ]
+
+
 def _kv_table(
     pairs: list[tuple[str, str]],
     *,
@@ -576,18 +585,12 @@ def build_cabinet_rich_message(
                 ],
             ],
         ),
-        InputRichBlockButtons(
-            align="center",
-            buttons=[
+        *_button_rows(
+            [
                 RichMessageButton(
                     text=[rich_ce("chart"), " Jonli Vidjet"],
                     callback_data="open_widget:cabinet",
                     style="primary",
-                ),
-                RichMessageButton(
-                    text=[rich_ce("star"), " Stars Kalkulyator"],
-                    callback_data="open_widget:stars_calc",
-                    style="success",
                 ),
                 RichMessageButton(
                     text=[rich_ce("bag"), " Buyurtmalar vidjeti"],
@@ -601,7 +604,7 @@ def build_cabinet_rich_message(
                     text=[rich_ce("gift"), " Promokod"],
                     callback_data="promo:enter",
                 ),
-            ],
+            ]
         ),
         InputRichBlockFooter(
             text=[rich_ce("sparkle"), " Balansingiz barcha xizmatlar uchun avtomatik qo‘llanadi"]
