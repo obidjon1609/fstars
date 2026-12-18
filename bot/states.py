@@ -36,6 +36,7 @@ class AdminState(StatesGroup):
     contest_waiting_text = State()
     contest_waiting_channel = State()
     contest_waiting_prize = State()
+    admin_waiting_id = State()
 
 
 class SupportState(StatesGroup):

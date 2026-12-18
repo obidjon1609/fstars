@@ -23,6 +23,7 @@ from bot.ui.custom_emojis import (
 from bot.ui.telegram_ui import safe_answer, safe_edit_text, safe_send_message
 from config import Config
 from database.repositories import AuditRepository, OrderRepository, UserRepository
+from services.admin_service import AdminService
 from services.log_service import log_order_paid
 from services.order_service import APILARIM_ORDER_TYPES, OrderService
 from services.referral_service import ReferralService
@@ -41,7 +42,7 @@ async def submit_receipt_to_admins(
     order_uid: str,
     order_repo: OrderRepository,
     text_service: TextService,
-    config: Config,
+    admin_service: AdminService,
 ) -> None:
     file_id: str | None = None
     file_unique_id: str | None = None
@@ -104,7 +105,7 @@ async def submit_receipt_to_admins(
 
     admin_messages: dict[str, int] = {}
     kb = moderation_keyboard(order_uid)
-    for admin_id in config.admin_ids:
+    for admin_id in await admin_service.admin_ids():
         try:
             if is_photo:
                 sent = await bot.send_photo(
@@ -246,6 +247,7 @@ async def handle_mod_approve(
     order_service: OrderService,
     referral_service: ReferralService,
     text_service: TextService,
+    admin_service: AdminService,
 ) -> None:
     order_uid = callback.data.split(":", 1)[1]
     admin_id = callback.from_user.id
@@ -359,7 +361,7 @@ async def handle_mod_approve(
         f"{ce('money')} Summa: <b>{amount_uzs:,} so‘m</b>"
     )
     kb = manual_fulfillment_keyboard(order_uid)
-    for aid in config.admin_ids:
+    for aid in await admin_service.admin_ids():
         try:
             await safe_send_message(bot, aid, fulfillment_text, reply_markup=kb)
         except Exception:

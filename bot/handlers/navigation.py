@@ -25,6 +25,7 @@ from bot.ui.rich_views import (
 from bot.ui.telegram_ui import safe_answer
 from config import Config
 from database.repositories import OrderRepository, ProductRepository, UserRepository
+from services.admin_service import AdminService
 from services.apilarim_service import ApilarimService
 from services.channel_service import (
     CHECK_CALLBACK,
@@ -294,6 +295,7 @@ async def handle_cancel(
     config: Config,
     order_repo: OrderRepository,
     text_service: TextService,
+    admin_service: AdminService,
 ) -> None:
     current_state = await state.get_state()
     data = await state.get_data()
@@ -301,7 +303,7 @@ async def handle_cancel(
         current_state
         and current_state.startswith("AdminState:")
         and message.from_user
-        and message.from_user.id in config.admin_ids
+        and await admin_service.is_admin(message.from_user.id)
     )
     order_uid = data.get("order_uid")
     if order_uid and message.from_user:

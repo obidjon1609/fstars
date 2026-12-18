@@ -22,6 +22,7 @@ from bot.ui.telegram_ui import safe_answer
 from config import Config
 from database.db import LEGACY_DEFAULT_BOT_TEXTS
 from database.repositories import OrderRepository, ProductRepository, UserRepository
+from services.admin_service import AdminService
 from services.log_service import log_order_created
 from services.order_service import OrderService
 from services.pricing_service import getStarsPrice, stars_product_count
@@ -297,6 +298,7 @@ async def process_catalog_receipt(
     config: Config,
     order_repo: OrderRepository,
     text_service: TextService,
+    admin_service: AdminService,
 ) -> None:
     data = await state.get_data()
     order_uid = data.get("order_uid")
@@ -304,5 +306,5 @@ async def process_catalog_receipt(
         await state.clear()
         return
     await submit_receipt_to_admins(
-        bot, message, state, order_uid, order_repo, text_service, config
+        bot, message, state, order_uid, order_repo, text_service, admin_service
     )

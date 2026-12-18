@@ -1222,3 +1222,71 @@ def admin_contest_detail_keyboard(contest_id: int, is_active: bool) -> InlineKey
         _admin_back_row()[0]
     )
     return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def admin_admins_keyboard(
+    admins: list[dict[str, Any]], viewer_id: int
+) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = []
+    for admin in admins:
+        uid = int(admin["user_id"])
+        is_super = str(admin.get("role")) == "super"
+        env = bool(admin.get("env"))
+        name = (
+            f"@{admin['username']}"
+            if admin.get("username")
+            else str(admin.get("full_name") or uid)
+        )
+        role_label = "Super admin" if is_super else "Admin"
+        role_text = f"👑 {role_label} · {name}" if is_super else f"🛡 {role_label} · {name}"
+        row: list[InlineKeyboardButton] = [
+            _build_inline_button(
+                text=role_text,
+                callback_data=f"adm_admin:role:{uid}",
+                style="primary" if is_super else None,
+                icon_custom_emoji_id=ce_id("crown" if is_super else "users"),
+            )
+        ]
+        if not env and uid != viewer_id:
+            row.append(
+                _build_inline_button(
+                    text="O‘chirish",
+                    callback_data=f"adm_admin:remove:{uid}",
+                    style="danger",
+                    icon_custom_emoji_id=ce_id("cross"),
+                )
+            )
+        rows.append(row)
+    rows.append(
+        [
+            _build_inline_button(
+                text="➕ Yangi admin qo‘shish",
+                callback_data="adm_admin:add",
+                style="success",
+                icon_custom_emoji_id=ce_id("plus"),
+            )
+        ]
+    )
+    rows.append(_admin_back_row()[0])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def admin_admin_role_keyboard(user_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                _build_inline_button(
+                    text="👑 Super admin",
+                    callback_data=f"adm_admin:role_set:{user_id}:super",
+                    style="primary",
+                    icon_custom_emoji_id=ce_id("crown"),
+                ),
+                _build_inline_button(
+                    text="🛡 Admin",
+                    callback_data=f"adm_admin:role_set:{user_id}:admin",
+                    icon_custom_emoji_id=ce_id("users"),
+                ),
+            ],
+            _admin_back_row()[0],
+        ]
+    )

@@ -290,7 +290,13 @@ class RequiredChannelMiddleware(BaseMiddleware):
             return await handler(event, data)
 
         user = getattr(event, "from_user", None)
-        if user is None or user.id in config.admin_ids:
+        if user is None:
+            return await handler(event, data)
+        admin_service = data.get("admin_service")
+        if admin_service is not None:
+            if await admin_service.is_admin(user.id):
+                return await handler(event, data)
+        elif user.id in config.admin_ids:
             return await handler(event, data)
 
         message = event if isinstance(event, Message) else event.message

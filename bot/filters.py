@@ -4,20 +4,20 @@ from typing import TYPE_CHECKING
 
 from aiogram.filters import BaseFilter
 from aiogram.types import CallbackQuery, Message
-from config import Config
 
 if TYPE_CHECKING:
+    from services.admin_service import AdminService
     from services.text_service import TextService
 
 
 class IsAdminFilter(BaseFilter):
     async def __call__(
-        self, event: Message | CallbackQuery, config: Config
+        self, event: Message | CallbackQuery, admin_service: AdminService
     ) -> bool:
         user = event.from_user
         if user is None:
             return False
-        return user.id in config.admin_ids
+        return await admin_service.is_admin(user.id)
 
 
 class DynamicButtonFilter(BaseFilter):

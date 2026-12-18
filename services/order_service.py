@@ -9,6 +9,7 @@ from aiogram import Bot
 from bot.ui.custom_emojis import EFFECT_CELEBRATION, ce
 from config import Config
 from database.repositories import OrderRepository, UserRepository
+from services.admin_service import AdminService
 from services.apilarim_service import ApilarimService
 from services.gifter_service import GifterService, extract_error_code
 from services.referral_service import ReferralService
@@ -39,6 +40,7 @@ class OrderService:
         gifter_service: GifterService,
         referral_service: ReferralService,
         apilarim_service: ApilarimService | None = None,
+        admin_service: AdminService | None = None,
     ) -> None:
         self.config = config
         self.order_repo = order_repo
@@ -46,8 +48,14 @@ class OrderService:
         self.gifter_service = gifter_service
         self.referral_service = referral_service
         self.apilarim_service = apilarim_service
+        self.admin_service = admin_service
         self.moderation_lock = asyncio.Lock()
         self._background_tasks: set[asyncio.Task[Any]] = set()
+
+    async def _admin_ids(self) -> tuple[int, ...]:
+        if self.admin_service is not None:
+            return tuple(sorted(await self.admin_service.admin_ids()))
+        return self.config.admin_ids
 
     def _spawn_poll_task(
         self, bot: Bot, order: dict[str, Any], external_id: str
@@ -257,7 +265,7 @@ class OrderService:
             f"{ce('card')} NFT manzil: <code>{html.escape(str(nft_address))}</code>\n"
             f"tc havola: <code>{html.escape(str(tc_link))}</code>"
         )
-        for admin_id in self.config.admin_ids:
+        for admin_id in await self._admin_ids():
             try:
                 await bot.send_message(admin_id, text)
             except Exception:
@@ -308,7 +316,7 @@ class OrderService:
             f"{ce('cross')} Xato kodi: <code>{html.escape(error_code)}</code>\n"
             f"{ce('money')} Summa foydalanuvchi balansiga qaytarildi."
         )
-        for admin_id in self.config.admin_ids:
+        for admin_id in await self._admin_ids():
             try:
                 await bot.send_message(admin_id, text)
             except Exception:
@@ -442,7 +450,7 @@ class OrderService:
             f"{ce('cross')} Xato kodi: <code>{html.escape(error_code)}</code>\n"
             f"{ce('money')} Summa foydalanuvchi balansiga qaytarildi."
         )
-        for admin_id in self.config.admin_ids:
+        for admin_id in await self._admin_ids():
             try:
                 await bot.send_message(admin_id, text)
             except Exception:

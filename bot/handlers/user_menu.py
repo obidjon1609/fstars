@@ -18,6 +18,7 @@ from bot.ui.rich_views import (
 from bot.ui.telegram_ui import safe_answer, safe_edit_reply_markup, safe_send_message
 from config import Config
 from database.repositories import OrderRepository, UserRepository
+from services.admin_service import AdminService
 from services.log_service import log_order_paid
 from services.order_service import APILARIM_ORDER_TYPES, OrderService
 from services.text_service import TextService
@@ -298,6 +299,7 @@ async def handle_pay_balance_cb(
     user_repo: UserRepository,
     order_service: OrderService,
     text_service: TextService,
+    admin_service: AdminService,
 ) -> None:
     order_uid = callback.data.split(":", 1)[1]
     order = await order_repo.get_by_uid(order_uid)
@@ -403,7 +405,7 @@ async def handle_pay_balance_cb(
         f"{ce('money')} Summa: <b>{amount_uzs:,} so‘m</b>"
     )
     kb = manual_fulfillment_keyboard(order_uid)
-    for aid in config.admin_ids:
+    for aid in await admin_service.admin_ids():
         try:
             await safe_send_message(bot, aid, fulfillment_text, reply_markup=kb)
         except Exception:

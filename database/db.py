@@ -402,6 +402,13 @@ class DatabaseManager:
                 PRIMARY KEY (code, user_id)
             );
 
+            CREATE TABLE IF NOT EXISTS admins (
+                user_id INTEGER PRIMARY KEY,
+                role TEXT NOT NULL DEFAULT 'admin',
+                added_by INTEGER NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+
             """
         )
         cursor = await conn.execute("PRAGMA table_info(users)")

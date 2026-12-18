@@ -40,6 +40,7 @@ from database import (
     ProductRepository,
     UserRepository,
 )
+from services.admin_service import AdminService
 from services.apilarim_service import ApilarimService
 from services.gifter_service import GifterService
 from services.log_service import log_order_created, log_order_paid
@@ -95,6 +96,7 @@ APP_ORDER_SERVICE = web.AppKey("order_service", OrderService)
 APP_REFERRAL_SERVICE = web.AppKey("referral_service", ReferralService)
 APP_TON_SERVICE = web.AppKey("ton_service", TonService)
 APP_APILARIM_SERVICE = web.AppKey("apilarim_service", ApilarimService)
+APP_ADMIN_SERVICE = web.AppKey("admin_service", AdminService)
 APP_STARTED_AT = web.AppKey("started_at", float)
 APP_BOT_STATE = web.AppKey("bot_state", dict)
 APP_WRITE_LIMITER = web.AppKey("write_limiter", RateLimiter)
@@ -140,6 +142,13 @@ def _admin_ids(config: Config) -> tuple[int, ...]:
     if config.admin_ids:
         return config.admin_ids
     return (config.primary_admin_id,) if config.primary_admin_id else ()
+
+
+async def _admin_id_set(app: web.Application) -> set[int]:
+    service = app.get(APP_ADMIN_SERVICE)
+    if service is not None:
+        return await service.admin_ids()
+    return set(_admin_ids(app[APP_CONFIG]))
 
 
 async def _get_bot_username(app: web.Application) -> str:
@@ -304,7 +313,7 @@ async def _fulfill_paid_order(
     await asyncio.gather(
         *(
             safe_send_message(bot, aid, fulfillment_text, reply_markup=kb)
-            for aid in _admin_ids(config)
+            for aid in await _admin_id_set(app)
         ),
         return_exceptions=True,
     )
@@ -400,7 +409,7 @@ async def handle_bootstrap(request: web.Request) -> web.Response:
                 "full_name": user.get("full_name") or auth_user.full_name,
                 "photo_url": auth_user.photo_url,
                 "is_premium": auth_user.is_premium,
-                "is_admin": auth_user.user_id in _admin_ids(config),
+                "is_admin": auth_user.user_id in await _admin_id_set(request.app),
                 "balance": round(float(user.get("balance") or 0)),
                 "total_spent": round(float(user.get("total_spent") or 0)),
                 "referrals_count": int(user.get("referrals_count") or 0),
@@ -926,7 +935,7 @@ async def handle_upload_receipt(request: web.Request) -> web.Response:
         f"{ce('money')} Summa: <b>{int(order['amount_uzs']):,} so‘m</b>"
     )
 
-    admins = _admin_ids(config)
+    admins = await _admin_id_set(request.app)
     admin_messages: dict[str, int] = {}
     kb = moderation_keyboard(order_uid)
     tg_file_id: str | None = None
@@ -1021,10 +1030,9 @@ async def handle_leaderboard(request: web.Request) -> web.Response:
 # ---------- Admin Panel API ----------
 
 
-def _require_admin(request: web.Request) -> TelegramAuthUser:
+async def _require_admin(request: web.Request) -> TelegramAuthUser:
     auth_user = _authenticate(request)
-    config: Config = request.app[APP_CONFIG]
-    if auth_user.user_id not in _admin_ids(config):
+    if auth_user.user_id not in await _admin_id_set(request.app):
         raise ApiError("forbidden", "Bu bo‘lim faqat administratorlar uchun.", status=403)
     return auth_user
 
@@ -1051,7 +1059,7 @@ def _serialize_admin_order(order: dict[str, Any]) -> dict[str, Any]:
 
 
 async def handle_admin_overview(request: web.Request) -> web.Response:
-    _require_admin(request)
+    await _require_admin(request)
     order_repo: OrderRepository = request.app[APP_ORDER_REPO]
     user_repo: UserRepository = request.app[APP_USER_REPO]
     product_repo: ProductRepository = request.app[APP_PRODUCT_REPO]
@@ -1081,7 +1089,7 @@ async def handle_admin_overview(request: web.Request) -> web.Response:
 
 
 async def handle_admin_orders(request: web.Request) -> web.Response:
-    _require_admin(request)
+    await _require_admin(request)
     order_repo: OrderRepository = request.app[APP_ORDER_REPO]
 
     status = (request.query.get("status") or "").strip()
@@ -1102,7 +1110,7 @@ async def handle_admin_orders(request: web.Request) -> web.Response:
 
 
 async def handle_admin_order_action(request: web.Request) -> web.Response:
-    admin_user = _require_admin(request)
+    admin_user = await _require_admin(request)
     admin_id = admin_user.user_id
     order_uid = request.match_info["order_uid"]
     action = request.match_info["action"]
@@ -1214,7 +1222,7 @@ async def handle_admin_order_action(request: web.Request) -> web.Response:
                 f"{ce('money')} Summa: <b>{amount_uzs:,} so‘m</b>"
             )
             kb = manual_fulfillment_keyboard(order_uid)
-            for aid in _admin_ids(config):
+            for aid in await _admin_id_set(request.app):
                 try:
                     await safe_send_message(bot, aid, fulfillment_text, reply_markup=kb)
                 except Exception:
@@ -1274,7 +1282,7 @@ async def handle_admin_order_action(request: web.Request) -> web.Response:
 
 
 async def handle_admin_users(request: web.Request) -> web.Response:
-    _require_admin(request)
+    await _require_admin(request)
     user_repo: UserRepository = request.app[APP_USER_REPO]
     query = (request.query.get("q") or "").strip()[:64]
     users = await user_repo.search(query, limit=50)
@@ -1298,7 +1306,7 @@ async def handle_admin_users(request: web.Request) -> web.Response:
 
 
 async def handle_admin_products(request: web.Request) -> web.Response:
-    _require_admin(request)
+    await _require_admin(request)
     product_repo: ProductRepository = request.app[APP_PRODUCT_REPO]
     products = await product_repo.get_all()
     return web.json_response(
@@ -1320,7 +1328,7 @@ async def handle_admin_products(request: web.Request) -> web.Response:
 
 
 async def handle_admin_product_create(request: web.Request) -> web.Response:
-    admin_user = _require_admin(request)
+    admin_user = await _require_admin(request)
     body = await _read_json_body(request)
     category = str(body.get("category") or "").strip()
     if category not in CATALOG_CATEGORIES:
@@ -1353,7 +1361,7 @@ async def handle_admin_product_create(request: web.Request) -> web.Response:
 
 
 async def handle_admin_product_toggle(request: web.Request) -> web.Response:
-    admin_user = _require_admin(request)
+    admin_user = await _require_admin(request)
     product_id = parse_positive_int(request.match_info["product_id"], "Mahsulot ID")
     product_repo: ProductRepository = request.app[APP_PRODUCT_REPO]
     audit_repo: AuditRepository = request.app[APP_AUDIT_REPO]
@@ -1382,7 +1390,7 @@ async def handle_admin_product_toggle(request: web.Request) -> web.Response:
 
 
 async def handle_admin_product_price(request: web.Request) -> web.Response:
-    admin_user = _require_admin(request)
+    admin_user = await _require_admin(request)
     product_id = parse_positive_int(request.match_info["product_id"], "Mahsulot ID")
     body = await _read_json_body(request)
     price_uzs = parse_positive_int(
@@ -1475,7 +1483,7 @@ def _validate_admin_setting(key: str, raw_value: Any) -> str:
 
 
 async def handle_admin_settings_get(request: web.Request) -> web.Response:
-    _require_admin(request)
+    await _require_admin(request)
     text_service: TextService = request.app[APP_TEXT_SERVICE]
     allowed = (
         set(ADMIN_SETTING_INT_RANGES)
@@ -1495,7 +1503,7 @@ async def handle_admin_settings_get(request: web.Request) -> web.Response:
 
 
 async def handle_admin_settings_set(request: web.Request) -> web.Response:
-    admin_user = _require_admin(request)
+    admin_user = await _require_admin(request)
     body = await _read_json_body(request)
     values = body.get("values")
     if not isinstance(values, dict) or not values:
@@ -1876,15 +1884,14 @@ def _merge_bot_service_toggles(
     return merged
 
 
-def _resolve_v2_customer_id(
+async def _resolve_v2_customer_id(
     request: web.Request, auth_user: TelegramAuthUser, raw_customer_id: Any = None
 ) -> str:
     default_id = f"tg_{auth_user.user_id}"
     candidate = str(raw_customer_id or "").strip()
     if not candidate:
         return default_id
-    config: Config = request.app[APP_CONFIG]
-    if auth_user.user_id in _admin_ids(config) or auth_user.is_dev_fallback:
+    if auth_user.user_id in await _admin_id_set(request.app) or auth_user.is_dev_fallback:
         return candidate[:64]
     return default_id
 
@@ -1940,7 +1947,7 @@ async def handle_v2_bootstrap(request: web.Request) -> web.Response:
                 "full_name": user.get("full_name") or auth_user.full_name,
                 "photo_url": auth_user.photo_url,
                 "is_premium": bool(auth_user.is_premium),
-                "is_admin": auth_user.user_id in _admin_ids(config),
+                "is_admin": auth_user.user_id in await _admin_id_set(request.app),
                 "customer_id": f"tg_{auth_user.user_id}",
                 "local_balance": round(float(user.get("balance") or 0)),
             },
@@ -1959,7 +1966,7 @@ async def handle_v2_bot_status(request: web.Request) -> web.Response:
 
 
 async def handle_v2_bot_sync(request: web.Request) -> web.Response:
-    _require_admin(request)
+    await _require_admin(request)
     config: Config = request.app[APP_CONFIG]
     bot: Bot = request.app[APP_BOT]
     app_url = ""
@@ -2330,10 +2337,10 @@ async def handle_v2_rent_extend(request: web.Request) -> web.Response:
 async def _fetch_user_rentals(
     apilarim: ApilarimService,
     auth_user: TelegramAuthUser,
-    config: Config,
+    is_admin: bool,
     customer_id: str,
 ) -> dict[str, Any]:
-    is_admin = auth_user.user_id in _admin_ids(config) or auth_user.is_dev_fallback
+    is_admin = is_admin or auth_user.is_dev_fallback
     if not is_admin:
         return await apilarim.get_my_rentals(customer_id)
 
@@ -2370,12 +2377,17 @@ async def _fetch_user_rentals(
 async def handle_v2_rent_my(request: web.Request) -> web.Response:
     auth_user = _authenticate(request)
     _require_apilarim_service(request, "rent")
-    customer_id = _resolve_v2_customer_id(
+    customer_id = await _resolve_v2_customer_id(
         request, auth_user, request.query.get("customer_id")
     )
     text_service: TextService = request.app[APP_TEXT_SERVICE]
     config: Config = request.app[APP_CONFIG]
-    data = await _fetch_user_rentals(_apilarim(request), auth_user, config, customer_id)
+    data = await _fetch_user_rentals(
+        _apilarim(request),
+        auth_user,
+        auth_user.user_id in await _admin_id_set(request.app),
+        customer_id,
+    )
     return _send_upstream_result(
         _without_ton_gas_fields(_marked_nft_upstream(data, text_service))
     )
@@ -2385,7 +2397,7 @@ async def handle_v2_rent_tg_connect(request: web.Request) -> web.Response:
     auth_user = _authenticate(request)
     _require_apilarim_service(request, "rent")
     body = await _read_optional_json_body(request)
-    customer_id = _resolve_v2_customer_id(
+    customer_id = await _resolve_v2_customer_id(
         request, auth_user, body.get("customer_id")
     )
     resp = await _apilarim(request).tg_connect(customer_id)
@@ -2399,7 +2411,7 @@ async def handle_v2_rent_tg_connect(request: web.Request) -> web.Response:
 async def handle_v2_rent_tg_status(request: web.Request) -> web.Response:
     auth_user = _authenticate(request)
     _require_apilarim_service(request, "rent")
-    customer_id = _resolve_v2_customer_id(
+    customer_id = await _resolve_v2_customer_id(
         request, auth_user, request.query.get("customer_id")
     )
     user_repo: UserRepository = request.app[APP_USER_REPO]
@@ -2470,7 +2482,7 @@ async def handle_v2_rent_tg_display(request: web.Request) -> web.Response:
     nft_address = str(body.get("nft_address") or "").strip()
     if not nft_address:
         raise ApiError("VALIDATION_ERROR", "nft_address kerak.")
-    customer_id = _resolve_v2_customer_id(
+    customer_id = await _resolve_v2_customer_id(
         request, auth_user, body.get("customer_id")
     )
     user_repo: UserRepository = request.app[APP_USER_REPO]
@@ -2535,10 +2547,11 @@ async def _notify_admins_rent_display(
         f"{ce('card')} NFT manzil: <code>{html.escape(nft_address)}</code>\n"
         f"tc havola: <code>{html.escape(account_link)}</code>"
     )
-    if not _admin_ids(config):
+    admins = await _admin_id_set(request.app)
+    if not admins:
         return
     await asyncio.gather(
-        *(safe_send_message(bot, aid, text) for aid in _admin_ids(config)),
+        *(safe_send_message(bot, aid, text) for aid in admins),
         return_exceptions=True,
     )
 
@@ -2547,7 +2560,7 @@ async def handle_v2_rent_tg_disconnect(request: web.Request) -> web.Response:
     auth_user = _authenticate(request)
     _require_apilarim_service(request, "rent")
     body = await _read_optional_json_body(request)
-    customer_id = _resolve_v2_customer_id(
+    customer_id = await _resolve_v2_customer_id(
         request, auth_user, body.get("customer_id")
     )
     return _send_upstream_result(await _apilarim(request).tg_disconnect(customer_id))
@@ -2715,12 +2728,14 @@ async def handle_v2_nft_buy(request: web.Request) -> web.Response:
 async def handle_v2_nft_my(request: web.Request) -> web.Response:
     auth_user = _authenticate(request)
     _require_apilarim_service(request, "nft")
-    customer_id = _resolve_v2_customer_id(
+    customer_id = await _resolve_v2_customer_id(
         request, auth_user, request.query.get("customer_id")
     )
-    config: Config = request.app[APP_CONFIG]
     apilarim = _apilarim(request)
-    is_admin = auth_user.user_id in _admin_ids(config) or auth_user.is_dev_fallback
+    is_admin = (
+        auth_user.user_id in await _admin_id_set(request.app)
+        or auth_user.is_dev_fallback
+    )
     if is_admin:
         cust_resp, all_resp = await asyncio.gather(
             apilarim.get_my_nfts(customer_id), apilarim.get_my_nfts("")
@@ -2754,10 +2769,13 @@ async def handle_v2_orders(request: web.Request) -> web.Response:
     config: Config = request.app[APP_CONFIG]
     apilarim = _apilarim(request)
     customer_id = f"tg_{auth_user.user_id}"
-    is_admin = auth_user.user_id in _admin_ids(config) or auth_user.is_dev_fallback
+    is_admin = (
+        auth_user.user_id in await _admin_id_set(request.app)
+        or auth_user.is_dev_fallback
+    )
     orders_resp, rent_my_resp, nft_my_resp, local_orders = await asyncio.gather(
         apilarim.get_orders(limit),
-        _fetch_user_rentals(apilarim, auth_user, config, customer_id),
+        _fetch_user_rentals(apilarim, auth_user, is_admin, customer_id),
         apilarim.get_my_nfts("" if is_admin else customer_id),
         order_repo.get_user_orders(auth_user.user_id, limit=20),
     )
@@ -2814,6 +2832,7 @@ def create_app(
     referral_service: ReferralService,
     ton_service: TonService,
     apilarim_service: ApilarimService | None = None,
+    admin_service: AdminService | None = None,
 ) -> web.Application:
     app = web.Application(
         middlewares=[api_middleware],
@@ -2832,6 +2851,7 @@ def create_app(
     app[APP_REFERRAL_SERVICE] = referral_service
     app[APP_TON_SERVICE] = ton_service
     app[APP_APILARIM_SERVICE] = apilarim_service or ApilarimService()
+    app[APP_ADMIN_SERVICE] = admin_service
     app[APP_STARTED_AT] = time.monotonic()
     app[APP_BOT_STATE] = {"username": None}
     app[APP_WRITE_LIMITER] = RateLimiter(max_requests=30, window_seconds=60)

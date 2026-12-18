@@ -22,6 +22,7 @@ from database.repositories import (
     OrderRepository,
     UserRepository,
 )
+from services.admin_service import AdminService
 from services.log_service import log_order_created
 from services.order_service import OrderService
 from services.pricing_service import PricingService, getStarsPrice
@@ -137,6 +138,7 @@ async def handle_widget_query(
     text_service: TextService,
     pricing_service: PricingService,
     audit_repo: AuditRepository,
+    admin_service: AdminService,
 ) -> None:
     data = query.data.strip()
     user_id = query.from_user.id
@@ -271,7 +273,7 @@ async def handle_widget_query(
         return
 
     if data in {"adm_refresh", "adm_toggle_auto"}:
-        if user_id not in config.admin_ids:
+        if not await admin_service.is_admin(user_id):
             await query.answer(json.dumps({"error": "forbidden"}))
             return
         if data == "adm_toggle_auto":

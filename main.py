@@ -13,6 +13,7 @@ from bot.handlers import get_main_router
 from bot.ui.custom_emojis import ce
 from config import Config, load_config
 from database import (
+    AdminRepository,
     AuditRepository,
     ContestRepository,
     DatabaseManager,
@@ -25,6 +26,7 @@ from database import (
     UserRepository,
 )
 from services import (
+    AdminService,
     ApilarimService,
     GifterService,
     OrderService,
@@ -107,10 +109,14 @@ async def main() -> None:
     contest_repo = ContestRepository(db)
     promotion_repo = PromotionRepository(db)
     support_ticket_repo = SupportTicketRepository(db)
+    admin_repo = AdminRepository(db)
 
     text_service = TextService(text_repo, settings_repo)
     await text_service.refresh()
     await sync_star_prices(text_service, product_repo)
+
+    admin_service = AdminService(admin_repo, config)
+    await admin_service.bootstrap()
 
     gifter_service = GifterService(
         base_url=config.gifter_api_url,
@@ -132,6 +138,7 @@ async def main() -> None:
         gifter_service=gifter_service,
         referral_service=referral_service,
         apilarim_service=apilarim_service,
+        admin_service=admin_service,
     )
     pricing_service = PricingService(gifter_service, text_service, product_repo)
     ton_service = TonService(
@@ -170,6 +177,7 @@ async def main() -> None:
             referral_service=referral_service,
             ton_service=ton_service,
             apilarim_service=apilarim_service,
+            admin_service=admin_service,
         ),
         config,
     )
@@ -212,6 +220,7 @@ async def main() -> None:
             "referral_service": referral_service,
             "order_service": order_service,
             "pricing_service": pricing_service,
+            "admin_service": admin_service,
         }
     )
 

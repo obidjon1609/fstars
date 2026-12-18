@@ -30,6 +30,7 @@ from bot.ui.rich_views import (
 from bot.ui.telegram_ui import safe_answer, safe_edit_text, safe_send_message
 from config import Config
 from database.repositories import OrderRepository, UserRepository
+from services.admin_service import AdminService
 from services.apilarim_service import ApilarimService
 from services.log_service import log_order_created
 from services.order_service import OrderService
@@ -506,6 +507,7 @@ async def process_tc_link(
     config: Config,
     apilarim_service: ApilarimService,
     user_repo: UserRepository,
+    admin_service: AdminService,
 ) -> None:
     link = message.text.strip()
     if not is_valid_tc_link(link):
@@ -527,7 +529,7 @@ async def process_tc_link(
             nft_address=pending_nft, customer_id=f"tg_{message.from_user.id}"
         )
         await _notify_admins_profile_display(
-            bot, config, message.from_user, pending_nft, link
+            bot, admin_service, message.from_user, pending_nft, link
         )
         if isinstance(resp, dict) and resp.get("ok"):
             notice = "So‘rov yuborildi. NFT profilingizga chiqarilmoqda!"
@@ -622,7 +624,7 @@ async def apirm_my_rentals_cb(
 
 async def _notify_admins_profile_display(
     bot: Bot,
-    config: Config,
+    admin_service: AdminService,
     user: Any,
     nft_address: str,
     tc_link: str,
@@ -637,7 +639,7 @@ async def _notify_admins_profile_display(
         f"{ce('card')} NFT manzil: <code>{html.escape(nft_address)}</code>\n"
         f"tc havola: <code>{html.escape(tc_link)}</code>"
     )
-    for admin_id in getattr(config, "admin_ids", []) or []:
+    for admin_id in await admin_service.admin_ids():
         try:
             await safe_send_message(bot, admin_id, text)
         except Exception:
@@ -652,6 +654,7 @@ async def apirm_display_cb(
     config: Config,
     apilarim_service: ApilarimService,
     user_repo: UserRepository,
+    admin_service: AdminService,
 ) -> None:
     _, raw_idx = callback.data.split(":", 1)
     data = await state.get_data()
@@ -687,7 +690,7 @@ async def apirm_display_cb(
         nft_address=nft_address, customer_id=f"tg_{callback.from_user.id}"
     )
     await _notify_admins_profile_display(
-        bot, config, callback.from_user, nft_address, tc_link
+        bot, admin_service, callback.from_user, nft_address, tc_link
     )
     if isinstance(resp, dict) and resp.get("ok"):
         await callback.answer(
@@ -1230,6 +1233,7 @@ async def process_apilarim_receipt(
     config: Config,
     order_repo: OrderRepository,
     text_service: TextService,
+    admin_service: AdminService,
 ) -> None:
     data = await state.get_data()
     order_uid = data.get("order_uid")
@@ -1237,5 +1241,5 @@ async def process_apilarim_receipt(
         await state.clear()
         return
     await submit_receipt_to_admins(
-        bot, message, state, str(order_uid), order_repo, text_service, config
+        bot, message, state, str(order_uid), order_repo, text_service, admin_service
     )

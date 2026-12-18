@@ -18,6 +18,7 @@ from bot.ui.rich_views import (
 from bot.ui.telegram_ui import safe_answer, safe_edit_text, safe_send_message
 from config import Config
 from database.repositories import OrderRepository, UserRepository
+from services.admin_service import AdminService
 from services.log_service import log_order_paid
 from services.order_service import APILARIM_ORDER_TYPES, OrderService
 from services.pricing_service import getStarsPrice
@@ -55,6 +56,7 @@ async def _fulfill_paid_order(
     method_label: str,
     target_chat_id: int,
     text_service: TextService,
+    admin_service: AdminService,
 ) -> None:
     order_uid = str(order["order_uid"])
     order_type = str(order["order_type"])
@@ -166,7 +168,7 @@ async def _fulfill_paid_order(
         f"{ce('money')} Summa: <b>{amount_uzs:,} so‘m</b>"
     )
     kb = manual_fulfillment_keyboard(order_uid)
-    for aid in config.admin_ids:
+    for aid in await admin_service.admin_ids():
         try:
             await safe_send_message(bot, aid, fulfillment_text, reply_markup=kb)
         except Exception:
@@ -232,6 +234,7 @@ async def handle_successful_stars_payment(
     order_service: OrderService,
     referral_service: ReferralService,
     text_service: TextService,
+    admin_service: AdminService,
 ) -> None:
     payment = message.successful_payment
     if not payment or not payment.invoice_payload.startswith("order:"):
@@ -261,6 +264,7 @@ async def handle_successful_stars_payment(
         "Telegram Stars",
         message.chat.id,
         text_service,
+        admin_service,
     )
 
 
@@ -332,6 +336,7 @@ async def handle_verify_ton_cb(
     referral_service: ReferralService,
     text_service: TextService,
     ton_service: TonService,
+    admin_service: AdminService,
 ) -> None:
     order_uid = callback.data.split(":", 1)[1]
     order = await order_repo.get_by_uid(order_uid)
@@ -395,6 +400,7 @@ async def handle_verify_ton_cb(
         "TON (Gram)",
         callback.from_user.id,
         text_service,
+        admin_service,
     )
 
 

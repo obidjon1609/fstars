@@ -18,8 +18,8 @@ from bot.ui.rich_views import (
     send_rich_or_fallback,
 )
 from bot.ui.telegram_ui import safe_answer
-from config import Config
 from database.repositories import SupportTicketRepository
+from services.admin_service import AdminService
 from services.text_service import TextService
 
 
@@ -77,7 +77,7 @@ async def submit_support_ticket(
     message: Message,
     bot: Bot,
     state: FSMContext,
-    config: Config,
+    admin_service: AdminService,
     support_ticket_repo: SupportTicketRepository,
     text_service: TextService,
 ) -> None:
@@ -107,7 +107,7 @@ async def submit_support_ticket(
         f"{html.escape(body)}"
     )
     notified_admins = 0
-    for admin_id in config.admin_ids:
+    for admin_id in await admin_service.admin_ids():
         try:
             await bot_send_rich_or_fallback(
                 bot,

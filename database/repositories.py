@@ -849,3 +849,61 @@ class PromotionRepository:
         )
         await conn.commit()
         return cursor.rowcount > 0
+
+
+class AdminRepository:
+    def __init__(self, db: DatabaseManager) -> None:
+        self.db = db
+
+    async def get(self, user_id: int) -> dict[str, Any] | None:
+        conn = self.db.get_connection()
+        cursor = await conn.execute(
+            "SELECT * FROM admins WHERE user_id = ?", (user_id,)
+        )
+        row = await cursor.fetchone()
+        return dict(row) if row else None
+
+    async def list_all(self) -> list[dict[str, Any]]:
+        conn = self.db.get_connection()
+        cursor = await conn.execute(
+            """
+            SELECT a.user_id, a.role, a.added_by, a.created_at,
+                   u.username, u.full_name
+            FROM admins a
+            LEFT JOIN users u ON u.user_id = a.user_id
+            ORDER BY a.created_at ASC
+            """
+        )
+        return [dict(row) for row in await cursor.fetchall()]
+
+    async def upsert(
+        self, user_id: int, role: str, added_by: int | None = None
+    ) -> None:
+        async with self.db.transaction() as conn:
+            await conn.execute(
+                """
+                INSERT INTO admins (user_id, role, added_by)
+                VALUES (?, ?, ?)
+                ON CONFLICT(user_id) DO UPDATE SET
+                    role = excluded.role,
+                    added_by = excluded.added_by
+                """,
+                (user_id, role, added_by),
+            )
+            await conn.commit()
+
+    async def set_role(self, user_id: int, role: str) -> bool:
+        conn = self.db.get_connection()
+        cursor = await conn.execute(
+            "UPDATE admins SET role = ? WHERE user_id = ?", (role, user_id)
+        )
+        await conn.commit()
+        return cursor.rowcount > 0
+
+    async def delete(self, user_id: int) -> bool:
+        conn = self.db.get_connection()
+        cursor = await conn.execute(
+            "DELETE FROM admins WHERE user_id = ?", (user_id,)
+        )
+        await conn.commit()
+        return cursor.rowcount > 0
