@@ -34,7 +34,7 @@ class AdminMenuTests(unittest.TestCase):
     def test_root_and_submenus_have_expected_back_navigation(self) -> None:
         root = admin_hub_keyboard()
         root_buttons = _buttons(root)
-        self.assertEqual(len(root_buttons), 9)
+        self.assertEqual(len(root_buttons), 10)
         self.assertFalse(any(button.text == "⬅️ Qaytish" for button in root_buttons))
         self.assertTrue(all(button.icon_custom_emoji_id for button in root_buttons))
 
