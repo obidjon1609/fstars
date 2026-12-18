@@ -162,6 +162,18 @@ async def main() -> None:
             BotCommand(command="loyalty", description="Sodiqlik darajasi"),
         ]
     )
+    if await user_repo.count_users() == 0:
+        fresh_notice = (
+            f"{ce('warning')} <b>Diqqat: baza bo‘sh ko‘rinadi.</b>\n\n"
+            "So‘nggi yangilanishdan keyin eski ma‘lumotlar tiklanmagan bo‘lishi mumkin.\n"
+            "Tiklash uchun menga oxirgi <code>bot_daily_backup.db</code> faylini yuboring — "
+            "baza avtomatik tiklanadi."
+        )
+        for admin_id in await admin_service.admin_ids():
+            try:
+                await bot.send_message(admin_id, fresh_notice)
+            except Exception:
+                pass
     web_runner = await start_server(
         create_app(
             config=config,

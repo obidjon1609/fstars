@@ -284,6 +284,51 @@ class DatabaseManager:
             await backup_conn.close()
         return dest_path
 
+    async def restore_from_backup(self, backup_path: str) -> dict[str, int]:
+        """Replace all table data with the contents of a backup SQLite file."""
+        backup = await aiosqlite.connect(
+            f"file:{backup_path}?mode=ro", uri=True
+        )
+        try:
+            cursor = await backup.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table' "
+                "AND name NOT LIKE 'sqlite_stat%'"
+            )
+            tables = [str(row[0]) for row in await cursor.fetchall()]
+            schemas: dict[str, list[str]] = {}
+            for table in tables:
+                info = await backup.execute(f'PRAGMA table_info("{table}")')
+                schemas[table] = [str(row[1]) for row in await info.fetchall()]
+        finally:
+            await backup.close()
+
+        escaped = backup_path.replace("'", "''")
+        restored: dict[str, int] = {}
+        try:
+            async with self.transaction() as conn:
+                await conn.execute(f"ATTACH DATABASE '{escaped}' AS backup")
+                for table, backup_cols in schemas.items():
+                    info = await conn.execute(f'PRAGMA table_info("{table}")')
+                    main_cols = [str(row[1]) for row in await info.fetchall()]
+                    common = [c for c in main_cols if c in set(backup_cols)]
+                    if not common:
+                        continue
+                    cols = ", ".join(f'"{c}"' for c in common)
+                    await conn.execute(f'DELETE FROM "{table}"')
+                    cursor = await conn.execute(
+                        f'INSERT INTO "{table}" ({cols}) '
+                        f'SELECT {cols} FROM backup."{table}"'
+                    )
+                    restored[table] = cursor.rowcount
+                await conn.commit()
+        finally:
+            if self.tx_conn is not None:
+                try:
+                    await self.tx_conn.execute("DETACH DATABASE backup")
+                except Exception:
+                    pass
+        return restored
+
     async def _create_tables(self) -> None:
         conn = self.get_connection()
         await conn.executescript(
