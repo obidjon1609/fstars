@@ -1,8 +1,10 @@
 import asyncio
+import gzip
 import hashlib
 import html
 import math
 import logging
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 import re
 from sqlite3 import IntegrityError
@@ -346,13 +348,120 @@ def _serialize_order(order: dict[str, Any], text_service: TextService) -> dict[s
     }
 
 
+_STATIC_CACHE: dict[str, dict[str, Any]] = {}
+
+_STATIC_CONTENT_TYPES = {
+    ".html": "text/html",
+    ".css": "text/css",
+    ".js": "text/javascript",
+    ".mjs": "text/javascript",
+    ".json": "application/json",
+    ".map": "application/json",
+    ".txt": "text/plain",
+    ".xml": "application/xml",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".svg": "image/svg+xml",
+    ".webp": "image/webp",
+    ".ico": "image/x-icon",
+    ".woff": "font/woff",
+    ".woff2": "font/woff2",
+    ".ttf": "font/ttf",
+    ".mp4": "video/mp4",
+    ".webm": "video/webm",
+}
+
+
+def _static_entry(path: Path) -> dict[str, Any]:
+    key = str(path)
+    stat = path.stat()
+    entry = _STATIC_CACHE.get(key)
+    if (
+        entry is None
+        or entry["mtime_ns"] != stat.st_mtime_ns
+        or entry["size"] != stat.st_size
+    ):
+        raw = path.read_bytes()
+        entry = {
+            "mtime_ns": stat.st_mtime_ns,
+            "mtime": stat.st_mtime,
+            "size": stat.st_size,
+            "raw": raw,
+            "gz": gzip.compress(raw, compresslevel=6),
+        }
+        _STATIC_CACHE[key] = entry
+    return entry
+
+
+def _cached_file_response(
+    request: web.Request, path: Path, *, cache_control: str
+) -> web.StreamResponse:
+    entry = _static_entry(path)
+    etag = f'"{entry["mtime_ns"]:x}-{entry["size"]:x}"'
+    headers = {
+        "ETag": etag,
+        "Cache-Control": cache_control,
+        "Last-Modified": time.strftime(
+            "%a, %d %b %Y %H:%M:%S GMT", time.gmtime(entry["mtime"])
+        ),
+        "Vary": "Accept-Encoding",
+    }
+    if_none_match = request.headers.get("If-None-Match", "")
+    etags = {tag.strip() for tag in if_none_match.split(",")}
+    if etag in etags or "*" in etags:
+        return web.Response(status=304, headers=headers)
+
+    if_modified_since = request.headers.get("If-Modified-Since", "")
+    if if_modified_since:
+        try:
+            since = parsedate_to_datetime(if_modified_since).timestamp()
+            if int(entry["mtime"]) <= since:
+                return web.Response(status=304, headers=headers)
+        except (TypeError, ValueError):
+            pass
+
+    use_gzip = "gzip" in request.headers.get("Accept-Encoding", "")
+    if use_gzip and len(entry["gz"]) < len(entry["raw"]):
+        body = entry["gz"]
+        headers["Content-Encoding"] = "gzip"
+    else:
+        body = entry["raw"]
+
+    content_type = _STATIC_CONTENT_TYPES.get(path.suffix.lower())
+    kwargs: dict[str, Any] = {"body": body, "headers": headers}
+    if content_type:
+        kwargs["content_type"] = content_type
+        if content_type.startswith("text/") or content_type in {
+            "application/json",
+            "application/xml",
+            "image/svg+xml",
+        }:
+            kwargs["charset"] = "utf-8"
+    return web.Response(**kwargs)
+
+
+async def handle_static_asset(request: web.Request) -> web.StreamResponse:
+    rel = request.match_info["filename"]
+    base = STATIC_DIR.resolve()
+    path = (base / rel).resolve()
+    if (path != base and base not in path.parents) or not path.is_file():
+        raise web.HTTPNotFound()
+    cache_control = (
+        "public, max-age=31536000, immutable"
+        if "v" in request.query
+        else "public, max-age=3600"
+    )
+    return _cached_file_response(request, path, cache_control=cache_control)
+
+
 async def handle_index(request: web.Request) -> web.StreamResponse:
     index_path = STATIC_DIR / "index.html"
     if not index_path.exists():
         raise web.HTTPNotFound(text="WebApp frontend not found")
-    return web.FileResponse(
-        index_path,
-        headers={"Cache-Control": "no-cache, must-revalidate"},
+    return _cached_file_response(
+        request, index_path, cache_control="no-cache, must-revalidate"
     )
 
 
@@ -2913,8 +3022,7 @@ def create_app(
     app.router.add_get("/api/v2/nft/my", handle_v2_nft_my)
     app.router.add_get("/api/v2/orders", handle_v2_orders)
 
-    if STATIC_DIR.exists():
-        app.router.add_static("/static", STATIC_DIR, show_index=False)
+    app.router.add_get("/static/{filename:.*}", handle_static_asset)
 
     return app
 
