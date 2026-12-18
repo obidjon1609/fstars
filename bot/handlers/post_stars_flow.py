@@ -7,8 +7,12 @@ from bot.handlers.moderation import submit_receipt_to_admins
 from bot.keyboards.inline import payment_keyboard
 from bot.keyboards.reply import cancel_keyboard
 from bot.states import PostStarsState
-from bot.ui.custom_emojis import ce
-from bot.ui.rich_views import build_invoice_rich_message, send_rich_or_fallback
+from bot.ui.custom_emojis import ce, rich_ce
+from bot.ui.rich_views import (
+    build_invoice_rich_message,
+    build_panel_rich_message,
+    send_rich_or_fallback,
+)
 from bot.ui.telegram_ui import safe_answer
 from bot.ui.widgets import send_stars_calculator_widget
 from config import Config
@@ -33,9 +37,19 @@ async def start_post_stars(
     message: Message, state: FSMContext, text_service: TextService
 ) -> None:
     await state.set_state(PostStarsState.waiting_for_link)
-    await safe_answer(
+    prompt_html = text_service.get_text("post_stars_ask_link")
+    await send_rich_or_fallback(
         message,
-        text_service.get_text("post_stars_ask_link"),
+        build_panel_rich_message(
+            "Postga stars yuborish",
+            "star",
+            paragraphs=[
+                "Ommaviy Telegram kanal yoki guruh postining havolasini yuboring:",
+                "Masalan: https://t.me/channel/123",
+            ],
+            footer=[rich_ce("hourglass"), " Havola kutilmoqda"],
+        ),
+        fallback_html=prompt_html,
         reply_markup=cancel_keyboard(text_service),
     )
 
@@ -63,11 +77,24 @@ async def process_post_link(
     user = await user_repo.get_by_id(message.from_user.id)
     balance = float(user["balance"]) if user else 0.0
 
-    await safe_answer(
+    amount_html = text_service.get_text(
+        "post_stars_ask_amount", price=f"{price:,}", min_stars=min_stars
+    )
+    await send_rich_or_fallback(
         message,
-        text_service.get_text(
-            "post_stars_ask_amount", price=f"{price:,}", min_stars=min_stars
+        build_panel_rich_message(
+            "Postga stars — miqdor",
+            "star",
+            kv=[
+                ("1 ⭐ narxi", f"{price:,} so‘m"),
+                ("Minimal miqdor", str(min_stars)),
+                ("Maksimal miqdor", f"{MAX_POST_STARS:,}"),
+                ("Balans", f"{balance:,.0f} so‘m"),
+            ],
+            paragraphs=["Yuboriladigan stars miqdorini kiriting:"],
+            footer=[rich_ce("hourglass"), " Miqdor kutilmoqda"],
         ),
+        fallback_html=amount_html,
         reply_markup=cancel_keyboard(text_service),
     )
     if message.chat.type == "private":

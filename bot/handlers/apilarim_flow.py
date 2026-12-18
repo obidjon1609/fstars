@@ -20,8 +20,13 @@ from bot.keyboards.inline import (
 )
 from bot.keyboards.reply import main_menu_keyboard
 from bot.states import ApilarimNftState
-from bot.ui.custom_emojis import ce
-from bot.ui.rich_views import build_invoice_rich_message, send_rich_or_fallback
+from bot.ui.custom_emojis import ce, rich_ce
+from bot.ui.rich_views import (
+    build_invoice_rich_message,
+    build_panel_rich_message,
+    safe_edit_rich_or_fallback,
+    send_rich_or_fallback,
+)
 from bot.ui.telegram_ui import safe_answer, safe_edit_text, safe_send_message
 from config import Config
 from database.repositories import OrderRepository, UserRepository
@@ -137,6 +142,29 @@ async def _fetch_items(
     return _extract_items(resp), _extract_cursor(resp), None
 
 
+async def _send_or_edit_rich(
+    target: Message | CallbackQuery,
+    rich_message: Any,
+    fallback_html: str,
+    reply_markup: Any = None,
+) -> None:
+    if isinstance(target, CallbackQuery):
+        if target.message is not None:
+            await safe_edit_rich_or_fallback(
+                target.message,
+                rich_message,
+                fallback_html=fallback_html,
+                reply_markup=reply_markup,
+            )
+    else:
+        await send_rich_or_fallback(
+            target,
+            rich_message,
+            fallback_html=fallback_html,
+            reply_markup=reply_markup,
+        )
+
+
 async def _send_items_view(
     target: Message | CallbackQuery,
     apilarim: ApilarimService,
@@ -146,12 +174,18 @@ async def _send_items_view(
 ) -> None:
     items, cursor, error = await _fetch_items(apilarim, mode, collection_address, "")
     if error:
-        text = f"{ce('alert')} {html.escape(error)}"
-        kb = apilarim_nft_menu_keyboard()
-        if isinstance(target, CallbackQuery):
-            await safe_edit_text(target.message, text, reply_markup=kb)
-        else:
-            await safe_answer(target, text, reply_markup=kb)
+        fallback = f"{ce('alert')} {html.escape(error)}"
+        await _send_or_edit_rich(
+            target,
+            build_panel_rich_message(
+                "Xatolik",
+                "alert",
+                paragraphs=[str(error)],
+                footer=[rich_ce("sparkle"), " Bosh menyuga qayting"],
+            ),
+            fallback_html=fallback,
+            reply_markup=apilarim_nft_menu_keyboard(),
+        )
         return
     await state.update_data(
         nft_mode=mode,
@@ -159,16 +193,27 @@ async def _send_items_view(
         nft_items=items,
         nft_cursor=cursor,
     )
-    text = (
+    is_rent = mode == "rent"
+    title = "NFT ijarasi katalogi" if is_rent else "NFT sotib olish katalogi"
+    icon = "diamond" if is_rent else "gift"
+    fallback = (
         f"{ce('diamond')} <b>NFT ijarasi katalogi</b>\n\nKerakli NFT'ni tanlang:"
-        if mode == "rent"
+        if is_rent
         else f"{ce('gift')} <b>NFT sotib olish katalogi</b>\n\nKerakli NFT'ni tanlang:"
     )
     kb = apilarim_items_keyboard(items, mode, cursor)
-    if isinstance(target, CallbackQuery):
-        await safe_edit_text(target.message, text, reply_markup=kb)
-    else:
-        await safe_answer(target, text, reply_markup=kb)
+    await _send_or_edit_rich(
+        target,
+        build_panel_rich_message(
+            title,
+            icon,
+            kv=[("NFTlar", f"{len(items)} ta")],
+            paragraphs=["Kerakli NFT'ni tanlang:"],
+            footer=[rich_ce("hourglass"), " Tanlov kutilmoqda"],
+        ),
+        fallback_html=fallback,
+        reply_markup=kb,
+    )
 
 
 async def _send_payment(
@@ -262,9 +307,17 @@ async def open_apilarim_nft_menu(
     rent_on = _service_enabled(text_service, "rent")
     buy_on = _service_enabled(text_service, "buy")
     if not (rent_on or buy_on):
-        await safe_answer(
+        await send_rich_or_fallback(
             message,
-            f"{ce('warning')} NFT xizmatlari hozircha o‘chirilgan. Keyinroq qayta urinib ko‘ring.",
+            build_panel_rich_message(
+                "NFT xizmatlari o‘chirilgan",
+                "warning",
+                paragraphs=["NFT ijarasi va sotib olish hozircha mavjud emas. Keyinroq qayta urinib ko‘ring."],
+                footer=[rich_ce("sparkle"), " Boshqa xizmatlardan foydalaning"],
+            ),
+            fallback_html=(
+                f"{ce('warning')} NFT xizmatlari hozircha o‘chirilgan. Keyinroq qayta urinib ko‘ring."
+            ),
             reply_markup=main_menu_keyboard(text_service),
         )
         return
@@ -274,8 +327,23 @@ async def open_apilarim_nft_menu(
         "NFT'larni ijaraga oling yoki sotib oling. Ijaraga olingan NFT'ni "
         "<code>tc://</code> havola orqali profilingizga chiqarishingiz mumkin:"
     )
-    await safe_answer(
-        message, text, reply_markup=apilarim_nft_menu_keyboard(bool(tc_link))
+    await send_rich_or_fallback(
+        message,
+        build_panel_rich_message(
+            "NFT bo‘limi",
+            "diamond",
+            kv=[
+                ("Ijara", "tc:// ko‘rsatish bilan kunlik"),
+                ("Sotib olish", "TON yoki username orqali"),
+            ],
+            paragraphs=[
+                "NFT'larni ijaraga oling yoki sotib oling.",
+                "Ijaraga olingan NFT'ni tc:// havola orqali profilingizga chiqarishingiz mumkin.",
+            ],
+            footer=[rich_ce("sparkle"), " Kerakli rejimni tanlang"],
+        ),
+        fallback_html=text,
+        reply_markup=apilarim_nft_menu_keyboard(bool(tc_link)),
     )
 
 
@@ -289,9 +357,22 @@ async def apirm_back_cb(
     await state.clear()
     tc_link = await user_repo.get_tc_account_link(callback.from_user.id)
     if callback.message:
-        await safe_edit_text(
+        fallback = (
+            f"{ce('diamond')} <b>NFT bo‘limi</b>\n\nNFT'larni ijaraga oling yoki sotib oling:"
+        )
+        await safe_edit_rich_or_fallback(
             callback.message,
-            f"{ce('diamond')} <b>NFT bo‘limi</b>\n\nNFT'larni ijaraga oling yoki sotib oling:",
+            build_panel_rich_message(
+                "NFT bo‘limi",
+                "diamond",
+                kv=[
+                    ("Ijara", "tc:// ko‘rsatish bilan kunlik"),
+                    ("Sotib olish", "TON yoki username orqali"),
+                ],
+                paragraphs=["Kerakli rejimni tanlang:"],
+                footer=[rich_ce("sparkle"), " NFT katalogi"],
+            ),
+            fallback_html=fallback,
             reply_markup=apilarim_nft_menu_keyboard(bool(tc_link)),
         )
     await callback.answer()
@@ -321,9 +402,28 @@ async def apirm_tc_panel_cb(
     await state.clear()
     tc_link = await user_repo.get_tc_account_link(callback.from_user.id)
     if callback.message:
-        await safe_edit_text(
+        if tc_link:
+            rich = build_panel_rich_message(
+                "Profil ulangan",
+                "check",
+                kv=[("tc:// havola", tc_link)],
+                paragraphs=["Ijaraga olingan NFT'ni «Mening ijaralarim» bo‘limidan profilga chiqarishingiz mumkin."],
+                footer=[rich_ce("key"), " Profil ulangan"],
+            )
+        else:
+            rich = build_panel_rich_message(
+                "Profilni ulash (tc://)",
+                "key",
+                paragraphs=[
+                    "Ijaraga olingan NFT Gift'ni Telegram profilingizda ko‘rsatish uchun shaxsiy tc:// havolangizni ulang.",
+                    "Namuna: tc://account?id=123456789",
+                ],
+                footer=[rich_ce("key"), " tc:// havola kutilmoqda"],
+            )
+        await safe_edit_rich_or_fallback(
             callback.message,
-            _profile_menu_text(tc_link),
+            rich,
+            fallback_html=_profile_menu_text(tc_link),
             reply_markup=apilarim_profile_keyboard(bool(tc_link)),
         )
     await callback.answer()
@@ -338,8 +438,7 @@ async def apirm_tc_set_cb(
     current = await user_repo.get_tc_account_link(callback.from_user.id)
     await state.set_state(ApilarimNftState.tg_link)
     if callback.message:
-        await safe_edit_text(
-            callback.message,
+        fallback = (
             f"{ce('key')} <b>tc:// havolani kiriting</b>\n\n"
             "Telegram profilingizdagi NFT Gift'ni ulash uchun shaxsiy "
             "<code>tc://</code> havolangizni yuboring.\n\n"
@@ -348,7 +447,22 @@ async def apirm_tc_set_cb(
                 if current
                 else ""
             )
-            + "Namuna: <code>tc://account?id=123456789</code>",
+            + "Namuna: <code>tc://account?id=123456789</code>"
+        )
+        kv = [("Hozirgi havola", current)] if current else None
+        await safe_edit_rich_or_fallback(
+            callback.message,
+            build_panel_rich_message(
+                "tc:// havolani kiriting",
+                "key",
+                kv=kv,
+                paragraphs=[
+                    "Telegram profilingizdagi NFT Gift'ni ulash uchun shaxsiy tc:// havolangizni yuboring.",
+                    "Namuna: tc://account?id=123456789",
+                ],
+                footer=[rich_ce("hourglass"), " tc:// havola kutilmoqda"],
+            ),
+            fallback_html=fallback,
         )
     await callback.answer()
 
@@ -367,9 +481,18 @@ async def apirm_tc_remove_cb(
     await user_repo.set_tc_account_link(callback.from_user.id, None)
     await state.clear()
     if callback.message:
-        await safe_edit_text(
+        await safe_edit_rich_or_fallback(
             callback.message,
-            _profile_menu_text(None),
+            build_panel_rich_message(
+                "Profilni ulash (tc://)",
+                "key",
+                paragraphs=[
+                    "Ijaraga olingan NFT Gift'ni Telegram profilingizda ko‘rsatish uchun shaxsiy tc:// havolangizni ulang.",
+                    "Namuna: tc://account?id=123456789",
+                ],
+                footer=[rich_ce("key"), " tc:// havola kutilmoqda"],
+            ),
+            fallback_html=_profile_menu_text(None),
             reply_markup=apilarim_profile_keyboard(False),
         )
     await callback.answer("Ulanish o‘chirildi.")
@@ -410,17 +533,33 @@ async def process_tc_link(
             notice = "So‘rov yuborildi. NFT profilingizga chiqarilmoqda!"
         else:
             notice = "So‘rov adminlarga yuborildi. Tez orada profilga chiqariladi."
-        await safe_answer(
+        await send_rich_or_fallback(
             message,
-            f"{ce('check')} <b>tc:// havola saqlandi.</b>\n\n{notice}",
+            build_panel_rich_message(
+                "tc:// havola saqlandi",
+                "check",
+                kv=[("tc://", link)],
+                paragraphs=[notice],
+                footer=[rich_ce("sparkle"), " Profil tayyor"],
+            ),
+            fallback_html=f"{ce('check')} <b>tc:// havola saqlandi.</b>\n\n{notice}",
             reply_markup=apilarim_nft_menu_keyboard(True),
         )
         return
-    await safe_answer(
+    await send_rich_or_fallback(
         message,
-        f"{ce('check')} <b>tc:// havola saqlandi.</b>\n\n"
-        f"<code>{html.escape(link)}</code>\n\n"
-        "Endi «Mening ijaralarim» bo‘limidan NFT'ni profilga chiqarishingiz mumkin.",
+        build_panel_rich_message(
+            "tc:// havola saqlandi",
+            "check",
+            kv=[("tc://", link)],
+            paragraphs=["Endi «Mening ijaralarim» bo‘limidan NFT'ni profilga chiqarishingiz mumkin."],
+            footer=[rich_ce("sparkle"), " Profil ulandi"],
+        ),
+        fallback_html=(
+            f"{ce('check')} <b>tc:// havola saqlandi.</b>\n\n"
+            f"<code>{html.escape(link)}</code>\n\n"
+            "Endi «Mening ijaralarim» bo‘limidan NFT'ni profilga chiqarishingiz mumkin."
+        ),
         reply_markup=apilarim_nft_menu_keyboard(True),
     )
 
@@ -446,19 +585,36 @@ async def apirm_my_rentals_cb(
             f"{ce('diamond')} <b>Mening ijaralarim</b>\n\n"
             "Profilga chiqarmoqchi bo‘lgan NFT'ni tanlang:"
         )
+        rich = build_panel_rich_message(
+            "Mening ijaralarim",
+            "diamond",
+            kv=[("Faol ijaralar", f"{len(items)} ta")],
+            paragraphs=["Profilga chiqarmoqchi bo‘lgan NFT'ni tanlang:"],
+            footer=[rich_ce("hourglass"), " Tanlov kutilmoqda"],
+        )
     elif isinstance(resp, dict) and not resp.get("ok"):
-        text = (
-            f"{ce('alert')} {html.escape(str(resp.get('message') or 'Ijaralarni yuklab bo‘lmadi.'))}"
+        err = str(resp.get("message") or "Ijaralarni yuklab bo‘lmadi.")
+        text = f"{ce('alert')} {html.escape(err)}"
+        rich = build_panel_rich_message(
+            "Xatolik", "alert", paragraphs=[err],
+            footer=[rich_ce("sparkle"), " Qayta urinib ko‘ring"],
         )
     else:
         text = (
             f"{ce('hourglass')} <b>Faol ijaralar yo‘q</b>\n\n"
             "Hozircha profilga chiqarish uchun faol NFT ijarangiz topilmadi."
         )
+        rich = build_panel_rich_message(
+            "Faol ijaralar yo‘q",
+            "hourglass",
+            paragraphs=["Hozircha profilga chiqarish uchun faol NFT ijarangiz topilmadi."],
+            footer=[rich_ce("sparkle"), " NFT ijaraga oling"],
+        )
     if callback.message:
-        await safe_edit_text(
+        await safe_edit_rich_or_fallback(
             callback.message,
-            text,
+            rich,
+            fallback_html=text,
             reply_markup=apilarim_rentals_keyboard(items, bool(tc_link)),
         )
     await callback.answer()
@@ -560,26 +716,43 @@ async def apirm_mode_cb(
         return
     await state.update_data(nft_mode=mode)
     collections, error = await _fetch_collections(apilarim_service, mode)
+    is_rent = mode == "rent"
+    rich_title = "NFT ijarasi" if is_rent else "NFT sotib olish"
+    rich_icon = "diamond" if is_rent else "gift"
     if error:
-        await safe_edit_text(
-            callback.message,
-            f"{ce('alert')} {html.escape(error)}",
-            reply_markup=apilarim_nft_menu_keyboard(),
-        )
+        fallback = f"{ce('alert')} {html.escape(error)}"
+        if callback.message:
+            await safe_edit_rich_or_fallback(
+                callback.message,
+                build_panel_rich_message(
+                    "Xatolik", "alert", paragraphs=[str(error)],
+                    footer=[rich_ce("sparkle"), " Qayta urinib ko‘ring"],
+                ),
+                fallback_html=fallback,
+                reply_markup=apilarim_nft_menu_keyboard(),
+            )
         await callback.answer()
         return
     await state.update_data(collections=collections)
     title = (
         f"{ce('diamond')} <b>NFT ijarasi</b> — kolleksiya tanlang:"
-        if mode == "rent"
+        if is_rent
         else f"{ce('gift')} <b>NFT sotib olish</b> — kolleksiya tanlang:"
     )
     if collections:
-        await safe_edit_text(
-            callback.message,
-            title,
-            reply_markup=apilarim_collections_keyboard(collections, mode),
-        )
+        if callback.message:
+            await safe_edit_rich_or_fallback(
+                callback.message,
+                build_panel_rich_message(
+                    f"{rich_title} — kolleksiya",
+                    rich_icon,
+                    kv=[("Kolleksiyalar", f"{len(collections)} ta")],
+                    paragraphs=["Kerakli kolleksiyani tanlang:"],
+                    footer=[rich_ce("hourglass"), " Tanlov kutilmoqda"],
+                ),
+                fallback_html=title,
+                reply_markup=apilarim_collections_keyboard(collections, mode),
+            )
     else:
         await _send_items_view(
             callback, apilarim_service, mode, "", state
@@ -596,15 +769,25 @@ async def apirm_collections_cb(
     mode = callback.data.split(":", 1)[1]
     data = await state.get_data()
     collections = data.get("collections") or []
+    is_rent = mode == "rent"
+    rich_title = "NFT ijarasi" if is_rent else "NFT sotib olish"
+    rich_icon = "diamond" if is_rent else "gift"
+    title = (
+        f"{ce('diamond')} <b>NFT ijarasi</b> — kolleksiya tanlang:"
+        if is_rent
+        else f"{ce('gift')} <b>NFT sotib olish</b> — kolleksiya tanlang:"
+    )
     if callback.message:
-        title = (
-            f"{ce('diamond')} <b>NFT ijarasi</b> — kolleksiya tanlang:"
-            if mode == "rent"
-            else f"{ce('gift')} <b>NFT sotib olish</b> — kolleksiya tanlang:"
-        )
-        await safe_edit_text(
+        await safe_edit_rich_or_fallback(
             callback.message,
-            title,
+            build_panel_rich_message(
+                f"{rich_title} — kolleksiya",
+                rich_icon,
+                kv=[("Kolleksiyalar", f"{len(collections)} ta")],
+                paragraphs=["Kerakli kolleksiyani tanlang:"],
+                footer=[rich_ce("hourglass"), " Tanlov kutilmoqda"],
+            ),
+            fallback_html=title,
             reply_markup=apilarim_collections_keyboard(collections, mode),
         )
     await callback.answer()
@@ -657,14 +840,24 @@ async def apirm_more_cb(
     items.extend(new_items)
     await state.update_data(nft_items=items, nft_cursor=new_cursor)
     if callback.message:
-        text = (
+        is_rent = mode == "rent"
+        title = "NFT ijarasi katalogi" if is_rent else "NFT sotib olish katalogi"
+        icon = "diamond" if is_rent else "gift"
+        fallback = (
             f"{ce('diamond')} <b>NFT ijarasi katalogi</b>"
-            if mode == "rent"
+            if is_rent
             else f"{ce('gift')} <b>NFT sotib olish katalogi</b>"
-        )
-        await safe_edit_text(
+        ) + "\n\nKerakli NFT'ni tanlang:"
+        await safe_edit_rich_or_fallback(
             callback.message,
-            text + "\n\nKerakli NFT'ni tanlang:",
+            build_panel_rich_message(
+                title,
+                icon,
+                kv=[("NFTlar", f"{len(items)} ta")],
+                paragraphs=["Kerakli NFT'ni tanlang:"],
+                footer=[rich_ce("hourglass"), " Tanlov kutilmoqda"],
+            ),
+            fallback_html=fallback,
             reply_markup=apilarim_items_keyboard(items, mode, new_cursor),
         )
     await callback.answer()
@@ -699,21 +892,44 @@ async def apirm_item_cb(
         await state.update_data(selected_item=item)
         await state.set_state(ApilarimNftState.rent_asking_days)
         if callback.message:
-            await safe_edit_text(
-                callback.message,
+            fallback = (
                 f"{ce('diamond')} <b>{html.escape(name)}</b>\n\n"
-                f"Ijara muddatini kunlarda kiriting ({min_days}–{max_days}):",
+                f"Ijara muddatini kunlarda kiriting ({min_days}–{max_days}):"
+            )
+            await safe_edit_rich_or_fallback(
+                callback.message,
+                build_panel_rich_message(
+                    name,
+                    "diamond",
+                    kv=[("Min kun", str(min_days)), ("Max kun", str(max_days))],
+                    paragraphs=["Ijara muddatini kunlarda kiriting:"],
+                    footer=[rich_ce("hourglass"), " Kunlar kutilmoqda"],
+                ),
+                fallback_html=fallback,
             )
     else:
         await state.update_data(selected_item=item)
         await state.set_state(ApilarimNftState.buy_asking_recipient)
         if callback.message:
-            await safe_edit_text(
-                callback.message,
+            fallback = (
                 f"{ce('gift')} <b>{html.escape(name)}</b>\n\n"
                 "NFT'ni qayerga yuborishni kiriting:\n"
                 "• TON hamyon manzili (EQ.../UQ.../0:...)\n"
-                "• yoki <b>@username</b> (4–32 belgi)",
+                "• yoki <b>@username</b> (4–32 belgi)"
+            )
+            await safe_edit_rich_or_fallback(
+                callback.message,
+                build_panel_rich_message(
+                    name,
+                    "gift",
+                    paragraphs=[
+                        "NFT'ni qayerga yuborishni kiriting:",
+                        "• TON hamyon manzili (EQ.../UQ.../0:...)",
+                        "• yoki @username (4–32 belgi)",
+                    ],
+                    footer=[rich_ce("hourglass"), " Manzil kutilmoqda"],
+                ),
+                fallback_html=fallback,
             )
     await callback.answer()
 
@@ -768,13 +984,23 @@ async def process_rent_days(
         rent_name=name,
     )
     await state.set_state(ApilarimNftState.rent_asking_profile)
-    await safe_answer(
-        message,
+    fallback = (
         f"{ce('diamond')} <b>{html.escape(name)}</b>\n\n"
         f"{ce('calendar')} Muddat: <b>{days}</b> kun\n"
         f"{ce('money')} Narx: <b>{amount_uzs:,} so‘m</b>\n\n"
         "Ijaraga olingan NFT'ni <code>tc://</code> havola orqali profilingizga "
-        "chiqarishni xohlaysizmi?",
+        "chiqarishni xohlaysizmi?"
+    )
+    await send_rich_or_fallback(
+        message,
+        build_panel_rich_message(
+            name,
+            "diamond",
+            kv=[("Muddat", f"{days} kun"), ("Narx", f"{amount_uzs:,} so‘m")],
+            paragraphs=["Ijaraga olingan NFT'ni tc:// havola orqali profilingizga chiqarishni xohlaysizmi?"],
+            footer=[rich_ce("hourglass"), " Tanlov kutilmoqda"],
+        ),
+        fallback_html=fallback,
         reply_markup=apilarim_rent_profile_keyboard(bool(tc_link)),
     )
 
@@ -812,12 +1038,24 @@ async def apirm_rent_profile_cb(
         tc_link = await user_repo.get_tc_account_link(callback.from_user.id)
         if not tc_link:
             await state.set_state(ApilarimNftState.rent_asking_profile_link)
-            await safe_edit_text(
-                callback.message,
+            fallback = (
                 f"{ce('key')} <b>tc:// havolani kiriting</b>\n\n"
                 "NFT profilingizga chiqarilishi uchun shaxsiy <code>tc://</code> "
                 "havolangizni yuboring.\n\n"
-                "Namuna: <code>tc://account?id=123456789</code>",
+                "Namuna: <code>tc://account?id=123456789</code>"
+            )
+            await safe_edit_rich_or_fallback(
+                callback.message,
+                build_panel_rich_message(
+                    "tc:// havolani kiriting",
+                    "key",
+                    paragraphs=[
+                        "NFT profilingizga chiqarilishi uchun shaxsiy tc:// havolangizni yuboring.",
+                        "Namuna: tc://account?id=123456789",
+                    ],
+                    footer=[rich_ce("hourglass"), " tc:// havola kutilmoqda"],
+                ),
+                fallback_html=fallback,
             )
             await callback.answer()
             return

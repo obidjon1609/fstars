@@ -6,8 +6,12 @@ from bot.handlers.moderation import submit_receipt_to_admins
 from bot.keyboards.inline import payment_keyboard
 from bot.keyboards.reply import cancel_keyboard
 from bot.states import TopupState
-from bot.ui.custom_emojis import ce
-from bot.ui.rich_views import build_invoice_rich_message, send_rich_or_fallback
+from bot.ui.custom_emojis import ce, rich_ce
+from bot.ui.rich_views import (
+    build_invoice_rich_message,
+    build_panel_rich_message,
+    send_rich_or_fallback,
+)
 from bot.ui.telegram_ui import safe_answer
 from config import Config
 from database.repositories import OrderRepository
@@ -27,9 +31,17 @@ async def start_topup(
     message: Message, state: FSMContext, text_service: TextService
 ) -> None:
     await state.set_state(TopupState.waiting_for_amount)
-    await safe_answer(
+    prompt_html = text_service.get_text("topup_ask_amount")
+    await send_rich_or_fallback(
         message,
-        text_service.get_text("topup_ask_amount"),
+        build_panel_rich_message(
+            "Hisobni to‘ldirish",
+            "card",
+            kv=[("Minimal summa", "1 000 so‘m"), ("Maksimal summa", f"{MAX_TOPUP_UZS:,} so‘m")],
+            paragraphs=["To‘ldirmoqchi bo‘lgan summani so‘mda kiriting:"],
+            footer=[rich_ce("hourglass"), " Summa kutilmoqda"],
+        ),
+        fallback_html=prompt_html,
         reply_markup=cancel_keyboard(text_service),
     )
 

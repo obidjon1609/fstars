@@ -9,7 +9,12 @@ from bot.keyboards.inline import (
     ton_payment_keyboard,
 )
 from bot.keyboards.reply import main_menu_keyboard
-from bot.ui.custom_emojis import EFFECT_CELEBRATION, ce
+from bot.ui.custom_emojis import EFFECT_CELEBRATION, ce, rich_ce
+from bot.ui.rich_views import (
+    bot_send_rich_or_fallback,
+    build_panel_rich_message,
+    safe_edit_rich_or_fallback,
+)
 from bot.ui.telegram_ui import safe_answer, safe_edit_text, safe_send_message
 from config import Config
 from database.repositories import OrderRepository, UserRepository
@@ -63,12 +68,26 @@ async def _fulfill_paid_order(
         await user_repo.credit_balance(user_id, float(amount_uzs))
         await order_repo.update_status(order_uid, "completed")
         await referral_service.award_bonus_for_order(bot, user_id, amount_uzs)
-        await safe_send_message(
-            bot,
-            target_chat_id,
+        fallback = (
             f"{ce('check')} <b>{html.escape(method_label)} orqali hisobingiz to‘ldirildi!</b>\n\n"
             f"{ce('card')} Buyurtma: <code>{html.escape(order_uid)}</code>\n"
-            f"{ce('money')} Summa: <b>{amount_uzs:,} so‘m</b>",
+            f"{ce('money')} Summa: <b>{amount_uzs:,} so‘m</b>"
+        )
+        await bot_send_rich_or_fallback(
+            bot,
+            target_chat_id,
+            build_panel_rich_message(
+                "Hisob to‘ldirildi",
+                "check",
+                kv=[
+                    ("To‘lov usuli", method_label),
+                    ("Buyurtma", order_uid),
+                    ("Summa", f"{amount_uzs:,} so‘m"),
+                ],
+                paragraphs=["Balansingizga mablag‘ qo‘shildi."],
+                footer=[rich_ce("sparkle"), " Keyingi xaridlaringizda ishlating"],
+            ),
+            fallback_html=fallback,
             reply_markup=main_menu_keyboard(text_service),
             message_effect_id=EFFECT_CELEBRATION,
         )
@@ -76,35 +95,65 @@ async def _fulfill_paid_order(
 
     await user_repo.add_total_spent(user_id, float(amount_uzs))
     if order_type == "post_stars":
-        await safe_send_message(
-            bot,
-            target_chat_id,
+        fallback = (
             f"{ce('check')} <b>{html.escape(method_label)} orqali to‘lov qabul qilindi!</b>\n\n"
             f"{ce('card')} Buyurtma: <code>{html.escape(order_uid)}</code>\n"
-            f"{ce('hourglass')} Postga stars yuborilmoqda...",
+            f"{ce('hourglass')} Postga stars yuborilmoqda..."
+        )
+        await bot_send_rich_or_fallback(
+            bot,
+            target_chat_id,
+            build_panel_rich_message(
+                "To‘lov qabul qilindi",
+                "check",
+                kv=[("To‘lov usuli", method_label), ("Buyurtma", order_uid)],
+                paragraphs=["Postga stars yuborilmoqda..."],
+                footer=[rich_ce("hourglass"), " Buyurtma bajarilmoqda"],
+            ),
+            fallback_html=fallback,
             reply_markup=main_menu_keyboard(text_service),
         )
         await order_service.execute_post_stars_order(bot, order)
         return
 
     if order_type in APILARIM_ORDER_TYPES:
-        await safe_send_message(
-            bot,
-            target_chat_id,
+        fallback = (
             f"{ce('check')} <b>{html.escape(method_label)} orqali to‘lov qabul qilindi!</b>\n\n"
             f"{ce('card')} Buyurtma: <code>{html.escape(order_uid)}</code>\n"
-            f"{ce('hourglass')} NFT buyurtmasi bajarilmoqda...",
+            f"{ce('hourglass')} NFT buyurtmasi bajarilmoqda..."
+        )
+        await bot_send_rich_or_fallback(
+            bot,
+            target_chat_id,
+            build_panel_rich_message(
+                "To‘lov qabul qilindi",
+                "check",
+                kv=[("To‘lov usuli", method_label), ("Buyurtma", order_uid)],
+                paragraphs=["NFT buyurtmasi bajarilmoqda..."],
+                footer=[rich_ce("hourglass"), " Buyurtma bajarilmoqda"],
+            ),
+            fallback_html=fallback,
             reply_markup=main_menu_keyboard(text_service),
         )
         await order_service.execute_apilarim_order(bot, order)
         return
 
-    await safe_send_message(
-        bot,
-        target_chat_id,
+    fallback = (
         f"{ce('check')} <b>{html.escape(method_label)} orqali to‘lov qabul qilindi!</b>\n\n"
         f"{ce('card')} Buyurtma: <code>{html.escape(order_uid)}</code>\n"
-        f"{ce('hourglass')} Buyurtma bajarishga yuborildi.",
+        f"{ce('hourglass')} Buyurtma bajarishga yuborildi."
+    )
+    await bot_send_rich_or_fallback(
+        bot,
+        target_chat_id,
+        build_panel_rich_message(
+            "To‘lov qabul qilindi",
+            "check",
+            kv=[("To‘lov usuli", method_label), ("Buyurtma", order_uid)],
+            paragraphs=["Buyurtma bajarishga yuborildi."],
+            footer=[rich_ce("hourglass"), " Natija tez orada keladi"],
+        ),
+        fallback_html=fallback,
         reply_markup=main_menu_keyboard(text_service),
         message_effect_id=EFFECT_CELEBRATION,
     )
@@ -248,9 +297,24 @@ async def handle_pay_ton_cb(
         "2. O‘tkazmadan so‘ng <b>To‘lovni avto-tekshirish</b> tugmasini bosing."
     )
     if callback.message:
-        await safe_edit_text(
+        await safe_edit_rich_or_fallback(
             callback.message,
-            text,
+            build_panel_rich_message(
+                "TON (Gram) Avtoto‘lov",
+                "diamond",
+                kv=[
+                    ("Buyurtma", order_uid),
+                    ("Summa", f"{format_ton(amount_nano)} TON ({int(order['amount_uzs']):,} so‘m)"),
+                    ("Hamyon", wallet),
+                    ("Izoh", order_uid),
+                ],
+                paragraphs=[
+                    "1. TON Hamyonda to‘lash tugmasini bosing (yoki izohga buyurtma kodini yozib o‘tkazing).",
+                    "2. O‘tkazmadan so‘ng To‘lovni avto-tekshirish tugmasini bosing.",
+                ],
+                footer=[rich_ce("lock"), " Izoh maydoniga buyurtma kodini yozing"],
+            ),
+            fallback_html=text,
             reply_markup=ton_payment_keyboard(order_uid, ton_url),
         )
     await callback.answer()
@@ -302,11 +366,21 @@ async def handle_verify_ton_cb(
 
     await state.clear()
     if callback.message:
-        await safe_edit_text(
-            callback.message,
+        fallback = (
             f"{ce('check')} <b>TON to‘lovi tasdiqlandi!</b>\n\n"
             f"{ce('card')} Buyurtma: <code>{html.escape(order_uid)}</code>\n"
-            f"{ce('memo')} TX: <code>{html.escape(tx_hash[:24])}...</code>",
+            f"{ce('memo')} TX: <code>{html.escape(tx_hash[:24])}...</code>"
+        )
+        await safe_edit_rich_or_fallback(
+            callback.message,
+            build_panel_rich_message(
+                "TON to‘lovi tasdiqlandi",
+                "check",
+                kv=[("Buyurtma", order_uid), ("TX", f"{tx_hash[:24]}...")],
+                paragraphs=["To‘lov blockchain orqali tasdiqlandi."],
+                footer=[rich_ce("sparkle"), " Buyurtma bajarilmoqda"],
+            ),
+            fallback_html=fallback,
             reply_markup=None,
         )
     await callback.answer("To‘lov tasdiqlandi!")

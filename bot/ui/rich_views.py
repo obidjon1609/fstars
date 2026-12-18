@@ -20,7 +20,7 @@ from aiogram.types import (
     RichTextUnion,
 )
 from bot.ui.custom_emojis import EFFECT_CELEBRATION, ce, rich_ce
-from bot.ui.telegram_ui import safe_answer, safe_send_message
+from bot.ui.telegram_ui import safe_answer, safe_edit_text, safe_send_message
 
 
 logger = logging.getLogger(__name__)
@@ -39,6 +39,65 @@ def _cell(
         text=text,
         is_header=is_header,
     )
+
+
+def _as_rich_list(value: RichTextUnion | list[Any]) -> list[Any]:
+    return value if isinstance(value, list) else [value]
+
+
+def _kv_table(
+    pairs: list[tuple[str, str]],
+    *,
+    left_header: str = "Ma'lumot",
+    right_header: str = "Qiymat",
+) -> InputRichBlockTable:
+    cells: list[list[RichBlockTableCell]] = [
+        [
+            _cell(RichTextBold(text=left_header), is_header=True),
+            _cell(RichTextBold(text=right_header), is_header=True),
+        ]
+    ]
+    for key, val in pairs:
+        cells.append([_cell(key), _cell(val)])
+    return InputRichBlockTable(
+        is_bordered=True, is_striped=True, is_compact=True, cells=cells
+    )
+
+
+def build_panel_rich_message(
+    title: str,
+    icon_key: str,
+    *,
+    kv: list[tuple[str, str]] | None = None,
+    paragraphs: list[RichTextUnion | list[Any]] | None = None,
+    details: tuple[RichTextUnion | list[Any], RichTextUnion | list[Any]] | None = None,
+    buttons: list[RichMessageButton] | None = None,
+    footer: RichTextUnion | list[Any] | None = None,
+) -> InputRichMessage:
+    blocks: list[Any] = [
+        InputRichBlockSectionHeading(
+            size=2,
+            text=[rich_ce(icon_key), " ", RichTextBold(text=title)],
+        )
+    ]
+    if kv:
+        blocks.append(_kv_table(kv))
+    for paragraph in paragraphs or []:
+        blocks.append(InputRichBlockParagraph(text=_as_rich_list(paragraph)))
+    if details is not None:
+        summary, body = details
+        blocks.append(
+            InputRichBlockDetails(
+                is_open=False,
+                summary=_as_rich_list(summary),
+                blocks=[InputRichBlockParagraph(text=_as_rich_list(body))],
+            )
+        )
+    if buttons:
+        blocks.append(InputRichBlockButtons(align="center", buttons=buttons))
+    if footer is not None:
+        blocks.append(InputRichBlockFooter(text=_as_rich_list(footer)))
+    return InputRichMessage(blocks=blocks)
 
 
 def _strip_rich_custom_emojis(rich_message: InputRichMessage) -> InputRichMessage:
@@ -116,6 +175,43 @@ async def send_rich_or_fallback(
         fallback_html,
         reply_markup=reply_markup,
         message_effect_id=message_effect_id,
+    )
+
+
+async def safe_edit_rich_or_fallback(
+    message: Message,
+    rich_message: InputRichMessage,
+    fallback_html: str,
+    reply_markup: Any = None,
+    message_effect_id: str | None = None,
+) -> Message | bool:
+    try:
+        return await message.edit_text(
+            rich_message=rich_message,
+            reply_markup=reply_markup,
+        )
+    except TelegramBadRequest as exc:
+        msg = str(exc).lower()
+        if "message is not modified" in msg:
+            return False
+        if "emoji" in msg or "premium" in msg:
+            try:
+                return await message.edit_text(
+                    rich_message=_strip_rich_custom_emojis(rich_message),
+                    reply_markup=reply_markup,
+                )
+            except TelegramBadRequest as inner_exc:
+                if "message is not modified" in str(inner_exc).lower():
+                    return False
+                logger.warning("Rich edit retry failed, falling back to HTML: %s", inner_exc)
+        else:
+            logger.warning("Rich edit failed, falling back to HTML: %s", exc)
+    except Exception as exc:
+        logger.warning("Unexpected rich edit error, falling back to HTML: %s", exc)
+    return await safe_edit_text(
+        message,
+        fallback_html,
+        reply_markup=reply_markup,
     )
 
 

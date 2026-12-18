@@ -12,8 +12,12 @@ from bot.keyboards.reply import (
     target_keyboard,
 )
 from bot.states import CatalogOrderState
-from bot.ui.custom_emojis import ce
-from bot.ui.rich_views import build_invoice_rich_message, send_rich_or_fallback
+from bot.ui.custom_emojis import ce, rich_ce
+from bot.ui.rich_views import (
+    build_invoice_rich_message,
+    build_panel_rich_message,
+    send_rich_or_fallback,
+)
 from bot.ui.telegram_ui import safe_answer
 from config import Config
 from database.db import LEGACY_DEFAULT_BOT_TEXTS
@@ -48,18 +52,46 @@ async def _open_catalog(
             for product in products
             if stars_product_count(product)
         ]
+    prompt_html = text_service.get_text(prompt_key)
+    titles = {
+        "premium": "Telegram Premium tariflari",
+        "stars": "Hisobga Stars paketlari",
+        "gift": "Telegram Giftlar katalogi",
+    }
+    icons = {"premium": "diamond", "stars": "star", "gift": "gift"}
+    title = titles.get(category, "Katalog")
+    icon = icons.get(category, "gift")
     if not products:
-        await safe_answer(
+        await send_rich_or_fallback(
             message,
-            f"{ce('warning')} Hozircha ushbu bo‘limda faol mahsulotlar mavjud emas.",
+            build_panel_rich_message(
+                title,
+                "warning",
+                paragraphs=["Hozircha ushbu bo‘limda faol mahsulotlar mavjud emas."],
+                footer=[rich_ce("sparkle"), " Boshqa bo‘limni tanlang"],
+            ),
+            fallback_html=(
+                f"{ce('warning')} Hozircha ushbu bo‘limda faol mahsulotlar mavjud emas."
+            ),
             reply_markup=main_menu_keyboard(text_service),
         )
         return
     await state.update_data(category=category)
     await state.set_state(CatalogOrderState.choosing_product)
-    await safe_answer(
+    kv = [
+        (str(product["title"]), f"{int(product['price_uzs']):,} so‘m")
+        for product in products
+    ]
+    await send_rich_or_fallback(
         message,
-        text_service.get_text(prompt_key),
+        build_panel_rich_message(
+            title,
+            icon,
+            kv=kv,
+            paragraphs=["Kerakli mahsulotni pastdagi tugmalardan tanlang:"],
+            footer=[rich_ce("hourglass"), " Tanlov kutilmoqda"],
+        ),
+        fallback_html=prompt_html,
         reply_markup=products_reply_keyboard(products, text_service),
     )
 
@@ -136,9 +168,20 @@ async def process_product_choice(
         price_uzs=int(selected["price_uzs"]),
     )
     await state.set_state(CatalogOrderState.waiting_for_target)
-    await safe_answer(
+    target_html = text_service.get_text("catalog_ask_target")
+    await send_rich_or_fallback(
         message,
-        text_service.get_text("catalog_ask_target"),
+        build_panel_rich_message(
+            "Qabul qiluvchini kiriting",
+            "user",
+            kv=[("Mahsulot", str(selected["title"])), ("Summa", f"{int(selected['price_uzs']):,} so‘m")],
+            paragraphs=[
+                "Sovg‘a/xizmat yuboriladigan Telegram @username ni yuboring",
+                "yoki o‘zingizga olish tugmasini bosing.",
+            ],
+            footer=[rich_ce("hourglass"), " Username kutilmoqda"],
+        ),
+        fallback_html=target_html,
         reply_markup=target_keyboard(text_service),
     )
 

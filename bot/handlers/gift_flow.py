@@ -15,8 +15,13 @@ from bot.keyboards.inline import (
 )
 from bot.keyboards.reply import main_menu_keyboard
 from bot.states import ApilarimGiftState
-from bot.ui.custom_emojis import ce
-from bot.ui.telegram_ui import safe_answer, safe_edit_reply_markup, safe_edit_text
+from bot.ui.custom_emojis import ce, rich_ce
+from bot.ui.rich_views import (
+    build_panel_rich_message,
+    safe_edit_rich_or_fallback,
+    send_rich_or_fallback,
+)
+from bot.ui.telegram_ui import safe_answer, safe_edit_reply_markup
 from config import Config
 from database.db import LEGACY_DEFAULT_BOT_TEXTS
 from database.repositories import OrderRepository, UserRepository
@@ -124,16 +129,56 @@ def _catalog_text(count: int) -> str:
     )
 
 
-async def _send_or_edit(
+async def _send_or_edit_rich(
     target: Message | CallbackQuery,
-    text: str,
+    rich_message: Any,
+    fallback_html: str,
     reply_markup: Any = None,
 ) -> None:
     if isinstance(target, CallbackQuery):
         if target.message is not None:
-            await safe_edit_text(target.message, text, reply_markup=reply_markup)
+            await safe_edit_rich_or_fallback(
+                target.message,
+                rich_message,
+                fallback_html=fallback_html,
+                reply_markup=reply_markup,
+            )
     else:
-        await safe_answer(target, text, reply_markup=reply_markup)
+        await send_rich_or_fallback(
+            target,
+            rich_message,
+            fallback_html=fallback_html,
+            reply_markup=reply_markup,
+        )
+
+
+def _catalog_rich(count: int) -> Any:
+    return build_panel_rich_message(
+        "Oddiy Giftlar",
+        "gift",
+        kv=[("Sovg‘alar", f"{count} ta")],
+        paragraphs=["Kerakli sovg‘ani tanlang:"],
+        footer=[rich_ce("hourglass"), " Tanlov kutilmoqda"],
+    )
+
+
+def _prompt_rich(selected: dict[str, Any], anonymous: bool) -> Any:
+    emoji = selected.get("emoji") or "🎁"
+    title = str(selected.get("title") or "Gift")
+    price = int(selected.get("price_uzs") or 0)
+    paragraphs = [
+        "Qabul qiluvchi @username’ni yuboring.",
+        "O‘zingizga yuborish uchun o‘zim deb yozing.",
+    ]
+    if anonymous:
+        paragraphs.insert(0, "Anonim rejim yoqilgan — qabul qiluvchi sizni ko‘rmaydi.")
+    return build_panel_rich_message(
+        f"{emoji} {title}",
+        "gift",
+        kv=[("Narx", f"{price:,} so‘m")],
+        paragraphs=paragraphs,
+        footer=[rich_ce("hourglass"), " Username kutilmoqda"],
+    )
 
 
 async def _open_gift_catalog(
@@ -143,9 +188,16 @@ async def _open_gift_catalog(
     text_service: TextService,
 ) -> None:
     if text_service.get_setting("apilarim_gifts_enabled", "1") != "1":
-        await _send_or_edit(
+        fallback = f"{ce('warning')} Oddiy giftlar xizmati hozircha o‘chirilgan."
+        await _send_or_edit_rich(
             target,
-            f"{ce('warning')} Oddiy giftlar xizmati hozircha o‘chirilgan.",
+            build_panel_rich_message(
+                "Oddiy Giftlar o‘chirilgan",
+                "warning",
+                paragraphs=["Oddiy giftlar xizmati hozircha o‘chirilgan."],
+                footer=[rich_ce("sparkle"), " Keyinroq qayta urinib ko‘ring"],
+            ),
+            fallback_html=fallback,
             reply_markup=(
                 None
                 if isinstance(target, CallbackQuery)
@@ -156,10 +208,17 @@ async def _open_gift_catalog(
 
     resp = await apilarim_service.get_gifts()
     if not resp.get("ok"):
-        await _send_or_edit(
+        err = str(resp.get("message") or "Gift katalogini yuklab bo‘lmadi.")
+        fallback = f"{ce('alert')} {html.escape(err)}"
+        await _send_or_edit_rich(
             target,
-            f"{ce('alert')} "
-            f"{html.escape(str(resp.get('message') or 'Gift katalogini yuklab bo‘lmadi.'))}",
+            build_panel_rich_message(
+                "Xatolik",
+                "alert",
+                paragraphs=[err],
+                footer=[rich_ce("sparkle"), " Qayta urinib ko‘ring"],
+            ),
+            fallback_html=fallback,
             reply_markup=apilarim_gift_error_keyboard(),
         )
         return
@@ -172,10 +231,19 @@ async def _open_gift_catalog(
         and gift.get("purchasable") is not False
     ]
     if not gifts:
-        await _send_or_edit(
-            target,
+        fallback = (
             f"{ce('gift')} <b>Oddiy Giftlar</b>\n\n"
-            "Hozircha sotib olish mumkin bo‘lgan sovg‘alar topilmadi.",
+            "Hozircha sotib olish mumkin bo‘lgan sovg‘alar topilmadi."
+        )
+        await _send_or_edit_rich(
+            target,
+            build_panel_rich_message(
+                "Oddiy Giftlar",
+                "gift",
+                paragraphs=["Hozircha sotib olish mumkin bo‘lgan sovg‘alar topilmadi."],
+                footer=[rich_ce("sparkle"), " Keyinroq qayta urinib ko‘ring"],
+            ),
+            fallback_html=fallback,
             reply_markup=apilarim_gift_error_keyboard(),
         )
         return
@@ -186,9 +254,10 @@ async def _open_gift_catalog(
         gift_anonymous=False,
         selected_gift=None,
     )
-    await _send_or_edit(
+    await _send_or_edit_rich(
         target,
-        _catalog_text(len(gifts)),
+        _catalog_rich(len(gifts)),
+        fallback_html=_catalog_text(len(gifts)),
         reply_markup=apilarim_gifts_keyboard(_catalog_items(gifts, text_service), 0),
     )
 
@@ -266,10 +335,12 @@ async def gift_select_cb(
     anonymous = bool(data.get("gift_anonymous"))
     await state.update_data(selected_gift=_selected_gift(gift, text_service))
     await state.set_state(ApilarimGiftState.waiting_for_recipient)
+    selected = _selected_gift(gift, text_service)
     if callback.message is not None:
-        await safe_edit_text(
+        await safe_edit_rich_or_fallback(
             callback.message,
-            _prompt_text(_selected_gift(gift, text_service), anonymous),
+            _prompt_rich(selected, anonymous),
+            fallback_html=_prompt_text(selected, anonymous),
             reply_markup=apilarim_gift_prompt_keyboard(anonymous),
         )
     await callback.answer()
@@ -288,9 +359,10 @@ async def gift_anon_cb(
     anonymous = not bool(data.get("gift_anonymous"))
     await state.update_data(gift_anonymous=anonymous)
     if callback.message is not None:
-        await safe_edit_text(
+        await safe_edit_rich_or_fallback(
             callback.message,
-            _prompt_text(selected, anonymous),
+            _prompt_rich(selected, anonymous),
+            fallback_html=_prompt_text(selected, anonymous),
             reply_markup=apilarim_gift_prompt_keyboard(anonymous),
         )
     await callback.answer()
@@ -308,9 +380,10 @@ async def gift_back_cb(
     await state.set_state(None)
     await state.update_data(selected_gift=None)
     if callback.message is not None:
-        await safe_edit_text(
+        await safe_edit_rich_or_fallback(
             callback.message,
-            _catalog_text(len(items)),
+            _catalog_rich(len(items)),
+            fallback_html=_catalog_text(len(items)),
             reply_markup=apilarim_gifts_keyboard(
                 _catalog_items(items, text_service), page
             ),
@@ -326,13 +399,25 @@ async def gift_close_cb(
 ) -> None:
     await state.clear()
     if callback.message is not None:
-        await safe_edit_text(
+        await safe_edit_rich_or_fallback(
             callback.message,
-            f"{ce('cross')} Oddiy Giftlar bo‘limi yopildi.",
+            build_panel_rich_message(
+                "Oddiy Giftlar yopildi",
+                "cross",
+                paragraphs=["Bo‘lim yopildi."],
+                footer=[rich_ce("sparkle"), " Asosiy menyu"],
+            ),
+            fallback_html=f"{ce('cross')} Oddiy Giftlar bo‘limi yopildi.",
         )
-        await safe_answer(
+        await send_rich_or_fallback(
             callback.message,
-            f"{ce('check')} Asosiy menyu",
+            build_panel_rich_message(
+                "Asosiy menyu",
+                "check",
+                paragraphs=["Kerakli bo‘limni tanlang."],
+                footer=[rich_ce("sparkle"), " Menyu tayyor"],
+            ),
+            fallback_html=f"{ce('check')} Asosiy menyu",
             reply_markup=main_menu_keyboard(text_service),
         )
     await callback.answer()

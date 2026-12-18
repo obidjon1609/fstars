@@ -6,11 +6,12 @@ from aiogram.types import CallbackQuery, Message
 from bot.filters import DynamicButtonFilter
 from bot.keyboards.inline import manual_fulfillment_keyboard, referral_keyboard
 from bot.keyboards.reply import main_menu_keyboard
-from bot.ui.custom_emojis import EFFECT_CELEBRATION, ce
+from bot.ui.custom_emojis import EFFECT_CELEBRATION, ce, rich_ce
 from bot.ui.rich_views import (
     build_cabinet_rich_message,
     build_loyalty_rich_message,
     build_orders_rich_message,
+    build_panel_rich_message,
     build_top_rich_message,
     send_rich_or_fallback,
 )
@@ -154,9 +155,15 @@ async def handle_top(
 ) -> None:
     top_users = await user_repo.get_top_spenders(limit=10)
     if not top_users:
-        await safe_answer(
+        await send_rich_or_fallback(
             message,
-            f"{ce('trophy')} Hozircha reyting bo‘sh.",
+            build_panel_rich_message(
+                "Top reyting",
+                "trophy",
+                paragraphs=["Hozircha reyting bo‘sh. Birinchi bo‘lish uchun xarid qiling."],
+                footer=[rich_ce("crown"), " Eng faol xaridorlar ro‘yxati"],
+            ),
+            fallback_html=f"{ce('trophy')} Hozircha reyting bo‘sh.",
             reply_markup=main_menu_keyboard(text_service),
         )
         return
@@ -186,9 +193,15 @@ async def handle_referral(
     text_service: TextService,
 ) -> None:
     if text_service.get_setting("ref_enabled", "1") != "1":
-        await safe_answer(
+        await send_rich_or_fallback(
             message,
-            f"{ce('handshake')} Hamkorlik dasturi hozircha faol emas.",
+            build_panel_rich_message(
+                "Hamkorlik dasturi",
+                "warning",
+                paragraphs=["Hamkorlik dasturi hozircha faol emas."],
+                footer=[rich_ce("sparkle"), " Keyinroq qayta urinib ko‘ring"],
+            ),
+            fallback_html=f"{ce('handshake')} Hamkorlik dasturi hozircha faol emas.",
             reply_markup=main_menu_keyboard(text_service),
         )
         return
@@ -215,9 +228,20 @@ async def handle_referral(
         referrals_count=user["referrals_count"],
         ref_link=ref_link,
     )
-    await safe_answer(
+    await send_rich_or_fallback(
         message,
-        text,
+        build_panel_rich_message(
+            "Hamkorlik dasturi",
+            "handshake",
+            kv=[
+                ("Bonus", bonus_desc),
+                ("Takliflar", f"{int(user['referrals_count'])} ta"),
+                ("Referal havola", ref_link),
+            ],
+            paragraphs=["Do‘stlaringizni taklif qiling va bonus oling."],
+            footer=[rich_ce("sparkle"), " Havolani ulashing"],
+        ),
+        fallback_html=text,
         reply_markup=referral_keyboard(bot_username, int(user["user_id"])),
     )
 
@@ -249,9 +273,16 @@ async def handle_cancel_order_cb(
 
     await state.clear()
     await safe_edit_reply_markup(callback.message, reply_markup=None)
-    await safe_answer(
+    await send_rich_or_fallback(
         callback.message,
-        f"{ce('cross')} Buyurtma bekor qilindi.",
+        build_panel_rich_message(
+            "Buyurtma bekor qilindi",
+            "cross",
+            kv=[("Buyurtma", order_uid)],
+            paragraphs=["Buyurtma bekor qilindi. Mablag‘ yechilmadi."],
+            footer=[rich_ce("sparkle"), " Menyu tayyor"],
+        ),
+        fallback_html=f"{ce('cross')} Buyurtma bekor qilindi.",
         reply_markup=main_menu_keyboard(text_service),
     )
     await callback.answer()
@@ -301,11 +332,21 @@ async def handle_pay_balance_cb(
     await log_order_paid(bot, config, order, "Balans", payer, text_service)
 
     if order["order_type"] == "post_stars":
-        await safe_answer(
-            callback.message,
+        fallback = (
             f"{ce('check')} <b>Balansdan to‘landi!</b>\n\n"
             f"{ce('card')} Buyurtma: <code>{html.escape(order_uid)}</code>\n"
-            f"{ce('hourglass')} Postga stars yuborilmoqda...",
+            f"{ce('hourglass')} Postga stars yuborilmoqda..."
+        )
+        await send_rich_or_fallback(
+            callback.message,
+            build_panel_rich_message(
+                "Balansdan to‘landi",
+                "check",
+                kv=[("To‘lov", "Balans"), ("Buyurtma", order_uid), ("Summa", f"{amount_uzs:,} so‘m")],
+                paragraphs=["Postga stars yuborilmoqda..."],
+                footer=[rich_ce("hourglass"), " Buyurtma bajarilmoqda"],
+            ),
+            fallback_html=fallback,
             reply_markup=main_menu_keyboard(text_service),
         )
         await callback.answer()
@@ -313,22 +354,42 @@ async def handle_pay_balance_cb(
         return
 
     if order["order_type"] in APILARIM_ORDER_TYPES:
-        await safe_answer(
-            callback.message,
+        fallback = (
             f"{ce('check')} <b>Balansdan to‘landi!</b>\n\n"
             f"{ce('card')} Buyurtma: <code>{html.escape(order_uid)}</code>\n"
-            f"{ce('hourglass')} NFT buyurtmasi bajarilmoqda...",
+            f"{ce('hourglass')} NFT buyurtmasi bajarilmoqda..."
+        )
+        await send_rich_or_fallback(
+            callback.message,
+            build_panel_rich_message(
+                "Balansdan to‘landi",
+                "check",
+                kv=[("To‘lov", "Balans"), ("Buyurtma", order_uid), ("Summa", f"{amount_uzs:,} so‘m")],
+                paragraphs=["NFT buyurtmasi bajarilmoqda..."],
+                footer=[rich_ce("hourglass"), " Buyurtma bajarilmoqda"],
+            ),
+            fallback_html=fallback,
             reply_markup=main_menu_keyboard(text_service),
         )
         await callback.answer()
         await order_service.execute_apilarim_order(bot, order)
         return
 
-    await safe_answer(
-        callback.message,
+    fallback = (
         f"{ce('check')} <b>Balansdan to‘landi!</b>\n\n"
         f"{ce('card')} Buyurtma: <code>{html.escape(order_uid)}</code>\n"
-        f"{ce('hourglass')} Buyurtma adminlarga yuborildi.",
+        f"{ce('hourglass')} Buyurtma adminlarga yuborildi."
+    )
+    await send_rich_or_fallback(
+        callback.message,
+        build_panel_rich_message(
+            "Balansdan to‘landi",
+            "check",
+            kv=[("To‘lov", "Balans"), ("Buyurtma", order_uid), ("Summa", f"{amount_uzs:,} so‘m")],
+            paragraphs=["Buyurtma adminlarga yuborildi."],
+            footer=[rich_ce("hourglass"), " Natija tez orada keladi"],
+        ),
+        fallback_html=fallback,
         reply_markup=main_menu_keyboard(text_service),
     )
     await callback.answer()

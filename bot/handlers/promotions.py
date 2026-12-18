@@ -12,8 +12,9 @@ from bot.filters import IsAdminFilter
 from bot.keyboards.inline import admin_input_keyboard, promo_admin_keyboard
 from bot.keyboards.reply import cancel_keyboard
 from bot.states import AdminState, PromoState
-from bot.ui.custom_emojis import ce
+from bot.ui.custom_emojis import ce, rich_ce
 from bot.ui.rich_views import (
+    build_panel_rich_message,
     build_promo_redeemed_rich_message,
     send_rich_or_fallback,
 )
@@ -71,9 +72,19 @@ async def promo_command(
         await _redeem_promo(message, command.args, promotion_repo)
         return
     await state.set_state(PromoState.waiting_for_code)
-    await safe_answer(
+    await send_rich_or_fallback(
         message,
-        f"{ce('gift')} Promo kodni yuboring yoki <code>/promo KOD</code> shaklida kiriting:",
+        build_panel_rich_message(
+            "Promo kod",
+            "gift",
+            paragraphs=[
+                "Promo kodni yuboring yoki /promo KOD shaklida kiriting:",
+            ],
+            footer=[rich_ce("hourglass"), " Kod kutilmoqda"],
+        ),
+        fallback_html=(
+            f"{ce('gift')} Promo kodni yuboring yoki <code>/promo KOD</code> shaklida kiriting:"
+        ),
         reply_markup=cancel_keyboard(text_service),
     )
 
@@ -87,9 +98,15 @@ async def promo_from_rich_button(
     await callback.answer()
     if callback.message:
         await state.set_state(PromoState.waiting_for_code)
-        await safe_answer(
+        await send_rich_or_fallback(
             callback.message,
-            f"{ce('gift')} Promo kodni yuboring:",
+            build_panel_rich_message(
+                "Promo kod",
+                "gift",
+                paragraphs=["Promo kodni yuboring:"],
+                footer=[rich_ce("hourglass"), " Kod kutilmoqda"],
+            ),
+            fallback_html=f"{ce('gift')} Promo kodni yuboring:",
             reply_markup=cancel_keyboard(text_service),
         )
 

@@ -10,12 +10,14 @@ from bot.filters import IsAdminFilter
 from bot.keyboards.inline import support_ticket_keyboard
 from bot.keyboards.reply import cancel_keyboard
 from bot.states import AdminState, SupportState
-from bot.ui.custom_emojis import ce
+from bot.ui.custom_emojis import ce, rich_ce
 from bot.ui.rich_views import (
     bot_send_rich_or_fallback,
+    build_panel_rich_message,
     build_support_ticket_rich_message,
+    send_rich_or_fallback,
 )
-from bot.ui.telegram_ui import safe_answer, safe_send_message
+from bot.ui.telegram_ui import safe_answer
 from config import Config
 from database.repositories import SupportTicketRepository
 from services.text_service import TextService
@@ -30,10 +32,22 @@ async def _prompt_for_support(
     message: Message, state: FSMContext, text_service: TextService
 ) -> None:
     await state.set_state(SupportState.waiting_for_message)
-    await safe_answer(
-        message,
+    fallback = (
         f"{ce('speech')} <b>Qo‘llab-quvvatlash</b>\n\n"
-        "Muammoni qisqacha yozib yuboring. Xabaringiz operatorlarga murojaat sifatida yuboriladi.",
+        "Muammoni qisqacha yozib yuboring. Xabaringiz operatorlarga murojaat sifatida yuboriladi."
+    )
+    await send_rich_or_fallback(
+        message,
+        build_panel_rich_message(
+            "Qo‘llab-quvvatlash",
+            "speech",
+            paragraphs=[
+                "Muammoni qisqacha yozib yuboring.",
+                "Xabaringiz operatorlarga murojaat sifatida yuboriladi.",
+            ],
+            footer=[rich_ce("hourglass"), " Xabar kutilmoqda"],
+        ),
+        fallback_html=fallback,
         reply_markup=cancel_keyboard(text_service),
     )
 
@@ -115,17 +129,37 @@ async def submit_support_ticket(
     await state.clear()
     if not notified_admins:
         support = html.escape(text_service.get_setting("support_username", "@admin"))
-        await safe_answer(
+        await send_rich_or_fallback(
             message,
-            f"{ce('warning')} Murojaat <code>#{ticket_id}</code> saqlandi, "
-            "lekin operatorlarga avtomatik yetkazilmadi.\n"
-            f"Bevosita aloqa: {support}",
+            build_panel_rich_message(
+                "Murojaat saqlandi",
+                "warning",
+                kv=[("Murojaat", f"#{ticket_id}")],
+                paragraphs=[
+                    "Operatorlarga avtomatik yetkazilmadi. Bevosita aloqa qiling.",
+                ],
+                footer=[rich_ce("speech"), f" Qo‘llab-quvvatlash: {support}"],
+            ),
+            fallback_html=(
+                f"{ce('warning')} Murojaat <code>#{ticket_id}</code> saqlandi, "
+                "lekin operatorlarga avtomatik yetkazilmadi.\n"
+                f"Bevosita aloqa: {support}"
+            ),
         )
         return
-    await safe_answer(
+    await send_rich_or_fallback(
         message,
-        f"{ce('check')} Murojaatingiz qabul qilindi. "
-        f"Murojaat raqami: <code>#{ticket_id}</code>.",
+        build_panel_rich_message(
+            "Murojaat qabul qilindi",
+            "check",
+            kv=[("Murojaat", f"#{ticket_id}")],
+            paragraphs=["Xabaringiz operatorlarga yuborildi."],
+            footer=[rich_ce("sparkle"), " Javob tez orada keladi"],
+        ),
+        fallback_html=(
+            f"{ce('check')} Murojaatingiz qabul qilindi. "
+            f"Murojaat raqami: <code>#{ticket_id}</code>."
+        ),
     )
 
 
@@ -174,11 +208,20 @@ async def close_support_ticket(
     if not await support_ticket_repo.close(ticket_id):
         await callback.answer("Murojaat allaqachon yopilgan.", show_alert=True)
         return
-    await safe_send_message(
+    await bot_send_rich_or_fallback(
         bot,
         int(ticket["user_id"]),
-        f"{ce('check')} Qo‘llab-quvvatlash murojaatingiz "
-        f"<code>#{ticket_id}</code> yopildi.",
+        build_panel_rich_message(
+            "Murojaat yopildi",
+            "check",
+            kv=[("Murojaat", f"#{ticket_id}")],
+            paragraphs=["Qo‘llab-quvvatlash murojaatingiz yopildi."],
+            footer=[rich_ce("sparkle"), " Yana yordam kerak bo‘lsa, /support"],
+        ),
+        fallback_html=(
+            f"{ce('check')} Qo‘llab-quvvatlash murojaatingiz "
+            f"<code>#{ticket_id}</code> yopildi."
+        ),
     )
     await callback.answer("Murojaat yopildi.")
 
@@ -211,11 +254,20 @@ async def send_ticket_reply(
         await safe_answer(message, "Murojaatga javob yuborib bo‘lmadi.")
         return
     try:
-        await safe_send_message(
+        await bot_send_rich_or_fallback(
             bot,
             int(ticket["user_id"]),
-            f"{ce('speech')} <b>Operator javobi · #{ticket_id}</b>\n\n"
-            f"{html.escape(reply)}",
+            build_panel_rich_message(
+                f"Operator javobi · #{ticket_id}",
+                "speech",
+                kv=[("Murojaat", f"#{ticket_id}")],
+                paragraphs=[reply],
+                footer=[rich_ce("sparkle"), " Operator javobi"],
+            ),
+            fallback_html=(
+                f"{ce('speech')} <b>Operator javobi · #{ticket_id}</b>\n\n"
+                f"{html.escape(reply)}"
+            ),
         )
     except Exception:
         logger.exception("Failed to deliver reply to support ticket %s", ticket_id)

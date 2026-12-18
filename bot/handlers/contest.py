@@ -23,8 +23,8 @@ from bot.keyboards.inline import (
 )
 from bot.keyboards.reply import ADMIN_BTN_CONTEST
 from bot.states import AdminState
-from bot.ui.custom_emojis import ce
-from bot.ui.telegram_ui import safe_send_message
+from bot.ui.custom_emojis import ce, rich_ce
+from bot.ui.rich_views import bot_send_rich_or_fallback, build_panel_rich_message
 from config import Config
 from database.repositories import AuditRepository, ContestRepository
 
@@ -407,12 +407,23 @@ async def contest_finish_confirm_cb(
         logger.warning("Failed to announce contest winner in channel: %s", exc)
 
     try:
-        await safe_send_message(
-            bot,
-            winner_id,
+        fallback = (
             f"{ce('crown')} <b>Tabriklaymiz!</b> Siz #{contest_id}-konkurs g'olibi bo'ldingiz!\n\n"
             + (f"Sovrin: <b>{html.escape(str(prize))}</b>\n\n" if prize else "")
-            + "Admin siz bilan aloqaga chiqadi.",
+            + "Admin siz bilan aloqaga chiqadi."
+        )
+        await bot_send_rich_or_fallback(
+            bot,
+            winner_id,
+            build_panel_rich_message(
+                "Konkurs g'olibi",
+                "crown",
+                kv=[("Konkurs", f"#{contest_id}")]
+                + ([("Sovrin", str(prize))] if prize else []),
+                paragraphs=["Tabriklaymiz! Admin siz bilan aloqaga chiqadi."],
+                footer=[rich_ce("party"), " Omad tilaymiz"],
+            ),
+            fallback_html=fallback,
         )
     except Exception as exc:
         logger.warning("Failed to DM contest winner %s: %s", winner_id, exc)

@@ -15,9 +15,10 @@ from bot.keyboards.reply import (
     main_menu_keyboard,
 )
 from bot.states import PostStarsState, TopupState
-from bot.ui.custom_emojis import EFFECT_CELEBRATION, ce
+from bot.ui.custom_emojis import EFFECT_CELEBRATION, ce, rich_ce
 from bot.ui.rich_views import (
     build_help_rich_message,
+    build_panel_rich_message,
     build_welcome_rich_message,
     send_rich_or_fallback,
 )
@@ -72,10 +73,22 @@ async def handle_channel_check(
         return
     await callback.answer("✅ A'zolik tasdiqlandi!")
     if callback.message:
-        await safe_answer(
-            callback.message,
+        fallback = (
             f"{ce('check')} <b>Kanal a'zoligi tasdiqlandi!</b>\n\n"
-            "Endi botdan bemalol foydalanishingiz mumkin.",
+            "Endi botdan bemalol foydalanishingiz mumkin."
+        )
+        await send_rich_or_fallback(
+            callback.message,
+            build_panel_rich_message(
+                "Kanal a'zoligi tasdiqlandi",
+                "check",
+                paragraphs=[
+                    "Tabriklaymiz! Endi botdan bemalol foydalanishingiz mumkin.",
+                    "Kerakli xizmatni pastdagi menyudan tanlang.",
+                ],
+                footer=[rich_ce("sparkle"), " FStars jamoasi sizni kutmoqda"],
+            ),
+            fallback_html=fallback,
         )
     deferred_update = take_deferred_update(callback.from_user.id)
     if deferred_update is not None:
@@ -91,11 +104,26 @@ async def handle_open_webapp(message: Message, config: Config) -> None:
             "Railway/server muhitida <code>WEBAPP_URL=https://your-domain</code> kiriting.",
         )
         return
-    await safe_answer(
-        message,
+    fallback = (
         f"{ce('rocket')} <b>FStars Ultimate WebApp</b>\n\n"
         f"{ce('star')} Stars • {ce('diamond')} Premium • {ce('chart_up')} SMM • {ce('gift')} Gift & NFT\n"
-        "Quyidagi tugma orqali Mini App’ni oching:",
+        "Quyidagi tugma orqali Mini App’ni oching:"
+    )
+    await send_rich_or_fallback(
+        message,
+        build_panel_rich_message(
+            "FStars Ultimate WebApp",
+            "rocket",
+            kv=[
+                ("Stars", "Postga va hisobga xarid"),
+                ("Premium", "Rasmiy obuna paketlari"),
+                ("SMM", "Katalog orqali buyurtmalar"),
+                ("Gift & NFT", "Sovg‘alar va NFT ijarasi"),
+            ],
+            paragraphs=["Quyidagi tugma orqali Mini App’ni oching:"],
+            footer=[rich_ce("sparkle"), " Tez, qulay va jonli narxlar"],
+        ),
+        fallback_html=fallback,
         reply_markup=webapp_inline_keyboard(config.webapp_url),
     )
 
@@ -188,17 +216,36 @@ async def _dispatch_deep_link(
         return True
     if deep_link == "poststars":
         await state.set_state(PostStarsState.waiting_for_link)
-        await safe_answer(
+        prompt_html = text_service.get_text("post_stars_ask_link")
+        await send_rich_or_fallback(
             message,
-            text_service.get_text("post_stars_ask_link"),
+            build_panel_rich_message(
+                "Postga stars yuborish",
+                "star",
+                paragraphs=[
+                    "Ommaviy Telegram kanal yoki guruh postining havolasini yuboring:",
+                    "Masalan: https://t.me/channel/123",
+                ],
+                footer=[rich_ce("hourglass"), " Havola qabul qilinmoqda"],
+            ),
+            fallback_html=prompt_html,
             reply_markup=cancel_keyboard(text_service),
         )
         return True
     if deep_link in {"topup", "pay", "balance"}:
         await state.set_state(TopupState.waiting_for_amount)
-        await safe_answer(
+        prompt_html = text_service.get_text("topup_ask_amount")
+        await send_rich_or_fallback(
             message,
-            text_service.get_text("topup_ask_amount"),
+            build_panel_rich_message(
+                "Hisobni to‘ldirish",
+                "card",
+                paragraphs=[
+                    "To‘ldirmoqchi bo‘lgan summani so‘mda kiriting (minimal 1 000 so‘m):",
+                ],
+                footer=[rich_ce("hourglass"), " Summa kutilmoqda"],
+            ),
+            fallback_html=prompt_html,
             reply_markup=cancel_keyboard(text_service),
         )
         return True
@@ -206,15 +253,34 @@ async def _dispatch_deep_link(
         rent_on = text_service.get_setting("apilarim_rent_enabled", "1") == "1"
         buy_on = text_service.get_setting("apilarim_nft_enabled", "1") == "1"
         if not (rent_on or buy_on):
-            await safe_answer(
+            await send_rich_or_fallback(
                 message,
-                f"{ce('warning')} NFT xizmatlari hozircha o‘chirilgan.",
+                build_panel_rich_message(
+                    "NFT xizmatlari o‘chirilgan",
+                    "warning",
+                    paragraphs=["NFT ijarasi va sotib olish hozircha mavjud emas."],
+                    footer=[rich_ce("sparkle"), " Boshqa xizmatlardan foydalaning"],
+                ),
+                fallback_html=f"{ce('warning')} NFT xizmatlari hozircha o‘chirilgan.",
                 reply_markup=main_menu_keyboard(text_service),
             )
             return True
-        await safe_answer(
+        await send_rich_or_fallback(
             message,
-            f"{ce('diamond')} <b>NFT bo‘limi</b>\n\nNFT'larni ijaraga oling yoki sotib oling:",
+            build_panel_rich_message(
+                "NFT bo‘limi",
+                "diamond",
+                kv=[
+                    ("Ijara", "tc:// ko‘rsatish bilan kunlik"),
+                    ("Sotib olish", "TON yoki username orqali"),
+                ],
+                paragraphs=["Kerakli rejimni tanlang:"],
+                footer=[rich_ce("sparkle"), " NFT katalogi ochilmoqda"],
+            ),
+            fallback_html=(
+                f"{ce('diamond')} <b>NFT bo‘limi</b>\n\n"
+                "NFT'larni ijaraga oling yoki sotib oling:"
+            ),
             reply_markup=apilarim_nft_menu_keyboard(),
         )
         return True
@@ -241,8 +307,15 @@ async def handle_cancel(
     if order_uid and message.from_user:
         await order_repo.cancel_pending_order(str(order_uid), message.from_user.id)
     await state.clear()
-    await safe_answer(
+    markup = admin_hub_keyboard() if is_admin_state else main_menu_keyboard(text_service)
+    await send_rich_or_fallback(
         message,
-        f"{ce('cross')} Amal bekor qilindi.",
-        reply_markup=admin_hub_keyboard() if is_admin_state else main_menu_keyboard(text_service),
+        build_panel_rich_message(
+            "Amal bekor qilindi",
+            "cross",
+            paragraphs=["Joriy amaliyot to‘xtatildi. Kerakli bo‘limni qayta tanlang."],
+            footer=[rich_ce("sparkle"), " Menyu tayyor"],
+        ),
+        fallback_html=f"{ce('cross')} Amal bekor qilindi.",
+        reply_markup=markup,
     )
