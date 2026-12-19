@@ -40,8 +40,8 @@ async def admin_go_backup(
         "Bot har kuni yarim tunda bazaning nusxasini primary admin'ga yuboradi.\n\n"
         f"{ce('outbox')} <b>Backup yaratish</b> — joriy bazaning nusxasini hoziroq yuboradi. "
         "Deploy'dan oldin bosing — shunda oxirgi o'zgarishlar ham saqlanadi.\n\n"
-        f"{ce('refresh')} <b>Tiklash</b> — menga oxirgi <code>bot_daily_backup.json</code> "
-        "yoki <code>bot_manual_backup.json</code> faylini yuboring, baza avtomatik tiklanadi."
+        f"{ce('refresh')} <b>Tiklash</b> — menga oxirgi <code>bot_daily_backup.db</code> "
+        "yoki <code>bot_manual_backup.db</code> faylini yuboring, baza avtomatik tiklanadi."
     )
     await render_admin_panel(
         callback.bot,
@@ -64,14 +64,14 @@ async def admin_backup_now(
         await callback.answer("Faqat super admin.", show_alert=True)
         return
     tmp_path = os.path.join(
-        tempfile.gettempdir(), f"fstars_manual_{os.getpid()}.json"
+        tempfile.gettempdir(), f"fstars_manual_{os.getpid()}.db"
     )
     try:
         await callback.answer("Backup yaratilmoqda...")
         await db.create_backup_snapshot(tmp_path)
         stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
         await callback.message.answer_document(
-            FSInputFile(tmp_path, filename="bot_manual_backup.json"),
+            FSInputFile(tmp_path, filename="bot_manual_backup.db"),
             caption=(
                 f"{ce('inbox')} Qo‘lda olingan baza nusxasi — {stamp}\n"
                 "Tiklash uchun bu faylni botga qayta yuboring."
@@ -98,14 +98,14 @@ async def restore_db_from_document(
 ) -> None:
     document = message.document
     file_name = (document.file_name or "").lower()
-    if not file_name.endswith(".json"):
+    if not file_name.endswith(".db"):
         return
     if not await admin_service.is_super(message.from_user.id):
         await message.answer("Faqat super admin baza tiklay oladi.")
         return
 
     tmp_path = os.path.join(
-        tempfile.gettempdir(), f"fstars_restore_{document.file_unique_id}.json"
+        tempfile.gettempdir(), f"fstars_restore_{document.file_unique_id}.db"
     )
     try:
         await message.answer("Baza tiklanmoqda, kuting...")

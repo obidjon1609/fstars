@@ -1,5 +1,5 @@
-"""Serverless runtime: builds services once per instance and serves the bot
-webhook, cron endpoints and the Mini App (aiohttp) behind a single ASGI app."""
+"""ASGI runtime: builds services once and serves the bot webhook, cron endpoints
+and Mini App (aiohttp) behind a single app."""
 
 import asyncio
 from datetime import datetime
@@ -15,6 +15,7 @@ import aiohttp
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
+from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import (
     BotCommand,
     FSInputFile,
@@ -24,7 +25,6 @@ from aiogram.types import (
 )
 from aiohttp import web
 
-from bot.fsm_storage import PostgresStorage
 from bot.handlers import get_main_router
 from bot.ui.custom_emojis import ce
 from config import Config, load_config
@@ -101,7 +101,7 @@ class Runtime:
             f"fstars-webhook:{config.bot_token}".encode()
         ).hexdigest()[:48]
 
-        db = DatabaseManager(config.database_url)
+        db = DatabaseManager(config.db_path)
         await db.connect()
         self.db = db
 
@@ -154,7 +154,7 @@ class Runtime:
         )
         self.bot = bot
 
-        dp = Dispatcher(storage=PostgresStorage(db))
+        dp = Dispatcher(storage=MemoryStorage())
         dp.include_router(get_main_router())
         dp.workflow_data.update(
             {
@@ -314,12 +314,12 @@ class Runtime:
         assert self.db and self.bot and self.config
         if not self.config.primary_admin_id:
             return
-        tmp_path = os.path.join(tempfile.gettempdir(), "fstars_daily.json")
+        tmp_path = os.path.join(tempfile.gettempdir(), "fstars_daily.db")
         try:
             await self.db.create_backup_snapshot(tmp_path)
             await self.bot.send_document(
                 self.config.primary_admin_id,
-                FSInputFile(tmp_path, filename="bot_daily_backup.json"),
+                FSInputFile(tmp_path, filename="bot_daily_backup.db"),
                 caption=f"{ce('inbox')} Kunlik avtomatik baza nusxasi ({datetime.now().strftime('%Y-%m-%d')})",
             )
         finally:

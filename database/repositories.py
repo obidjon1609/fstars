@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from database.pg import IntegrityError
+import sqlite3
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
@@ -366,7 +366,7 @@ class OrderRepository:
             )
             await conn.commit()
             return cursor.rowcount > 0
-        except IntegrityError:
+        except sqlite3.IntegrityError:
             await conn.rollback()
             return False
 
@@ -385,7 +385,7 @@ class OrderRepository:
             )
             await conn.commit()
             return cursor.rowcount > 0
-        except IntegrityError:
+        except sqlite3.IntegrityError:
             await conn.rollback()
             return False
 
@@ -792,7 +792,7 @@ class PromotionRepository:
             )
             await conn.commit()
             return True
-        except IntegrityError:
+        except sqlite3.IntegrityError:
             await conn.rollback()
             return False
 

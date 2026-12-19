@@ -1852,12 +1852,12 @@ async def send_db_backup_cb(
     callback: CallbackQuery, db: DatabaseManager
 ) -> None:
     tmp_path = os.path.join(
-        tempfile.gettempdir(), f"fstars_backup_{os.getpid()}.json"
+        tempfile.gettempdir(), f"fstars_backup_{os.getpid()}.db"
     )
     try:
         await db.create_backup_snapshot(tmp_path)
         await callback.message.answer_document(
-            FSInputFile(tmp_path, filename="bot_backup.json"),
+            FSInputFile(tmp_path, filename="bot_backup.db"),
             caption=f"{ce('inbox')} <b>Ma‘lumotlar bazasi zaxira nusxasi</b>",
         )
         await callback.answer()
