@@ -52,6 +52,15 @@ async def app(scope, receive, send):
             status = await runtime.handle_webhook(header_map, body)
             await _respond(send, status, [("content-type", "text/plain")], b"ok")
             return
+        if path == "/api/webhook/status" and scope["method"] == "GET":
+            status, payload = await runtime.handle_webhook_status(header_map)
+            await _respond(
+                send,
+                status,
+                [("content-type", "application/json")],
+                json.dumps(payload).encode(),
+            )
+            return
         if path.startswith("/api/cron/"):
             status, payload = await runtime.handle_cron(path, header_map)
             await _respond(

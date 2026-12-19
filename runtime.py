@@ -261,6 +261,37 @@ class Runtime:
             logger.exception("Webhook update failed")
         return 200
 
+    async def handle_webhook_status(self, headers: dict[str, str]) -> tuple[int, dict[str, Any]]:
+        assert self.config and self.bot
+        secret = self.config.cron_secret
+        provided = headers.get("authorization", "")
+        if not secret or not hmac.compare_digest(provided, f"Bearer {secret}"):
+            return 401, {"ok": False, "error": "unauthorized"}
+        base = self.config.webapp_url.rstrip("/")
+        if base.endswith("/app"):
+            base = base[: -len("/app")]
+        expected_url = f"{base}{WEBHOOK_PATH}"
+        try:
+            info = await self.bot.get_webhook_info()
+        except Exception as exc:
+            logger.warning("Webhook status failed: %s", exc)
+            return 502, {"ok": False, "error": "telegram_unreachable"}
+        last_error = (
+            info.last_error_date.isoformat() if info.last_error_date else None
+        )
+        return 200, {
+            "ok": True,
+            "configured": bool(info.url),
+            "url_matches": info.url == expected_url,
+            "expected_url": expected_url,
+            "current_url": info.url,
+            "pending_update_count": info.pending_update_count,
+            "last_error_date": last_error,
+            "last_error_message": info.last_error_message,
+            "max_connections": info.max_connections,
+            "allowed_updates": info.allowed_updates,
+        }
+
     async def handle_cron(self, path: str, headers: dict[str, str]) -> tuple[int, dict[str, Any]]:
         assert self.config and self.bot and self.order_service and self.pricing_service
         secret = self.config.cron_secret
