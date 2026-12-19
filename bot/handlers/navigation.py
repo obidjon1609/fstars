@@ -102,7 +102,7 @@ async def handle_open_webapp(message: Message, config: Config) -> None:
         await safe_answer(
             message,
             f"{ce('warning')} <code>WEBAPP_URL</code> sozlanmagan (HTTPS manzil kerak).\n"
-            "Railway/server muhitida <code>WEBAPP_URL=https://your-domain</code> kiriting.",
+            "Vercel/server muhitida <code>WEBAPP_URL=https://your-domain</code> kiriting.",
         )
         return
     fallback = (
