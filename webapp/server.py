@@ -7,7 +7,7 @@ import logging
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 import re
-from sqlite3 import IntegrityError
+from database.pg import IntegrityError
 import time
 from decimal import Decimal, ROUND_CEILING
 from typing import Any

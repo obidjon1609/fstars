@@ -1,8 +1,15 @@
-import asyncio
-import os
+import json
 from contextlib import asynccontextmanager
-import aiosqlite
+from typing import Any
+
 from bot.ui.custom_emojis import ce, ce_id
+from database.pg import (
+    PgConnection,
+    PgTransaction,
+    TS_NOW_SQL,
+    create_pool,
+    open_transaction,
+)
 
 
 DEFAULT_SETTINGS: dict[str, str] = {
@@ -213,278 +220,251 @@ DEFAULT_BOT_TEXTS: list[tuple[str, str, str, str, str | None]] = [
 ]
 
 
+_TS = f"TEXT DEFAULT ({TS_NOW_SQL})"
+
+SCHEMA_STATEMENTS: list[str] = [
+    f"""CREATE TABLE IF NOT EXISTS users (
+        user_id BIGINT PRIMARY KEY,
+        username TEXT,
+        full_name TEXT,
+        balance DOUBLE PRECISION DEFAULT 0.0,
+        total_spent DOUBLE PRECISION DEFAULT 0.0,
+        referrer_id BIGINT NULL,
+        referrals_count INTEGER DEFAULT 0,
+        register_bonus_paid INTEGER DEFAULT 0,
+        tc_account_link TEXT NULL,
+        created_at {_TS}
+    )""",
+    """CREATE TABLE IF NOT EXISTS products (
+        id BIGSERIAL PRIMARY KEY,
+        category TEXT NOT NULL,
+        api_code TEXT NULL,
+        title TEXT NOT NULL,
+        price_uzs INTEGER NOT NULL,
+        is_active INTEGER DEFAULT 1
+    )""",
+    f"""CREATE TABLE IF NOT EXISTS orders (
+        id BIGSERIAL,
+        order_uid TEXT UNIQUE NOT NULL,
+        user_id BIGINT NOT NULL,
+        order_type TEXT NOT NULL,
+        target TEXT NOT NULL,
+        quantity INTEGER DEFAULT 1,
+        amount_uzs INTEGER NOT NULL,
+        payment_method TEXT NOT NULL,
+        receipt_file_id TEXT NULL,
+        receipt_unique_id TEXT UNIQUE NULL,
+        external_order_id TEXT NULL,
+        status TEXT NOT NULL,
+        processed_by BIGINT NULL,
+        admin_messages_json TEXT NULL,
+        payment_tx TEXT NULL,
+        item_title TEXT NULL,
+        params_json TEXT NULL,
+        created_at {_TS}
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_orders_id ON orders(id)",
+    "CREATE INDEX IF NOT EXISTS idx_orders_user ON orders(user_id)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_payment_tx ON orders(payment_tx) WHERE payment_tx IS NOT NULL",
+    """CREATE TABLE IF NOT EXISTS bot_texts (
+        key TEXT PRIMARY KEY,
+        category TEXT NOT NULL,
+        label TEXT NOT NULL,
+        value TEXT NOT NULL,
+        custom_emoji_id TEXT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS system_settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    )""",
+    f"""CREATE TABLE IF NOT EXISTS audit_logs (
+        id BIGSERIAL PRIMARY KEY,
+        admin_id BIGINT NOT NULL,
+        action TEXT NOT NULL,
+        details TEXT NOT NULL,
+        created_at {_TS}
+    )""",
+    f"""CREATE TABLE IF NOT EXISTS contests (
+        id BIGSERIAL PRIMARY KEY,
+        admin_id BIGINT NOT NULL,
+        channel TEXT NOT NULL,
+        message_id BIGINT,
+        text TEXT NOT NULL,
+        prize TEXT,
+        status TEXT NOT NULL DEFAULT 'active',
+        winner_id BIGINT,
+        created_at {_TS}
+    )""",
+    f"""CREATE TABLE IF NOT EXISTS contest_participants (
+        contest_id BIGINT NOT NULL,
+        user_id BIGINT NOT NULL,
+        username TEXT,
+        joined_at {_TS},
+        PRIMARY KEY (contest_id, user_id)
+    )""",
+    f"""CREATE TABLE IF NOT EXISTS support_tickets (
+        id BIGSERIAL PRIMARY KEY,
+        user_id BIGINT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'open',
+        created_at {_TS},
+        updated_at {_TS}
+    )""",
+    f"""CREATE TABLE IF NOT EXISTS support_ticket_messages (
+        id BIGSERIAL PRIMARY KEY,
+        ticket_id BIGINT NOT NULL,
+        sender_id BIGINT NOT NULL,
+        body TEXT NOT NULL,
+        created_at {_TS}
+    )""",
+    f"""CREATE TABLE IF NOT EXISTS promo_codes (
+        code TEXT PRIMARY KEY,
+        credit_amount INTEGER NOT NULL,
+        max_uses INTEGER NOT NULL,
+        used_count INTEGER NOT NULL DEFAULT 0,
+        expires_at TEXT NULL,
+        created_by BIGINT NOT NULL,
+        is_active INTEGER NOT NULL DEFAULT 1,
+        created_at {_TS}
+    )""",
+    f"""CREATE TABLE IF NOT EXISTS promo_redemptions (
+        code TEXT NOT NULL,
+        user_id BIGINT NOT NULL,
+        redeemed_at {_TS},
+        PRIMARY KEY (code, user_id)
+    )""",
+    """CREATE TABLE IF NOT EXISTS fsm_state (
+        key TEXT PRIMARY KEY,
+        state TEXT NULL,
+        data TEXT NULL
+    )""",
+    f"""CREATE TABLE IF NOT EXISTS admins (
+        user_id BIGINT PRIMARY KEY,
+        role TEXT NOT NULL DEFAULT 'admin',
+        added_by BIGINT NULL,
+        created_at {_TS}
+    )""",
+]
+
+BACKUP_TABLES: list[str] = [
+    "users",
+    "products",
+    "orders",
+    "bot_texts",
+    "system_settings",
+    "audit_logs",
+    "contests",
+    "contest_participants",
+    "support_tickets",
+    "support_ticket_messages",
+    "promo_codes",
+    "promo_redemptions",
+    "admins",
+]
+SERIAL_TABLES = (
+    "products",
+    "orders",
+    "audit_logs",
+    "contests",
+    "support_tickets",
+    "support_ticket_messages",
+)
+
+
 class DatabaseManager:
-    def __init__(self, db_path: str) -> None:
-        self.db_path = db_path
-        self.conn: aiosqlite.Connection | None = None
-        self.tx_conn: aiosqlite.Connection | None = None
-        self.tx_lock = asyncio.Lock()
+    """PostgreSQL (Neon) manager exposing the sqlite-style API used by repositories."""
+
+    def __init__(self, dsn: str) -> None:
+        self.dsn = dsn
+        self.pool = None
+        self.conn: PgConnection | None = None
+        self._ready = False
 
     async def connect(self) -> None:
-        db_dir = os.path.dirname(self.db_path)
-        if db_dir:
-            os.makedirs(db_dir, exist_ok=True)
-        self.conn = await aiosqlite.connect(self.db_path, isolation_level=None)
-        self.conn.row_factory = aiosqlite.Row
-        await self.conn.execute("PRAGMA journal_mode=WAL;")
-        await self.conn.execute("PRAGMA synchronous=NORMAL;")
-        await self.conn.execute("PRAGMA foreign_keys=ON;")
-        await self.conn.execute("PRAGMA busy_timeout=5000;")
+        if not self.dsn:
+            raise RuntimeError("DATABASE_URL is not configured")
+        self.pool = create_pool(self.dsn)
+        await self.pool.open(wait=True, timeout=30)
+        self.conn = PgConnection(self.pool)
         await self._create_tables()
         await self._seed_defaults()
-        await self.conn.commit()
-        self.tx_conn = await aiosqlite.connect(self.db_path, isolation_level=None)
-        self.tx_conn.row_factory = aiosqlite.Row
-        await self.tx_conn.execute("PRAGMA foreign_keys=ON;")
-        await self.tx_conn.execute("PRAGMA busy_timeout=5000;")
 
     async def close(self) -> None:
-        for conn in (self.tx_conn, self.conn):
-            if conn is not None:
-                await conn.close()
-        self.tx_conn = None
+        if self.pool is not None:
+            await self.pool.close()
+        self.pool = None
         self.conn = None
 
-    def get_connection(self) -> aiosqlite.Connection:
+    def get_connection(self) -> PgConnection:
         if self.conn is None:
             raise RuntimeError("Database connection is not initialized")
         return self.conn
 
     @asynccontextmanager
     async def transaction(self):
-        """Run a multi-statement IMMEDIATE transaction on a dedicated connection.
-
-        The shared connection is autocommit-only. Transactions are serialized
-        through ``tx_lock`` so concurrent handlers cannot interleave statements
-        inside one SQLite transaction.
-        """
-        if self.tx_conn is None:
+        """Explicit transaction, serialized cluster-wide by an advisory lock."""
+        if self.pool is None:
             raise RuntimeError("Database connection is not initialized")
-        async with self.tx_lock:
-            conn = self.tx_conn
-            await conn.execute("BEGIN IMMEDIATE")
-            try:
-                yield conn
-            finally:
-                if conn.in_transaction:
-                    await conn.rollback()
+        async with open_transaction(self.pool) as tx:
+            yield tx
 
     async def create_backup_snapshot(self, dest_path: str) -> str:
+        """Dump every table to a JSON file (portable logical backup)."""
         conn = self.get_connection()
-        dest_dir = os.path.dirname(dest_path)
-        if dest_dir:
-            os.makedirs(dest_dir, exist_ok=True)
-        if os.path.exists(dest_path):
-            os.remove(dest_path)
-        backup_conn = await aiosqlite.connect(dest_path)
-        try:
-            await conn.backup(backup_conn)
-            await backup_conn.commit()
-        finally:
-            await backup_conn.close()
+        dump: dict[str, list[dict[str, Any]]] = {}
+        for table in BACKUP_TABLES:
+            cursor = await conn.execute(f'SELECT * FROM "{table}"')
+            dump[table] = [dict(row) for row in await cursor.fetchall()]
+        with open(dest_path, "w", encoding="utf-8") as fh:
+            json.dump(dump, fh, ensure_ascii=False, default=str)
         return dest_path
 
     async def restore_from_backup(self, backup_path: str) -> dict[str, int]:
-        """Replace all table data with the contents of a backup SQLite file."""
-        backup = await aiosqlite.connect(
-            f"file:{backup_path}?mode=ro", uri=True
-        )
-        try:
-            cursor = await backup.execute(
-                "SELECT name FROM sqlite_master WHERE type = 'table' "
-                "AND name NOT LIKE 'sqlite_stat%'"
-            )
-            tables = [str(row[0]) for row in await cursor.fetchall()]
-            schemas: dict[str, list[str]] = {}
-            for table in tables:
-                info = await backup.execute(f'PRAGMA table_info("{table}")')
-                schemas[table] = [str(row[1]) for row in await info.fetchall()]
-        finally:
-            await backup.close()
-
-        escaped = backup_path.replace("'", "''")
+        """Replace table data with the contents of a JSON backup file."""
+        with open(backup_path, "r", encoding="utf-8") as fh:
+            dump = json.load(fh)
+        if not isinstance(dump, dict):
+            raise ValueError("Invalid backup file")
         restored: dict[str, int] = {}
-        try:
-            async with self.transaction() as conn:
-                await conn.execute(f"ATTACH DATABASE '{escaped}' AS backup")
-                for table, backup_cols in schemas.items():
-                    info = await conn.execute(f'PRAGMA table_info("{table}")')
-                    main_cols = [str(row[1]) for row in await info.fetchall()]
-                    common = [c for c in main_cols if c in set(backup_cols)]
-                    if not common:
+        async with self.transaction() as conn:
+            for table in BACKUP_TABLES:
+                rows = dump.get(table)
+                if not isinstance(rows, list):
+                    continue
+                info = await conn.execute(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema = current_schema() AND table_name = ?",
+                    (table,),
+                )
+                main_cols = {str(r["column_name"]) for r in await info.fetchall()}
+                await conn.execute(f'DELETE FROM "{table}"')
+                count = 0
+                for row in rows:
+                    cols = [c for c in row if c in main_cols]
+                    if not cols:
                         continue
-                    cols = ", ".join(f'"{c}"' for c in common)
-                    await conn.execute(f'DELETE FROM "{table}"')
-                    cursor = await conn.execute(
-                        f'INSERT INTO "{table}" ({cols}) '
-                        f'SELECT {cols} FROM backup."{table}"'
+                    names = ", ".join(f'"{c}"' for c in cols)
+                    marks = ", ".join("?" for _ in cols)
+                    await conn.execute(
+                        f'INSERT INTO "{table}" ({names}) VALUES ({marks})',
+                        tuple(row[c] for c in cols),
                     )
-                    restored[table] = cursor.rowcount
-                await conn.commit()
-        finally:
-            if self.tx_conn is not None:
-                try:
-                    await self.tx_conn.execute("DETACH DATABASE backup")
-                except Exception:
-                    pass
+                    count += 1
+                restored[table] = count
+            for table in SERIAL_TABLES:
+                await conn.execute(
+                    f"SELECT setval(pg_get_serial_sequence('{table}', 'id'), "
+                    f"COALESCE((SELECT MAX(id) FROM {table}), 0) + 1, false)"
+                )
+            await conn.commit()
         return restored
 
     async def _create_tables(self) -> None:
         conn = self.get_connection()
-        await conn.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS users (
-                user_id INTEGER PRIMARY KEY,
-                username TEXT,
-                full_name TEXT,
-                balance REAL DEFAULT 0.0,
-                total_spent REAL DEFAULT 0.0,
-                referrer_id INTEGER NULL,
-                referrals_count INTEGER DEFAULT 0,
-                register_bonus_paid INTEGER DEFAULT 0,
-                tc_account_link TEXT NULL,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            );
-
-            CREATE TABLE IF NOT EXISTS products (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                category TEXT NOT NULL,
-                api_code TEXT NULL,
-                title TEXT NOT NULL,
-                price_uzs INTEGER NOT NULL,
-                is_active INTEGER DEFAULT 1
-            );
-
-            CREATE TABLE IF NOT EXISTS orders (
-                order_uid TEXT UNIQUE NOT NULL,
-                user_id INTEGER NOT NULL,
-                order_type TEXT NOT NULL,
-                target TEXT NOT NULL,
-                quantity INTEGER DEFAULT 1,
-                amount_uzs INTEGER NOT NULL,
-                payment_method TEXT NOT NULL,
-                receipt_file_id TEXT NULL,
-                receipt_unique_id TEXT UNIQUE NULL,
-                external_order_id TEXT NULL,
-                status TEXT NOT NULL,
-                processed_by INTEGER NULL,
-                admin_messages_json TEXT NULL,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            );
-
-            CREATE TABLE IF NOT EXISTS bot_texts (
-                key TEXT PRIMARY KEY,
-                category TEXT NOT NULL,
-                label TEXT NOT NULL,
-                value TEXT NOT NULL,
-                custom_emoji_id TEXT NULL
-            );
-
-            CREATE TABLE IF NOT EXISTS system_settings (
-                key TEXT PRIMARY KEY,
-                value TEXT NOT NULL
-            );
-
-            CREATE TABLE IF NOT EXISTS audit_logs (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                admin_id INTEGER NOT NULL,
-                action TEXT NOT NULL,
-                details TEXT NOT NULL,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            );
-
-            CREATE TABLE IF NOT EXISTS contests (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                admin_id INTEGER NOT NULL,
-                channel TEXT NOT NULL,
-                message_id INTEGER,
-                text TEXT NOT NULL,
-                prize TEXT,
-                status TEXT NOT NULL DEFAULT 'active',
-                winner_id INTEGER,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            );
-
-            CREATE TABLE IF NOT EXISTS contest_participants (
-                contest_id INTEGER NOT NULL,
-                user_id INTEGER NOT NULL,
-                username TEXT,
-                joined_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                PRIMARY KEY (contest_id, user_id)
-            );
-
-            CREATE TABLE IF NOT EXISTS support_tickets (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_id INTEGER NOT NULL,
-                status TEXT NOT NULL DEFAULT 'open',
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            );
-
-            CREATE TABLE IF NOT EXISTS support_ticket_messages (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                ticket_id INTEGER NOT NULL,
-                sender_id INTEGER NOT NULL,
-                body TEXT NOT NULL,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            );
-
-            CREATE TABLE IF NOT EXISTS promo_codes (
-                code TEXT PRIMARY KEY,
-                credit_amount INTEGER NOT NULL,
-                max_uses INTEGER NOT NULL,
-                used_count INTEGER NOT NULL DEFAULT 0,
-                expires_at TIMESTAMP NULL,
-                created_by INTEGER NOT NULL,
-                is_active INTEGER NOT NULL DEFAULT 1,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            );
-
-            CREATE TABLE IF NOT EXISTS promo_redemptions (
-                code TEXT NOT NULL,
-                user_id INTEGER NOT NULL,
-                redeemed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                PRIMARY KEY (code, user_id)
-            );
-
-            CREATE TABLE IF NOT EXISTS admins (
-                user_id INTEGER PRIMARY KEY,
-                role TEXT NOT NULL DEFAULT 'admin',
-                added_by INTEGER NULL,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            );
-
-            """
-        )
-        cursor = await conn.execute("PRAGMA table_info(users)")
-        user_cols = {row["name"] for row in await cursor.fetchall()}
-        if "register_bonus_paid" not in user_cols:
-            await conn.execute(
-                "ALTER TABLE users ADD COLUMN register_bonus_paid INTEGER DEFAULT 0"
-            )
-        if "tc_account_link" not in user_cols:
-            await conn.execute(
-                "ALTER TABLE users ADD COLUMN tc_account_link TEXT NULL"
-            )
-        order_cursor = await conn.execute("PRAGMA table_info(orders)")
-        order_cols = {row["name"] for row in await order_cursor.fetchall()}
-        if "payment_tx" not in order_cols:
-            await conn.execute(
-                "ALTER TABLE orders ADD COLUMN payment_tx TEXT NULL"
-            )
-        if "item_title" not in order_cols:
-            await conn.execute(
-                "ALTER TABLE orders ADD COLUMN item_title TEXT NULL"
-            )
-        if "params_json" not in order_cols:
-            await conn.execute(
-                "ALTER TABLE orders ADD COLUMN params_json TEXT NULL"
-            )
-        await conn.execute(
-            "CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_payment_tx ON orders(payment_tx) WHERE payment_tx IS NOT NULL"
-        )
+        for statement in SCHEMA_STATEMENTS:
+            await conn.execute(statement)
 
     async def _seed_defaults(self) -> None:
+        conn = self.get_connection()
         conn = self.get_connection()
         cursor = await conn.execute(
             "SELECT key, value FROM system_settings WHERE key IN (?, ?, ?)",
