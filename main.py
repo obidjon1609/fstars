@@ -240,6 +240,7 @@ async def main() -> None:
     backup_task = asyncio.create_task(daily_backup_loop(bot, db, config))
     pricing_task = asyncio.create_task(pricing_service.run())
     try:
+        await bot.delete_webhook()
         await dp.start_polling(bot)
     finally:
         backup_task.cancel()
