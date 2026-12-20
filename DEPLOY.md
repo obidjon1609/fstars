@@ -7,9 +7,7 @@ cp .env.example .env
 ```
 
 `.env` faylida kamida `BOT_TOKEN`, `ADMIN_IDS`, `APILARIM_API_KEY` va `WEBAPP_URL` (`https://...`) qiymatlarini kiriting.
-SQLite bazasi `DB_PATH` yo'lida saqlanadi. Docker konteynerida `DB_PATH=/app/data/bot.db` avtomatik o'rnatiladi va `fstars_data` volume ichida saqlanadi.
-
-Render’da bazani deploy/restartlardan saqlash uchun `/var/data` ga persistent disk ulang va `DB_PATH=/var/data/bot.db` muhit o‘zgaruvchisini o‘rnating.
+Docker konteynerida `DB_PATH=/app/data/bot.db` avtomatik o'rnatiladi va `fstars_data` volume ichida saqlanadi.
 
 ## 2. Ishga tushirish (Build & Run)
 

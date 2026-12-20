@@ -3,7 +3,6 @@ from datetime import datetime
 import html
 import json
 import logging
-import os
 import secrets
 from typing import Any
 from aiogram import Bot
@@ -61,28 +60,11 @@ class OrderService:
     def _spawn_poll_task(
         self, bot: Bot, order: dict[str, Any], external_id: str
     ) -> None:
-        if os.getenv("VERCEL"):
-            return  # serverless: the cron tick finalizes processing orders
         task = asyncio.create_task(
             self._poll_post_stars_status(bot, order, external_id)
         )
         self._background_tasks.add(task)
         task.add_done_callback(self._background_tasks.discard)
-
-    async def check_pending_orders(self, bot: Bot) -> int:
-        """Single pass over processing post-stars orders (called by cron)."""
-        pending = await self.order_repo.get_processing_post_stars_orders()
-        finished = 0
-        for order in pending:
-            ext_id = str(order.get("external_order_id") or "")
-            if not ext_id:
-                continue
-            try:
-                if await self._check_post_stars_once(bot, order, ext_id):
-                    finished += 1
-            except Exception:
-                logger.exception("Pending order check failed: %s", order.get("order_uid"))
-        return finished
 
     async def resume_pending_polls(self, bot: Bot) -> None:
         pending = await self.order_repo.get_processing_post_stars_orders()
@@ -340,100 +322,91 @@ class OrderService:
             except Exception:
                 pass
 
-    async def _check_post_stars_once(
-        self, bot: Bot, order: dict[str, Any], external_id: str
-    ) -> bool:
-        """One status check. True when the order reached a final state."""
-        order_uid = order["order_uid"]
-        user_id = int(order["user_id"])
-        amount_uzs = int(order["amount_uzs"])
-        quantity = int(order["quantity"])
-        fresh = await self.order_repo.get_by_uid(order_uid)
-        if fresh is None or fresh.get("status") != "processing":
-            return True
-        resp = await self.gifter_service.get_order_status(external_id)
-        if not resp.get("ok"):
-            return False
-        result = resp.get("result") or {}
-        status = str(result.get("status", "processing"))
-        if status == "processing":
-            return False
-
-        if status == "done":
-            await self.order_repo.update_status(order_uid, "completed")
-            await self.referral_service.award_bonus_for_order(
-                bot, user_id, amount_uzs
-            )
-            try:
-                await bot.send_message(
-                    user_id,
-                    f"{ce('check')} <b>Buyurtma bajarildi!</b>\n\n"
-                    f"{ce('card')} Buyurtma: <code>{html.escape(order_uid)}</code>\n"
-                    f"{ce('star')} Postga <b>{quantity}</b> ta stars muvaffaqiyatli yuborildi!",
-                    message_effect_id=EFFECT_CELEBRATION,
-                )
-            except Exception as exc:
-                logger.warning("Notify done failed for %s: %s", order_uid, exc)
-            return True
-
-        if status == "partial":
-            await self.order_repo.update_status(order_uid, "partial")
-            delivered = int(
-                result.get("sent")
-                if result.get("sent") is not None
-                else (result.get("delivered_stars") or 0)
-            )
-            refund_ratio = max(0.0, (quantity - delivered) / max(1, quantity))
-            refund_uzs = round(amount_uzs * refund_ratio)
-            if refund_uzs > 0:
-                await self.user_repo.credit_balance(user_id, float(refund_uzs))
-                await self.user_repo.add_total_spent(user_id, -float(refund_uzs))
-            await self.referral_service.award_bonus_for_order(
-                bot, user_id, max(0, amount_uzs - refund_uzs)
-            )
-            try:
-                await bot.send_message(
-                    user_id,
-                    f"{ce('warning')} <b>Buyurtma qisman bajarildi</b>\n\n"
-                    f"{ce('card')} Buyurtma: <code>{html.escape(order_uid)}</code>\n"
-                    f"{ce('star')} Yuborildi: <b>{delivered}/{quantity}</b>\n"
-                    f"{ce('money')} Qolgan summa (<b>{refund_uzs:,} so‘m</b>) balansingizga qaytarildi.",
-                )
-            except Exception as exc:
-                logger.warning("Notify partial failed for %s: %s", order_uid, exc)
-            return True
-
-        if status == "review":
-            await self.order_repo.update_status(order_uid, "review")
-            try:
-                await bot.send_message(
-                    user_id,
-                    f"{ce('hourglass')} <b>Buyurtma tekshiruvda</b>\n\n"
-                    f"{ce('card')} Buyurtma: <code>{html.escape(order_uid)}</code>\n"
-                    "Holat bo‘yicha tez orada xabar beramiz.",
-                )
-            except Exception as exc:
-                logger.warning("Notify review failed for %s: %s", order_uid, exc)
-            return True
-
-        order_err = extract_error_code(result.get("error"), default=status)
-        await self.order_repo.update_status(order_uid, "api_failed")
-        await self.user_repo.credit_balance(user_id, float(amount_uzs))
-        await self.user_repo.add_total_spent(user_id, -float(amount_uzs))
-        await self._notify_user_api_error(bot, order, order_err)
-        await self._notify_admins_api_error(bot, order, order_err)
-        return True
-
     async def _poll_post_stars_status(
         self, bot: Bot, order: dict[str, Any], external_id: str
     ) -> None:
         order_uid = order["order_uid"]
+        user_id = int(order["user_id"])
+        amount_uzs = int(order["amount_uzs"])
+        quantity = int(order["quantity"])
+
         # 20 * 3s (60s) + 18 * 10s (180s) = ~4 minutes progressive polling
         delays = [3] * 20 + [10] * 18
         for delay in delays:
             await asyncio.sleep(delay)
-            if await self._check_post_stars_once(bot, order, external_id):
+            resp = await self.gifter_service.get_order_status(external_id)
+            if not resp.get("ok"):
+                continue
+            result = resp.get("result") or {}
+            status = str(result.get("status", "processing"))
+            if status == "processing":
+                continue
+
+            if status == "done":
+                await self.order_repo.update_status(order_uid, "completed")
+                await self.referral_service.award_bonus_for_order(
+                    bot, user_id, amount_uzs
+                )
+                try:
+                    await bot.send_message(
+                        user_id,
+                        f"{ce('check')} <b>Buyurtma bajarildi!</b>\n\n"
+                        f"{ce('card')} Buyurtma: <code>{html.escape(order_uid)}</code>\n"
+                        f"{ce('star')} Postga <b>{quantity}</b> ta stars muvaffaqiyatli yuborildi!",
+                        message_effect_id=EFFECT_CELEBRATION,
+                    )
+                except Exception as exc:
+                    logger.warning("Notify done failed for %s: %s", order_uid, exc)
                 return
+
+            if status == "partial":
+                await self.order_repo.update_status(order_uid, "partial")
+                delivered = int(
+                    result.get("sent")
+                    if result.get("sent") is not None
+                    else (result.get("delivered_stars") or 0)
+                )
+                refund_ratio = max(0.0, (quantity - delivered) / max(1, quantity))
+                refund_uzs = round(amount_uzs * refund_ratio)
+                if refund_uzs > 0:
+                    await self.user_repo.credit_balance(user_id, float(refund_uzs))
+                    await self.user_repo.add_total_spent(user_id, -float(refund_uzs))
+                await self.referral_service.award_bonus_for_order(
+                    bot, user_id, max(0, amount_uzs - refund_uzs)
+                )
+                try:
+                    await bot.send_message(
+                        user_id,
+                        f"{ce('warning')} <b>Buyurtma qisman bajarildi</b>\n\n"
+                        f"{ce('card')} Buyurtma: <code>{html.escape(order_uid)}</code>\n"
+                        f"{ce('star')} Yuborildi: <b>{delivered}/{quantity}</b>\n"
+                        f"{ce('money')} Qolgan summa (<b>{refund_uzs:,} so‘m</b>) balansingizga qaytarildi.",
+                    )
+                except Exception as exc:
+                    logger.warning("Notify partial failed for %s: %s", order_uid, exc)
+                return
+
+            if status == "review":
+                await self.order_repo.update_status(order_uid, "review")
+                try:
+                    await bot.send_message(
+                        user_id,
+                        f"{ce('hourglass')} <b>Buyurtma tekshiruvda</b>\n\n"
+                        f"{ce('card')} Buyurtma: <code>{html.escape(order_uid)}</code>\n"
+                        "Holat bo‘yicha tez orada xabar beramiz.",
+                    )
+                except Exception as exc:
+                    logger.warning("Notify review failed for %s: %s", order_uid, exc)
+                return
+
+            order_err = extract_error_code(result.get("error"), default=status)
+            await self.order_repo.update_status(order_uid, "api_failed")
+            await self.user_repo.credit_balance(user_id, float(amount_uzs))
+            await self.user_repo.add_total_spent(user_id, -float(amount_uzs))
+            await self._notify_user_api_error(bot, order, order_err)
+            await self._notify_admins_api_error(bot, order, order_err)
+            return
+
         logger.warning("Order %s still processing after polling timeout", order_uid)
 
     async def _notify_user_api_error(

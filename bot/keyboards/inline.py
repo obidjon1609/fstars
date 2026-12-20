@@ -1290,19 +1290,3 @@ def admin_admin_role_keyboard(user_id: int) -> InlineKeyboardMarkup:
             _admin_back_row()[0],
         ]
     )
-
-
-def admin_backup_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                _build_inline_button(
-                    text="📦 Backup yaratish",
-                    callback_data="adm_backup:now",
-                    style="primary",
-                    icon_custom_emoji_id=ce_id("inbox"),
-                ),
-            ],
-            _admin_back_row()[0],
-        ]
-    )

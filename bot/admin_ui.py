@@ -34,7 +34,6 @@ ADMIN_MENU_LABELS: dict[str, str] = {
     "growth:loyalty": "Sodiqlik",
     "services": "Xizmatlar",
     "admins": "Adminlar",
-    "backup": "Baza zaxirasi",
     "contests": "Konkurslar",
     "contests:list": "Konkurslar ro‘yxati",
     "contests:detail": "Konkurs tafsiloti",
@@ -50,7 +49,6 @@ ADMIN_MENU_TREE: dict[str, tuple[tuple[str, str, str], ...]] = {
         ("content", "Matn va xabarlar", "memo"),
         ("growth", "Rag‘bat", "gift"),
         ("admins", "Adminlar", "users"),
-        ("backup", "Baza zaxirasi", "inbox"),
         ("contests", "Konkurslar", "trophy"),
     ),
     "orders": (
@@ -102,7 +100,6 @@ ADMIN_MENU_PARENTS: dict[str, str] = {
     "growth:loyalty": "growth",
     "services": "settings:general",
     "admins": "menu",
-    "backup": "menu",
     "contests": "menu",
     "contests:list": "contests",
     "contests:detail": "contests:list",

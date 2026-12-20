@@ -13,8 +13,6 @@ class Config:
     gifter_api_url: str
     gifter_api_key: str
     db_path: str
-    webhook_secret: str = ""
-    cron_secret: str = ""
     apilarim_api_url: str = "https://69544e6345d5c.xvest5.ru/ApilarimBot/api/v2"
     apilarim_api_key: str = ""
     webapp_host: str = "0.0.0.0"
@@ -65,8 +63,6 @@ def load_config() -> Config:
         gifter_api_url=gifter_api_url,
         gifter_api_key=gifter_api_key,
         db_path=db_path,
-        webhook_secret=os.getenv("WEBHOOK_SECRET", "").strip(),
-        cron_secret=os.getenv("CRON_SECRET", "").strip(),
         webapp_host=webapp_host,
         webapp_port=webapp_port,
         webapp_url=webapp_url,
