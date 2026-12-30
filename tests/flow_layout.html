@@ -38,6 +38,25 @@ function offline() {
 }
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const display=document.querySelector("#status");
+let scrollSample = "";
+async function measureScroll(w, d) {
+  const start=w.scrollY;
+  const distance=Math.min(1200,d.documentElement.scrollHeight-w.innerHeight-start);
+  if (distance < 1) return "No scroll range";
+  const frames=[];
+  const begin=performance.now();
+  while(frames.length<32 && performance.now()-begin<4000){
+    const stamp = await Promise.race([new Promise(resolve => w.requestAnimationFrame(resolve)), sleep(500)]);
+    if (stamp == null) break;
+    frames.push(stamp);
+    w.scrollTo({top:start+distance*frames.length/32, behavior:"instant"});
+  }
+  w.scrollTo({top:start,behavior:"instant"});
+  if (frames.length<32) return "Browser throttled, FPS unavailable";
+  const gaps=frames.slice(1).map((t,i)=>t-frames[i]);
+  const rate=Math.round(1000*gaps.length/(frames.at(-1)-frames[0]));
+  return "32 frames · "+rate+" fps · longest gap "+Math.round(Math.max(...gaps))+" ms";
+}
 async function run(){
   const root=location.pathname.startsWith("/static/")?"/static/":"/webapp/static/";
   const index=await (await fetch(root+"index.html")).text();
@@ -79,10 +98,12 @@ async function run(){
       check(rect(balance).right <= rect(header).right + 1 && fits(balance),"balance fit");
       check([...d.querySelectorAll(".top-utilities button")].every(el=>rect(el).height>=44 && rect(el).width>=44),"top targets");
       if (width<1024) {
-        check(rect(dock).bottom<=height-20,"bottom safe area");
+        check(rect(dock).bottom<=height-22,"bottom safe area "+Math.round(height-rect(dock).bottom)+"px");
+        check(w.getComputedStyle(dock.parentElement).transform==="none","dock has transformed parent");
         check(rect(dock).width<=width+1,"dock width");
         check([...d.querySelectorAll(".dock-btn")].every(el=>rect(el).width>=44 && rect(el).height>=44),"dock targets");
       }
+      if(width===390) scrollSample = await measureScroll(w,d);
       w.scrollTo({top:d.documentElement.scrollHeight,behavior:"instant"});
       await sleep(140);
       const last=d.querySelector(".flow-rent-card:last-child .product-action-btn");
@@ -94,6 +115,14 @@ async function run(){
       check(body.scrollWidth<=body.clientWidth+1,"sheet width");
       body.scrollTop=body.scrollHeight;
       check(!!$("#sheet-rent-buy") && rect($("#sheet-rent-buy")).bottom<=rect(dlg).bottom+1,"sheet action");
+      const reviewButton=$("#sheet-rent-buy");
+      if (reviewButton && !reviewButton.disabled) {
+        reviewButton.click();
+        await sleep(100);
+        const review=$("#rent-review");
+        check(!review.hidden && review.textContent.replace(/\s/g,"").includes("37037034"),"review total");
+        check(body.scrollWidth<=body.clientWidth+1 && fits(reviewButton),"review fit");
+      } else failures.push("no verified quote");
       dlg.close();
       await sleep(260);
       card.scrollIntoView({block:"center",behavior:"instant"});
@@ -101,7 +130,7 @@ async function run(){
     if (!failures.length) passed++;
     display.textContent+=width+" × "+height+"  "+(failures.length?failures.join(", "):"PASS")+"\n";
   }
-  display.textContent+="Completed "+passed+"/"+sizes.length;
+  display.textContent+="Completed "+passed+"/"+sizes.length+"\n390 px scroll · "+scrollSample;
   document.title="FStars Flow "+passed+"/"+sizes.length;
   window.scrollTo({top:0,behavior:"instant"});
 }

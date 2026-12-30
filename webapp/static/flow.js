@@ -46,6 +46,13 @@
     return { total, days, daily: amount(raw.daily_uzs), address };
   }
 
+  function purchaseState(result) {
+    const states = [result?.status, result?.order?.status].filter(Boolean).map(norm);
+    if (states.some(s => ["failed","rejected","error","cancelled","canceled","api_failed","refunded"].includes(s))) return "failed";
+    const done = ["active","success","completed","done","delivered","rented","extended"];
+    return states.length && states.every(s => done.includes(s)) ? "completed" : "pending";
+  }
+
   function listingPage(oldItems, items) {
     const seen = new Set(oldItems.map(x => x.nft_address));
     return items.filter(x => {
@@ -72,6 +79,16 @@
     return typeof until === "string" && /T.*(?:Z|[+-]\d\d:\d\d)$/i.test(until) && Date.parse(until) <= now;
   }
 
+  function rentalState(item, now = Date.now()) {
+    const status = norm(item.rental_status || item.status);
+    if (["cancelled","canceled","refunded","failed","rejected","error","pending","queued","processing","review"].includes(status))
+      return status === "canceled" ? "cancelled" : status;
+    if (["expired","ended","returned","terminated","finished","completed"].includes(norm(item.rental_status))
+        || ended(item, now)) return "ended";
+    // /rent/my is the provider's active feed. A payment receipt alone never enters here.
+    return "active";
+  }
+
   function history(data, user, now = Date.now()) {
     const rows = {active:[], ended:[], orders:[]};
     if (!user?.user_id) return rows;
@@ -89,12 +106,13 @@
       if (id && ids.has(id)) continue;
       if (id) ids.add(id);
       const order = byId.get(id);
-      const past = ended(r, now);
-      rows[past ? "ended" : "active"].push({
+      const status = rentalState(r, now);
+      const group = status === "active" || status === "ended" ? status : "orders";
+      rows[group].push({
         id, name: r.nft_name || order?.params?.nft_name || r.nft_address || id,
         days: amount(r.days || r.rent_days || order?.params?.days),
         cost: amount(order?.customer_sale_price_uzs || r.customer_sale_price_uzs || r.paid_uzs),
-        date: r.end_date || r.ends_at || r.expires_at, status: past ? "ended" : "active",
+        date: r.end_date || r.ends_at || r.expires_at, status, rental: true,
       });
     }
     for (const o of [...orders, ...(data.local_orders || []).filter(o=>o && ["nft_rent","apilarim_rent"].includes(o.order_type))]) {
@@ -125,7 +143,7 @@
     return { changed, snapshot: Array.from(old).slice(-200) };
   }
 
-  const lib = { amount, availability, includes, query, quote, listingPage, preference, ended, history, changes };
+  const lib = { amount, availability, includes, query, quote, purchaseState, listingPage, preference, ended, rentalState, history, changes };
   if (typeof module !== "undefined" && module.exports) module.exports = lib;
   else window.FStarsFlow = Object.freeze(lib);
 })();

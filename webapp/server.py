@@ -1594,7 +1594,7 @@ def _pricing_payload(resp: dict[str, Any]) -> dict[str, Any] | None:
     if not resp.get("ok"):
         return None
     result = resp.get("result")
-    if isinstance(result, dict) and result.get("stars"):
+    if isinstance(result, dict) and (result.get("stars") or result.get("premium")):
         return result
     return resp
 
@@ -1810,6 +1810,22 @@ def _priced_gift_catalog(
     return {**response, "result": {**result, key: gifts}}
 
 
+def _purchase_confirmed(data: dict[str, Any]) -> bool:
+    """An accepted request or payment does not itself prove fulfilment."""
+    if not data.get("ok"):
+        return False
+    result = data.get("result")
+    if not isinstance(result, dict):
+        return False
+    order = result.get("order")
+    nested = order.get("status") if isinstance(order, dict) else None
+    statuses = [str(s).strip().lower() for s in (result.get("status"), nested) if s]
+    return bool(statuses) and all(
+        s in {"active", "success", "completed", "done", "delivered", "rented", "extended"}
+        for s in statuses
+    )
+
+
 async def _notify_v2_user(
     app: web.Application, user_id: int, title: str, summary: str
 ) -> None:
@@ -1953,6 +1969,7 @@ async def handle_v2_bootstrap(request: web.Request) -> web.Response:
             },
             "api_balance": balance_resp.get("result") if balance_resp.get("ok") else None,
             "pricing": pricing_data,
+            "premium_price_verified": bool(pricing_resp.get("ok")),
             "services": services,
             "theme": theme,
             "bot": bot_status,
@@ -2059,7 +2076,7 @@ async def handle_v2_stars_buy(request: web.Request) -> web.Response:
         sale_price_uzs=sale_price,
         idempotency_key=_idempotency_key(request, body),
     )
-    if data.get("ok") and not auth_user.is_dev_fallback:
+    if _purchase_confirmed(data) and not auth_user.is_dev_fallback:
         await _notify_v2_user(
             request.app,
             auth_user.user_id,
@@ -2084,13 +2101,31 @@ async def handle_v2_premium_buy(request: web.Request) -> web.Response:
             "INVALID_DURATION",
             "Premium muddati faqat 3, 6 yoki 12 oy bo‘lishi kerak.",
         )
-    data = await _apilarim(request).buy_premium(
+    service = _apilarim(request)
+    sale_price = _sale_price_uzs(body)
+    # New checkouts pin the displayed price. Preserve the previous client contract.
+    if "expected_cost_uzs" in body:
+        response = await service.get_pricing(force=True)
+        payload = _pricing_payload(response)
+        if payload is None:
+            raise ApiError("PRICE_UNAVAILABLE", "Premium narxi tasdiqlanmadi.", status=503)
+        pricing = _apply_bot_pricing(payload, request.app[APP_TEXT_SERVICE])
+        tiers = pricing.get("premium")
+        prices = [
+            t.get("price_uzs") for t in (tiers if isinstance(tiers, list) else [])
+            if isinstance(t, dict) and str(t.get("months")) == str(duration)
+        ]
+        if len(prices) != 1 or type(prices[0]) not in (int, float) or not 0 < prices[0] < float("inf") or int(prices[0]) != prices[0]:
+            raise ApiError("PRICE_UNAVAILABLE", "Premium narxi tasdiqlanmadi.", status=503)
+        sale_price = int(prices[0])
+        _check_expected_cost(body, sale_price)
+    data = await service.buy_premium(
         username=username,
         duration=duration,
-        sale_price_uzs=_sale_price_uzs(body),
+        sale_price_uzs=sale_price,
         idempotency_key=_idempotency_key(request, body),
     )
-    if data.get("ok") and not auth_user.is_dev_fallback:
+    if _purchase_confirmed(data) and not auth_user.is_dev_fallback:
         await _notify_v2_user(
             request.app,
             auth_user.user_id,
@@ -2171,7 +2206,7 @@ async def handle_v2_gift_buy(request: web.Request) -> web.Response:
         sale_price_uzs=sale_price,
         idempotency_key=_idempotency_key(request, body),
     )
-    if data.get("ok") and not auth_user.is_dev_fallback:
+    if _purchase_confirmed(data) and not auth_user.is_dev_fallback:
         await _notify_v2_user(
             request.app,
             auth_user.user_id,
@@ -2297,7 +2332,7 @@ async def handle_v2_rent_buy(request: web.Request) -> web.Response:
         sale_price_uzs=sale_price,
         idempotency_key=_idempotency_key(request, body),
     )
-    if data.get("ok") and not auth_user.is_dev_fallback:
+    if _purchase_confirmed(data) and not auth_user.is_dev_fallback:
         await _notify_v2_user(
             request.app,
             auth_user.user_id,
@@ -2341,7 +2376,7 @@ async def handle_v2_rent_extend(request: web.Request) -> web.Response:
         sale_price_uzs=sale_price,
         idempotency_key=_idempotency_key(request, body),
     )
-    if data.get("ok") and not auth_user.is_dev_fallback:
+    if _purchase_confirmed(data) and not auth_user.is_dev_fallback:
         await _notify_v2_user(
             request.app,
             auth_user.user_id,
@@ -2753,7 +2788,7 @@ async def handle_v2_nft_buy(request: web.Request) -> web.Response:
         sale_price_uzs=sale_price,
         idempotency_key=_idempotency_key(request, body),
     )
-    if data.get("ok") and not auth_user.is_dev_fallback:
+    if _purchase_confirmed(data) and not auth_user.is_dev_fallback:
         await _notify_v2_user(
             request.app,
             auth_user.user_id,

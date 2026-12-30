@@ -27,7 +27,12 @@ from services.order_service import OrderService
 from services.referral_service import ReferralService
 from services.text_service import TextService
 from webapp.auth import AuthError, verify_telegram_init_data
-from webapp.server import APP_APILARIM_SERVICE, _scale_price_fields, create_app
+from webapp.server import (
+    APP_APILARIM_SERVICE,
+    _purchase_confirmed,
+    _scale_price_fields,
+    create_app,
+)
 from webapp.timezone_theme import resolve_timezone_theme
 
 
@@ -560,6 +565,61 @@ class WebAppApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(payload["paid_plan_required"])
         self.assertEqual(payload["total_on_sale"], 14683)
         self.assertEqual(payload["provider"], "marketapp")
+
+    async def test_flow_premium_matches_fresh_provider_price_and_keeps_legacy_payload(self) -> None:
+        class PricedService(FakeApilarimService):
+            price = 100_000
+
+            async def get_pricing(self, force: bool = False) -> dict:
+                self.calls.append(("get_pricing", {"force": force}))
+                return {"ok": True, "result": {"premium": [{"months": 3, "price_uzs": self.price}]}}
+
+            async def buy_premium(self, **kwargs) -> dict:
+                self.calls.append(("buy_premium", kwargs))
+                return {"ok": True, "result": {"status": "pending"}}
+
+        service = PricedService({})
+        self.app[APP_APILARIM_SERVICE] = service
+        await self.text_service.set_setting("price_markup_percent", "20")
+        headers = self._headers(1001)
+        url = "/api/v2/premium/buy"
+        payload = {"username": "uz_user", "duration": 3, "sale_price_uzs": 1}
+        body = {**payload, "expected_cost_uzs": 120000}
+        first = await self.client.post(url, headers=headers, json=body)
+        self.assertEqual(first.status, 200)
+        self.assertEqual(service.calls[0], ("get_pricing", {"force": True}))
+        self.assertEqual(service.calls[-1][1]["sale_price_uzs"], 120000)
+        self.assertFalse(self.bot.sent_messages)
+        service.price = 110_000
+        mismatch = await self.client.post(url, headers=headers, json=body)
+        self.assertEqual(mismatch.status, 409)
+        self.assertEqual((await mismatch.json())["error"]["code"], "PRICE_CHANGED")
+        missing = await self.client.post(url, headers=headers, json={**body, "duration": 6})
+        self.assertEqual(missing.status, 503)
+        self.assertEqual(sum(key == "buy_premium" for key, _ in service.calls), 1)
+        legacy = await self.client.post(url, headers=headers, json={**payload, "sale_price_uzs": 132000})
+        self.assertEqual(legacy.status, 200)
+        self.assertEqual(service.calls[-1][1]["sale_price_uzs"], 132000)
+
+    async def test_flow_unavailable_premium_is_not_a_real_offer(self) -> None:
+        service = FakeApilarimService({})
+        self.app[APP_APILARIM_SERVICE] = service
+        headers = self._headers(1001)
+        bootstrap = await self.client.get("/api/v2/bootstrap", headers=headers)
+        self.assertFalse((await bootstrap.json())["premium_price_verified"])
+        resp = await self.client.post(
+            "/api/v2/premium/buy", headers=headers,
+            json={"username": "uz_user", "duration": 3, "expected_cost_uzs": 150000},
+        )
+        self.assertEqual(resp.status, 503)
+        self.assertFalse(any(key == "buy_premium" for key, _ in service.calls))
+
+    def test_flow_delivery_notice_requires_confirmed_fulfilment(self) -> None:
+        for item in (None, {}, {"order_id": "a"}, {"status": "paid"}, {"status": "queued"},
+                     {"status": "success", "order": {"status": "failed"}}):
+            self.assertFalse(_purchase_confirmed({"ok": True, "result": item}))
+        self.assertFalse(_purchase_confirmed({"ok": False, "result": {"status": "active"}}))
+        self.assertTrue(_purchase_confirmed({"ok": True, "result": {"order": {"status": "completed"}}}))
 
     async def test_flow_price_drift_blocks_stars_and_gifts(self) -> None:
         service = FakeApilarimService({"ok": True, "result": {"items": []}})

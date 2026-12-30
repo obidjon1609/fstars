@@ -43,7 +43,11 @@ html[data-scheme="dark"][data-theme="creamy"]:not([data-accent]) {
 }
 html[data-scheme="dark"] .dock-btn.is-active { color: var(--accent-color); }
 html[data-scheme="dark"] .status-pill.is-online { background: var(--flow-success); color: #a7e7bf; }
-.app-shell { min-height: var(--flow-height); }
+/* A transformed ancestor changes the containing block of the fixed dock.
+   Keep it attached to the viewport throughout the splash transition. */
+body.is-loading .app-shell { transform: none; }
+.app-shell { min-height: var(--flow-height); transition-property: opacity; }
+html .mobile-dock.liquid-glass-nav { transition-property: width, border-radius; }
 html .top-bar.liquid-glass-nav {
   top: max(12px, var(--safe-top));
   margin-top: max(12px, var(--safe-top));

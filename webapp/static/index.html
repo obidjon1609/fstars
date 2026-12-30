@@ -46,8 +46,8 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=Manrope:wght@500;600;700;800&family=Onest:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="stylesheet" href="/static/styles.css?v=flow-20261230-1">
-  <link rel="stylesheet" href="/static/flow.css?v=flow-20261230-1">
+  <link rel="stylesheet" href="/static/styles.css?v=flow-20261230-2">
+  <link rel="stylesheet" href="/static/flow.css?v=flow-20261230-2">
 </head>
 <body>
   <!-- Crisp Vector Icon Sprite (Real Lucide-grade & Telegram Emblem SVGs) -->
@@ -839,7 +839,7 @@
           <div class="section-intro-copy">
             <p class="kicker">
               <svg class="svg-ico" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><use href="#ico-nft"/></svg>
-              <span>Doimiy egalik · 125+ NFT kolleksiya</span>
+              <span>Doimiy egalik · NFT kolleksiyalari</span>
             </p>
             <h1 id="heading-nft" class="section-title">NFT Gift Sotuv</h1>
             <p class="section-desc">Collectible Telegram NFT giftlarni to‘liq egalik huquqi bilan hamyonga yoki profilga sotib oling.</p>
@@ -867,7 +867,7 @@
           <div class="glass-card filter-toolbar">
             <div class="filter-search-wrap">
               <svg class="search-ico" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><use href="#ico-search"/></svg>
-              <input id="nft-search" class="toolbar-input" type="search" placeholder="Kolleksiya yoki gift nomi..." enterkeyhint="search">
+              <input id="nft-search" maxlength="64" class="toolbar-input" type="search" aria-label="Sotuvdagi NFTni qidirish" placeholder="Nomi, kolleksiya yoki #raqam" enterkeyhint="search">
             </div>
 
             <div class="filter-selects">
@@ -892,7 +892,7 @@
           <div class="glass-card filter-toolbar">
             <div class="filter-search-wrap">
               <svg class="search-ico" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><use href="#ico-search"/></svg>
-              <input id="nft-col-search" class="toolbar-input" type="search" placeholder="125+ kolleksiya ichidan qidirish..." enterkeyhint="search">
+              <input id="nft-col-search" class="toolbar-input" type="search" placeholder="Kolleksiya nomi" aria-label="Kolleksiyani qidirish" enterkeyhint="search">
             </div>
             <div class="filter-selects">
               <select id="nft-col-sort" class="glass-select" aria-label="Kolleksiya saralash">
@@ -1456,7 +1456,7 @@
 
   <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
 
-  <script src="/static/flow.js?v=flow-20261230-1"></script>
-  <script src="/static/app.js?v=flow-20261230-1"></script>
+  <script src="/static/flow.js?v=flow-20261230-2"></script>
+  <script src="/static/app.js?v=flow-20261230-2"></script>
 </body>
 </html>

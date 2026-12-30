@@ -81,3 +81,21 @@ test("inbox detects changes once and never infers completion from a missing row"
   assert.deepEqual(flow.changes(second.snapshot,[["a","paid"],["b","active"]]).changed,[]);
   assert.equal(flow.changes(null,Array.from({length:260},(_,i)=>[i,"done"])).snapshot.length,200);
 });
+
+test("delivery is distinct from payment, failure overrides an envelope status", () => {
+  for (const result of [null, {}, {status:"paid"}, {order_id:"r"}, {order:{status:"queued"}}])
+    assert.equal(flow.purchaseState(result), "pending");
+  assert.equal(flow.purchaseState({status:"success",order:{status:"failed"}}), "failed");
+  assert.equal(flow.purchaseState({status:"success",order:{status:"processing"}}), "pending");
+  assert.equal(flow.purchaseState({order:{status:"delivered"}}), "completed");
+});
+
+test("pending, refunded and cancelled rentals stay out of active actions", ()=>{
+  const rentals = ["pending","canceled","refunded","active","expired"].map((status,i)=>({status,order_id:String(i)}));
+  const result = flow.history({rentals}, {user_id:42});
+  assert.deepEqual(result.active.map(x=>x.id), ["3"]);
+  assert.deepEqual(result.ended.map(x=>x.id), ["4"]);
+  assert.deepEqual(result.orders.map(x=>x.status), ["pending","cancelled","refunded"]);
+  assert.equal(flow.rentalState({rental_status:"completed"}), "ended");
+  assert.equal(flow.ended({status:"completed"}),false);
+});

@@ -219,6 +219,7 @@ test("Stars and Premium always show a review, respect provider status and retain
   await pause();
   assert.equal(requests.filter(r=>r.body).length,2);
   assert.equal(requests.filter(r=>r.body).at(-1).body.duration,3);
+  assert.equal(requests.filter(r=>r.body).at(-1).body.expected_cost_uzs,125000);
 });
 
 test("gift API nested catalog uses provider price and does not submit via Enter", async t=>{
@@ -322,4 +323,135 @@ test("unavailable prices disable checkout, a clean retry restores it", async t =
   assert.equal($("#btn-buy-stars").disabled, false);
   assert.equal($("#btn-buy-premium").disabled, false);
   assert.equal($("#flow-bootstrap").hidden, true);
+});
+
+test("a failed price refresh clears the old amount and keeps both checkouts locked", async t => {
+  let calls = 0;
+  const {click,$} = fixture(t, req => {
+    if (req.path === "/api/v2/bootstrap" && ++calls > 1) return { ok:false, status:503 };
+    if (req.body) return {ok:false,status:409,error:{code:"PRICE_CHANGED",message:"Narx o‘zgardi"}};
+  }, "stars");
+  await pause(60);
+  $("#stars-username").value = "test_user";
+  click("#btn-buy-stars");
+  click("#confirm-purchase");
+  await pause(65);
+  assert.equal(calls,2);
+  assert.ok($("#btn-buy-stars").disabled && $("#btn-buy-premium").disabled);
+  assert.equal($("#stars-summary-total").textContent, "—");
+  assert.equal($("#premium-selected-price").textContent, "—");
+});
+
+test("a missing payment amount is distinct from a genuine zero balance", async t => {
+  const { $ } = fixture(t, r => {
+    if (r.path.endsWith("/balance")) return {result:{balance_uzs:0}};
+    if (r.path.endsWith("/orders")) return {orders:[{order_id:"order-4",type:"stars",status:"pending"}],rentals:[]};
+  }, "orders");
+  await pause(80);
+  assert.doesNotMatch($("#orders-list").textContent,/0 so‘m/);
+  assert.match($("#cabinet-api-balance").textContent,/0 so‘m/);
+});
+
+test("invalid rental responses and partial order sources offer recovery", async t=>{
+  const {click,$} = fixture(t, r=>{
+    if (r.path.endsWith("/rent/my")) return {result:{}};
+    if (r.path.endsWith("/orders")) return {orders:[],rentals:[],source_status:{orders:false,rentals:false}};
+  });
+  await pause(60);
+  assert.ok($("#rent-my-list .is-error button"));
+  click('.mobile-dock [data-nav="orders"]');
+  await pause(60);
+  assert.ok($("#flow-history .is-error button"));
+  assert.equal($("#orders-total-count").textContent,"—");
+  assert.doesNotMatch($("#orders-list").textContent,/mavjud emas/);
+});
+
+test("an unverified fallback tier never enables Premium", async t=>{
+  const {$} = fixture(t, r=>r.path.endsWith("/bootstrap") ? {...bootstrap,premium_price_verified:false} : null,"premium");
+  await pause(60);
+  assert.ok($("#btn-buy-premium").disabled);
+  assert.ok(!$("#premium-tiers-grid [data-months]"));
+  assert.ok($("#premium-tiers-grid button"));
+  assert.equal($("#btn-buy-stars").disabled, false);
+});
+
+test("a double-click cannot skip review and an order ID alone cannot confirm delivery", async t=>{
+  const {w,$,click,requests}=fixture(t,r=>r.body ? {result:{order_id:"r-new"}} : null);
+  await pause(50);
+  click("[data-rental] .product-action-btn");
+  await pause(50);
+  const btn=$("#sheet-rent-buy");
+  btn.dispatchEvent(new w.MouseEvent("click",{detail:1}));
+  btn.dispatchEvent(new w.MouseEvent("click",{detail:2}));
+  assert.equal(requests.filter(r=>r.body).length,0);
+  click("#sheet-rent-buy");
+  await pause(80);
+  assert.equal(requests.filter(r=>r.body).length,1);
+  assert.ok(!$("#action-sheet").open);
+  assert.doesNotMatch($("#toast-stack").textContent,/ijaraga olindi/);
+});
+
+test("an acknowledged rental opens Fragment only after a matching active order", async t=>{
+  let posted=false;
+  const {$,click}=fixture(t,r=>{
+    if (r.body) { posted=true;return {result:{order_id:"r-new"}}; }
+    if (posted && r.path.endsWith("/rent/my")) return {result:{items:[{...listing,order_id:"r-new",status:"active"}]}};
+  });
+  await pause(55);
+  click("[data-rental] .product-action-btn");
+  await pause(55);
+  click("#sheet-rent-buy");
+  click("#sheet-rent-buy");
+  await pause(80);
+  assert.ok($("#action-sheet").open);
+  assert.match($("#sheet-title").textContent,/Fragment/);
+});
+
+test("only actual active rentals offer display and extension", async t=>{
+  const {$, d}=fixture(t,r=>r.path.endsWith("/rent/my") ? {result:{items:[
+    {...listing,status:"pending"}, {...listing,status:"refunded"}, {...listing,status:"active",nft_address:"real-active"}
+  ]}} : null);
+  await pause(75);
+  assert.equal($("#rent-my-count").textContent,"1");
+  assert.equal(d.querySelectorAll("[data-extend-nft]").length,1);
+  assert.equal($("[data-extend-nft]").dataset.extendNft,"real-active");
+});
+
+test("sale pages append once per address, stop repeated cursors and keep actions working", async t=>{
+  const a={nft_name:"One",nft_address:"one"}, b={nft_name:"Two",nft_address:"two"};
+  const c={nft_name:"Three",nft_address:"three"};
+  const {d, $, requests, click}=fixture(t,r=>{
+    if (r.path==="/api/v2/nft/gifts") return {result:{items:r.query.has("cursor")?[b,c]:[a,b],cursor:"again"}};
+    if (r.path==="/api/v2/nft/quote") return {result:{quote:{cost_uzs:4000}}};
+  },"nft");
+  await pause(90);
+  const first = $("[data-nft-idx]");
+  if (!$("#btn-nft-load-more").hidden) click("#btn-nft-load-more");
+  await pause(80);
+  assert.equal(requests.filter(r=>r.path==="/api/v2/nft/gifts").length,2);
+  assert.equal(d.querySelectorAll("[data-nft-idx]").length,2);
+  assert.equal(first,$("[data-nft-idx]"));
+  assert.ok($("#btn-nft-load-more").hidden);
+  assert.doesNotMatch($("#nft-gifts-grid").textContent,/0 so‘m/);
+  click('[data-nft-idx="2"]');
+  assert.equal($("#sheet-nft-addr").value,"three");
+  await pause(425);
+  assert.ok(!$("#sheet-nft-submit").disabled);
+});
+
+test("saved cards reflect a newer unavailability from the provider", async t=>{
+  let count=0;
+  const {w,$,click,requests}=fixture(t,r=>{
+    if (r.path.endsWith("/rent/gifts")) return {result:{items:[{...listing,available:++count===1}]}};
+  });
+  await pause(70);
+  click("[data-save]");
+  $("#rent-sort").dispatchEvent(new w.Event("change"));
+  await pause(65);
+  click("#rent-favorites");
+  assert.equal($(".flow-availability").dataset.state,"unavailable");
+  click(".flow-rent-card .product-action-btn");
+  await pause(50);
+  assert.ok(!$("#sheet-rent-buy"));
+  assert.ok(!requests.some(r=>r.path.endsWith("/rent/quote")));
 });
