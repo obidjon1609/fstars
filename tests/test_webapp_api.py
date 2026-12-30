@@ -147,6 +147,13 @@ class FakeApilarimService:
         }
         self.tg_display_response: dict = {"ok": True, "result": {"displayed": True}}
 
+    async def get_nft_quote(self, nft_address: str) -> dict:
+        return self.gifts_response
+
+    async def buy_nft(self, **kwargs) -> dict:
+        self.calls.append(("buy_nft", dict(kwargs)))
+        return {"ok": True, "result": {"status": "success"}}
+
     async def get_nft_gifts(self, **kwargs) -> dict:
         return self.gifts_response
 
@@ -553,6 +560,73 @@ class WebAppApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(payload["paid_plan_required"])
         self.assertEqual(payload["total_on_sale"], 14683)
         self.assertEqual(payload["provider"], "marketapp")
+
+    async def test_flow_price_drift_blocks_stars_and_gifts(self) -> None:
+        service = FakeApilarimService({"ok": True, "result": {"items": []}})
+        self.app[APP_APILARIM_SERVICE] = service
+        await self.text_service.set_setting("stars_price", "200")
+        for action, payload in (("stars", {"amount": 50}), ("gift", {"gift_id": "gift-rose-1"})):
+            response = await self.client.post(
+                f"/api/v2/{action}/buy", headers=self._headers(1001),
+                json={**payload, "username": "uz_user", "expected_cost_uzs": 1},
+            )
+            self.assertEqual(response.status, 409)
+        self.assertFalse(any(key.startswith("buy_") for key, _ in service.calls))
+
+    async def test_flow_nft_purchase_uses_quote_and_stops_on_drift(self) -> None:
+        service = FakeApilarimService({"ok": True, "result": {"quote": {"cost_uzs": 3000}}})
+        self.app[APP_APILARIM_SERVICE] = service
+        address = "0:" + "a" * 64
+        payload = {"nft_address": address, "username": "user1001"}
+        headers = self._headers(1001)
+        url = "/api/v2/nft/buy"
+        resp = await self.client.get(
+            "/api/v2/nft/quote?nft_address=" + address, headers=headers
+        )
+        total = (await resp.json())["result"]["quote"]["cost_uzs"]
+        mismatch = await self.client.post(
+            url, headers=headers, json={**payload, "expected_cost_uzs": total - 1}
+        )
+        self.assertEqual(mismatch.status, 409)
+        self.assertFalse(service.calls)
+        for extra in ({}, {"expected_cost_uzs": total, "sale_price_uzs": 1}):
+            success = await self.client.post(url, headers=headers, json={**payload, **extra})
+            self.assertEqual(success.status, 200)
+            self.assertEqual(service.calls[-1][1]["sale_price_uzs"], total)
+        service.gifts_response = {"ok": False, "result": {"cost_uzs": 3000}}
+        missing = await self.client.post(url, headers=headers, json=payload)
+        self.assertEqual(missing.status, 502)
+        self.assertEqual(len(service.calls), 2)
+
+    async def test_flow_rejects_changed_rental_price_before_provider_write(self) -> None:
+        service = FakeApilarimService({"ok": True, "result": {"items": []}})
+        service.rent_quote_response = {
+            "ok": True,
+            "result": {"quote": {"days": 3, "rent_uzs": 3000, "gas_uzs": 700}},
+        }
+        self.app[APP_APILARIM_SERVICE] = service
+        address = "0:" + "a" * 64
+        headers = self._headers(1001)
+        resp = await self.client.get(
+            "/api/v2/rent/quote?nft_address=" + address + "&days=3", headers=headers
+        )
+        total = (await resp.json())["result"]["quote"]["cost_uzs"]
+        for endpoint in ("buy", "extend"):
+            payload = {"nft_address": address, "days": 3, "order_id": "r-user"}
+            url = "/api/v2/rent/" + endpoint
+            for wrong in (total - 1, str(total), True, None):
+                response = await self.client.post(
+                    url, headers=headers, json={**payload, "expected_cost_uzs": wrong}
+                )
+                self.assertEqual(response.status, 409)
+                self.assertEqual((await response.json())["error"]["code"], "PRICE_CHANGED")
+            self.assertFalse(any(name == endpoint + "_rent" for name, _ in service.calls))
+            accepted = await self.client.post(
+                url, headers=headers, json={**payload, "expected_cost_uzs": total}
+            )
+            self.assertEqual(accepted.status, 200)
+            calls = [p for name, p in service.calls if name == endpoint + "_rent"]
+            self.assertEqual([p["sale_price_uzs"] for p in calls], [total])
 
     async def test_rent_quotes_and_charges_exclude_ton_gas(self) -> None:
         fake_api = FakeApilarimService({"ok": True, "result": {"items": []}})

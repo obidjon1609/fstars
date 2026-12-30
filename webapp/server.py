@@ -915,7 +915,7 @@ async def handle_upload_receipt(request: web.Request) -> web.Response:
         )
 
     user_mention = (
-        f"@{html.escape(auth_user.username)}"
+        f"${html.escape(auth_user.username)}"
         if auth_user.username
         else f"<code>{auth_user.user_id}</code>"
     )
@@ -2052,6 +2052,7 @@ async def handle_v2_stars_buy(request: web.Request) -> web.Response:
     amount = parse_positive_int(body.get("amount"), "Stars miqdori", 50, 1_000_000)
     text_service: TextService = request.app[APP_TEXT_SERVICE]
     sale_price = amount * getStarsPrice(text_service)
+    _check_expected_cost(body, sale_price)
     data = await _apilarim(request).buy_stars(
         username=username,
         amount=amount,
@@ -2063,7 +2064,7 @@ async def handle_v2_stars_buy(request: web.Request) -> web.Response:
             request.app,
             auth_user.user_id,
             "Stars yuborildi",
-            f"@{username} hisobiga {amount} ⭐ muvaffaqiyatli yuborildi.",
+            f"${username} hisobiga {amount} ⭐ muvaffaqiyatli yuborildi.",
         )
     return _send_upstream_result(data)
 
@@ -2094,7 +2095,7 @@ async def handle_v2_premium_buy(request: web.Request) -> web.Response:
             request.app,
             auth_user.user_id,
             "Telegram Premium faollashtirildi",
-            f"@{username} uchun {duration} oylik Premium muvaffaqiyatli yuborildi.",
+            f"${username} uchun {duration} oylik Premium muvaffaqiyatli yuborildi.",
         )
     return _send_upstream_result(data)
 
@@ -2160,6 +2161,7 @@ async def handle_v2_gift_buy(request: web.Request) -> web.Response:
             status=400,
         )
     sale_price = int(gift_stars) * getStarsPrice(text_service)
+    _check_expected_cost(body, sale_price)
     data = await _apilarim(request).buy_gift(
         username=username,
         gift_id=gift_id,
@@ -2174,7 +2176,7 @@ async def handle_v2_gift_buy(request: web.Request) -> web.Response:
             request.app,
             auth_user.user_id,
             "Gift yuborildi",
-            f"@{username} ga sovg‘a muvaffaqiyatli yuborildi.",
+            f"${username} ga sovg‘a muvaffaqiyatli yuborildi.",
         )
     return _send_upstream_result(data)
 
@@ -2252,6 +2254,19 @@ async def handle_v2_rent_quote(request: web.Request) -> web.Response:
     return _send_upstream_result(_without_ton_gas_fields(marked_data))
 
 
+def _check_expected_cost(body: dict[str, Any], sale_price: int) -> None:
+    """Keep previous clients compatible. Never use a client price for billing."""
+    if "expected_cost_uzs" not in body:
+        return
+    expected = body["expected_cost_uzs"]
+    if type(expected) is not int or expected != sale_price:
+        raise ApiError(
+            "PRICE_CHANGED",
+            "Narx o‘zgardi. Yangi summani tekshirib, qayta tasdiqlang.",
+            status=409,
+        )
+
+
 async def handle_v2_rent_buy(request: web.Request) -> web.Response:
     auth_user = _authenticate(request)
     _require_apilarim_service(request, "rent")
@@ -2274,6 +2289,7 @@ async def handle_v2_rent_buy(request: web.Request) -> web.Response:
             status=502,
         )
     sale_price = _marked_price(rent_cost, nft_price_markup_factor(text_service))
+    _check_expected_cost(body, sale_price)
     data = await apilarim.buy_rent(
         nft_address=nft_address,
         days=days,
@@ -2317,6 +2333,7 @@ async def handle_v2_rent_extend(request: web.Request) -> web.Response:
             "Ijara narxini tarmoq gazisiz aniqlash uchun NFT manzili kerak.",
             status=502,
         )
+    _check_expected_cost(body, sale_price)
     data = await apilarim.extend_rent(
         nft_address=nft_address,
         order_id=order_id,
@@ -2540,7 +2557,7 @@ async def _notify_admins_rent_display(
     config: Config = request.app[APP_CONFIG]
     user_ref = f"<code>{auth_user.user_id}</code>"
     if auth_user.username:
-        user_ref += f" (@{html.escape(auth_user.username)})"
+        user_ref += f" (${html.escape(auth_user.username)})"
     text = (
         f"{ce('gift')} <b>NFT profilga chiqarish so‘rovi</b>\n\n"
         f"{ce('user')} Foydalanuvchi: {user_ref}\n"
@@ -2670,6 +2687,23 @@ async def handle_v2_nft_gifts(request: web.Request) -> web.Response:
     return web.json_response(payload, status=status)
 
 
+def _extract_quote_cost(resp: dict[str, Any]) -> int | float | None:
+    """Read only positive provider amounts from a successful NFT quote."""
+    result = resp.get("result") if resp.get("ok") else None
+    if not isinstance(result, dict):
+        return None
+    quote = result.get("quote", result)
+    if not isinstance(quote, dict):
+        return None
+    for key in ("cost_uzs", "total_uzs", "price_uzs"):
+        value = quote.get(key)
+        if isinstance(value, str) and value.strip().isdecimal():
+            value = int(value.strip())
+        if type(value) in (int, float) and 0 < value < float("inf"):
+            return value
+    return None
+
+
 async def handle_v2_nft_quote(request: web.Request) -> web.Response:
     _authenticate(request)
     _require_apilarim_service(request, "nft")
@@ -2702,11 +2736,15 @@ async def handle_v2_nft_buy(request: web.Request) -> web.Response:
     apilarim = _apilarim(request)
     text_service: TextService = request.app[APP_TEXT_SERVICE]
     sale_price = _sale_price_uzs(body)
-    if sale_price is None:
+    if sale_price is None or "expected_cost_uzs" in body:
         quote_resp = await apilarim.get_nft_quote(nft_address)
         cost = _extract_quote_cost(quote_resp)
-        if cost:
-            sale_price = _marked_price(cost, nft_price_markup_factor(text_service))
+        if cost is None:
+            raise ApiError(
+                "PRICE_UNAVAILABLE", "NFT narxi tasdiqlanmadi.", status=502
+            )
+        sale_price = _marked_price(cost, nft_price_markup_factor(text_service))
+        _check_expected_cost(body, sale_price)
     data = await apilarim.buy_nft(
         nft_address=nft_address,
         wallet_address=wallet_address,
@@ -2808,6 +2846,10 @@ async def handle_v2_orders(request: web.Request) -> web.Response:
         {
             "ok": True,
             "orders": orders,
+            "source_status": {
+                "orders": bool(orders_resp.get("ok")),
+                "rentals": bool(rent_my_resp.get("ok")),
+            },
             "rentals": rentals,
             "nfts": nfts,
             "local_orders": [

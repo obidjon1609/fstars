@@ -1,0 +1,325 @@
+"use strict";
+// No live requests. Run with Node 22+ and jsdom installed as a test-only dependency.
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
+const { join } = require("node:path");
+const { JSDOM, VirtualConsole } = require("jsdom");
+const read = path => readFileSync(join(__dirname, "../webapp/static", path), "utf8");
+const pause = (ms=25) => new Promise(resolve => setTimeout(resolve, ms));
+const listing = {
+  nft_name: "Silver & Gold #123456789", nft_address: "address-1", collection_name: "Moon",
+  min_days: 2, max_days: 9, price_per_day_uzs: 4500, available: true,
+};
+const bootstrap = { user:{user_id:77}, pricing:{ stars:{unit_uzs:100}, premium:[{months:3,price_uzs:125000}] } };
+function fixture(t, respond=()=>null, view="rent") {
+  const errors = [], requests = [], handlers = {};
+  const vc = new VirtualConsole();
+  vc.on("jsdomError", e => errors.push(String(e.cause?.stack || e.stack)));
+  const dom = new JSDOM(read("index.html"), {
+    url:"https://test.invalid/?view=" + view, runScripts:"outside-only",
+    pretendToBeVisual:true, virtualConsole:vc,
+  });
+  t.after(() => { dom.window.close(); assert.deepEqual(errors, []); });
+  const w = dom.window, d = w.document, $ = s => d.querySelector(s);
+  w.innerWidth = 375;
+  w.scrollTo = ({top}) => { w.scrollY = top; };
+  w.matchMedia = () => ({matches:false, addEventListener() {}});
+  w.HTMLElement.prototype.scrollIntoView = () => {};
+  w.HTMLDialogElement.prototype.showModal = function() { this.open = true; };
+  w.HTMLDialogElement.prototype.close = function() { this.open = false; this.dispatchEvent(new w.Event("close")); };
+  w.Telegram = { WebApp: { initData:"fixture", ready(){}, expand(){}, colorScheme:"dark",
+    safeAreaInset:{top:23,bottom:14}, contentSafeAreaInset:{top:40},
+    onEvent:(event,fn)=>{handlers[event]=fn;} } };
+  w.fetch = async (url, options) => {
+    const u = new URL(url, w.location.href);
+    const req = { path:u.pathname, query:u.searchParams, body:options.body && JSON.parse(options.body), headers:options.headers };
+    requests.push(req);
+    const defaults = {
+      "/api/v2/bootstrap":bootstrap,
+      "/api/v2/rent/collections":{result:{collections:[{name:"Moon",address:"m"}]}},
+      "/api/v2/rent/gifts":{result:{items:[listing]}},
+      "/api/v2/rent/quote":{result:{quote:{daily_uzs:4500,days:+req.query.get("days"),rent_uzs:4500*+req.query.get("days")}}},
+      "/api/v2/rent/my":{result:{items:[]}}, "/api/v2/rent/tg/status":{result:{}},
+      "/api/v2/balance":{result:{balance_uzs:50000}}, "/api/v2/orders":{orders:[],local_orders:[],rentals:[]},
+    };
+    const data = (await respond(req)) ?? defaults[req.path] ?? {ok:false, status:404};
+    return { ok:data.ok !== false, status:data.status || 200, text:async()=>JSON.stringify({ok:true,...data}) };
+  };
+  w.eval(read("flow.js"));
+  w.eval(read("app.js"));
+  return { w, $, d, requests, handlers, click:s=>{ assert.ok($(s),s); $(s).click(); } };
+}
+
+test("launch, Telegram insets, offline status, navigation and scroll restoration", async t=>{
+  const {w,d,$,handlers,requests,click} = fixture(t);
+  await pause(60);
+  assert.equal($("#flow-bootstrap").hidden,true,$("#flow-bootstrap").textContent);
+  assert.equal(d.querySelectorAll(".mobile-dock .dock-btn").length,4);
+  assert.ok(requests.every(r=>r.headers["X-Telegram-Init-Data"]==="fixture"));
+  assert.equal(d.documentElement.style.getPropertyValue("--flow-top"),"63px");
+  w.Telegram.WebApp.safeAreaInset.bottom = 25;
+  handlers.safeAreaChanged();
+  $("#rent-search").focus();
+  await pause(40);
+  assert.ok(d.documentElement.hasAttribute("data-keyboard"));
+  assert.equal(d.documentElement.style.getPropertyValue("--flow-bottom"),"25px");
+  $("#rent-search").blur();
+  Object.defineProperty(w.navigator,"onLine",{value:false});
+  w.dispatchEvent(new w.Event("offline"));
+  assert.equal($("#flow-network").hidden,false);
+  w.scrollY = 285;
+  click("#dock-stars-btn");
+  click('#flow-stars-switch [data-nav="premium"]');
+  assert.equal($("#view-premium").hidden,false);
+  click("#dock-nft-btn");
+  await pause(40);
+  assert.equal(w.scrollY,285);
+});
+
+test("save on card, remove in detail, clear filters and query collection", async t=>{
+  const {w,$,requests,click} = fixture(t);
+  await pause();
+  click("[data-save]");
+  click("#rent-favorites");
+  assert.equal($("[data-save]").getAttribute("aria-pressed"),"true");
+  click("[data-rental] .product-action-btn");
+  assert.equal($(".flow-detail h3").textContent,listing.nft_name);
+  click("#sheet-body [data-save]");
+  assert.ok(!$("#rent-gifts-grid [data-rental]"));
+  $("#action-sheet").close();
+  click("#rent-favorites");
+  await pause();
+  click("#rent-filter-open");
+  const form = $("#rent-filters");
+  form.elements.min.value="5000";
+  form.elements.max.value="100";
+  form.requestSubmit();
+  assert.ok(form.querySelector(".flow-error").textContent);
+  form.elements.max.value="6000";
+  form.requestSubmit();
+  await pause();
+  assert.ok($("#rent-gifts-grid .flow-state"));
+  click("#rent-reset");
+  await pause();
+  assert.ok($("[data-rental]"));
+  $("#rent-search").value="Moon";
+  $("#rent-search").dispatchEvent(new w.Event("input"));
+  await pause(460);
+  assert.equal(requests.filter(r=>r.path.endsWith("/gifts")).at(-1).query.get("collection_address"),"m");
+  click("#rent-clear");
+  await pause(60);
+  assert.equal($("#rent-search").value,"");
+});
+
+test("ignore a late quote, show exact review and send one POST on double click", async t=>{
+  let resolveOld;
+  const {click,$,requests} = fixture(t,async req=>{
+    if (req.path.endsWith("/quote") && req.query.get("days")==="2") return new Promise(resolve=>{resolveOld=resolve;});
+    if (req.path.endsWith("/buy")) { await pause(40); return {result:{status:"pending"}}; }
+  });
+  await pause();
+  click("[data-rental] .product-action-btn");
+  await pause();
+  click("#rent-days-plus");
+  assert.ok($("#sheet-rent-buy").disabled);
+  await pause(230);
+  resolveOld({result:{quote:{days:2,rent_uzs:100}}});
+  await pause();
+  click("#sheet-rent-buy");
+  assert.match($("#rent-review").textContent.replace(/\s/g,""),/13500/);
+  assert.ok(!requests.some(r=>r.body));
+  click("#sheet-rent-buy");
+  click("#sheet-rent-buy");
+  await pause(75);
+  const posts = requests.filter(r=>r.body);
+  assert.equal(posts.length,1);
+  assert.equal(posts[0].body.expected_cost_uzs,13500);
+  assert.equal(posts[0].body.days,3);
+  assert.ok(posts[0].body.idempotency_key);
+  assert.ok(!$("#action-sheet").open);
+  assert.doesNotMatch($("#toast-stack").textContent,/ijaraga olindi/);
+});
+
+test("retry requires a quote and new review after a changed price", async t=>{
+  let quotes = 0;
+  const {click,$,requests} = fixture(t,req=>{
+    if (req.path.endsWith("/quote") && ++quotes===1) return {ok:false,status:502};
+    if (req.path.endsWith("/buy")) return {ok:false,status:409,code:"PRICE_CHANGED",message:"Narx o‘zgardi"};
+  });
+  await pause();
+  click(".flow-rent-card .product-action-btn");
+  await pause();
+  assert.match($("#sheet-rent-buy").textContent,/qayta/);
+  click("#sheet-rent-buy");
+  await pause();
+  assert.ok(!requests.some(r=>r.body));
+  click("#sheet-rent-buy");
+  click("#sheet-rent-buy");
+  await pause(60);
+  assert.equal(quotes,3);
+  assert.ok($("#rent-review").hidden);
+  assert.equal($("#sheet-body .flow-error").textContent,"Narx o‘zgardi");
+  click("#sheet-rent-buy");
+  assert.equal(requests.filter(r=>r.body).length,1);
+});
+
+test("account history, refresh, notification opt-in, baseline, dedup and clear", async t=>{
+  let status = "pending", catalog = 0;
+  const {click, $, requests} = fixture(t,r=>{
+    if (r.path.endsWith("/orders")) return {
+      orders:[{type:"nft_rent",order_id:"r-001",status,params:{nft_name:"Rental",days:3,customer_id:"tg_77"}}],
+      rentals:[{order_id:"r-02",nft_name:"Silver",status:"expired"}], local_orders:[],
+    };
+    if (r.path.endsWith("/gifts")) return {result:{items:[{...listing,nft_address:"a" + (++catalog)}]}};
+  },"orders");
+  await pause(70);
+  click('[data-history="ended"]');
+  assert.match($("#flow-history").textContent,/Silver/);
+  click('[data-history="orders"]');
+  assert.match($("#flow-history").textContent,/Rental/);
+  status="paid";
+  click("#btn-refresh-orders");
+  await pause(60);
+  assert.equal(catalog,0);
+  click("#flow-inbox");
+  assert.match($("#sheet-body").textContent,/To‘langan/);
+  assert.equal($("#flow-watch").checked,false);
+  click("#flow-watch");
+  await pause();
+  $("#action-sheet").close();
+  click("#btn-refresh-orders");
+  await pause(60);
+  assert.equal(catalog,2);
+  click("#flow-inbox");
+  assert.equal($("#sheet-body").querySelectorAll("article").length,2);
+  click("#flow-clear-inbox");
+  assert.equal($("#sheet-body").querySelectorAll("article").length,0);
+  assert.ok(!requests.some(r=>r.body));
+});
+
+test("Stars and Premium always show a review, respect provider status and retain payloads", async t=>{
+  const {click,$,requests} = fixture(t,r=>r.body ? {result:{status:"processing"}} : null,"stars");
+  await pause();
+  $("#stars-username").value="test_user";
+  click("#btn-buy-stars");
+  assert.ok(!requests.some(r=>r.body));
+  assert.match($("#sheet-body").textContent,/@test_user/);
+  click("#confirm-purchase");
+  click("#confirm-purchase");
+  await pause();
+  const stars = requests.filter(r=>r.body);
+  assert.equal(stars.length,1);
+  assert.equal(stars[0].body.expected_cost_uzs,stars[0].body.amount*100);
+  assert.doesNotMatch($("#toast-stack").textContent,/yuborildi/);
+  click('#flow-stars-switch [data-nav="premium"]');
+  $("#premium-username").value="test_user";
+  click("#btn-buy-premium");
+  click("#confirm-purchase");
+  await pause();
+  assert.equal(requests.filter(r=>r.body).length,2);
+  assert.equal(requests.filter(r=>r.body).at(-1).body.duration,3);
+});
+
+test("gift API nested catalog uses provider price and does not submit via Enter", async t=>{
+  const {w,$,requests,click}=fixture(t,r=>{
+    if (r.path==="/api/v2/gifts") return {result:{gifts:[{gift_id:"g",title:"Rose",stars:25,price_uzs:2500,purchasable:true}]}};
+    if (r.body) return {result:{status:"success"}};
+  },"gifts");
+  await pause();
+  click('[data-gift-id="g"]');
+  const input = $("#sheet-gift-username");
+  input.value="test_user";
+  input.dispatchEvent(new w.KeyboardEvent("keydown",{key:"Enter"}));
+  assert.ok(!requests.some(r=>r.body));
+  click("#sheet-gift-submit");
+  await pause();
+  assert.equal(requests.find(r=>r.body).body.expected_cost_uzs,2500);
+});
+
+test("extending the correct active rental uses a fresh quote and original order ID", async t=>{
+  const {click,$,requests}=fixture(t,r=>{
+    if (r.path.endsWith("/rent/my")) return {result:{items:[{...listing,order_id:"r-04",extend_max_days:7}]}};
+    if (r.body) return {result:{status:"success"}};
+  });
+  await pause();
+  click('[data-rent-tab="my"]');
+  await pause();
+  click("[data-extend-nft]");
+  await pause();
+  click("#sheet-rent-buy");
+  assert.match($("#rent-review").textContent,/qo‘shimcha/);
+  click("#sheet-rent-buy");
+  await pause();
+  const post=requests.find(r=>r.body);
+  assert.equal(post.path,"/api/v2/rent/extend");
+  assert.equal(post.body.order_id,"r-04");
+  assert.equal(post.body.expected_cost_uzs,13500);
+});
+
+test("NFT direct buy invalidates quote after editing the address", async t=>{
+  const {click,w,$,requests}=fixture(t,r=>{
+    if (r.path.endsWith("/nft/quote")) return {result:{quote:{cost_uzs:8000}}};
+    if (r.body) return {result:{status:"pending"}};
+  });
+  await pause();
+  click("#btn-nft-direct-buy");
+  const address=$("#sheet-nft-addr");
+  const input=()=>address.dispatchEvent(new w.Event("input"));
+  address.value="a".repeat(48); input();
+  await pause(420);
+  assert.equal($("#sheet-nft-submit").disabled,false);
+  address.value="b".repeat(48); input();
+  assert.equal($("#sheet-nft-submit").disabled,true);
+  await pause(410);
+  $("#sheet-nft-username").value="test_user";
+  click("#sheet-nft-submit");
+  await pause();
+  const post=requests.find(r=>r.body);
+  assert.equal(post.body.nft_address,address.value);
+  assert.equal(post.body.expected_cost_uzs,8000);
+});
+
+test("repeat pre-fills current Stars checkout without making a purchase", async t => {
+  const {click, $, requests} = fixture(t, r => r.path === "/api/v2/orders" ? {
+    orders: [{type:"stars", order_id:"s-001", status:"completed", params:{amount:75, username:"test_user", customer_id:"tg_77"}}],
+    rentals:[], local_orders:[]
+  } : null, "orders");
+  await pause(60);
+  click("[data-repeat-index]");
+  await pause(50);
+  assert.equal($("#stars-username").value, "test_user");
+  assert.equal($("#stars-amount-input").value, "75");
+  assert.ok(!requests.some(r => r.body));
+});
+
+test("pagination preserves existing nodes and stops at a repeated cursor", async t => {
+  const {click, $, d, requests} = fixture(t, r => {
+    if (r.path === "/api/v2/rent/gifts") return {result:{items:r.query.has("cursor")
+      ? [listing, {...listing, nft_address:"address-2"}] : [listing], cursor:"same"}};
+  });
+  await pause(110);
+  const first = $("[data-rental]");
+  if (!$("#btn-rent-load-more").hidden) click("#btn-rent-load-more");
+  await pause(100);
+  assert.equal(requests.filter(r => r.path === "/api/v2/rent/gifts").length, 2);
+  assert.equal($("[data-rental]"), first);
+  assert.equal(d.querySelectorAll("[data-rental]").length, 2);
+  assert.ok($("#btn-rent-load-more").hidden);
+});
+
+test("unavailable prices disable checkout, a clean retry restores it", async t => {
+  let attempts = 0;
+  const {click, $} = fixture(t, r => {
+    if (r.path === "/api/v2/bootstrap" && ++attempts === 1) return {ok:false, status:503, message:"Traceback <html>"};
+  }, "stars");
+  await pause(55);
+  assert.ok($("#btn-buy-stars").disabled);
+  assert.ok($("#btn-buy-premium").disabled);
+  assert.doesNotMatch($("#flow-bootstrap").textContent, /Traceback|html/);
+  click("#flow-bootstrap button");
+  await pause(60);
+  assert.equal($("#btn-buy-stars").disabled, false);
+  assert.equal($("#btn-buy-premium").disabled, false);
+  assert.equal($("#flow-bootstrap").hidden, true);
+});

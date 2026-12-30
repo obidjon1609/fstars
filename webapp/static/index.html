@@ -1,11 +1,11 @@
 <!DOCTYPE html>
-<html lang="uz" data-theme="creamy" data-scheme="light">
+<html lang="uz" data-theme="creamy" data-scheme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" id="meta-theme-color" content="#F5F4F0">
-  <title>FStars — Telegram Stars, Premium &amp; NFT</title>
+  <meta name="theme-color" id="meta-theme-color" content="#101010">
+  <title>FStars Flow — Telegram Stars, Premium &amp; NFT</title>
   <meta name="description" content="Telegram Stars, Premium, Giftlar va NFT bozori">
   <meta property="og:title" content="FStars">
   <meta property="og:description" content="Telegram Stars, Premium, Giftlar va NFT bozori">
@@ -15,7 +15,7 @@
         var raw = localStorage.getItem("fstars_custom_v1");
         var cfg = raw ? JSON.parse(raw) : {};
         var root = document.documentElement;
-        var mode = cfg.schemeMode || "light";
+        var mode = cfg.schemeMode || "dark";
         var scheme = mode;
         if (mode === "auto") {
           var h = new Date().getHours();
@@ -46,7 +46,8 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=Manrope:wght@500;600;700;800&family=Onest:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="stylesheet" href="/static/styles.css?v=20261217-liquid-glass-v3">
+  <link rel="stylesheet" href="/static/styles.css?v=flow-20261230-1">
+  <link rel="stylesheet" href="/static/flow.css?v=flow-20261230-1">
 </head>
 <body>
   <!-- Crisp Vector Icon Sprite (Real Lucide-grade & Telegram Emblem SVGs) -->
@@ -135,6 +136,9 @@
     </symbol>
 
     <!-- Controls & Actions -->
+    <symbol id="ico-heart" viewBox="0 0 24 24" fill="inherit">
+      <path d="M12 20.5C7 17 2.5 13.3 2.5 8.6 2.5 3.5 8.9 2 12 6.4 15.1 2 21.5 3.5 21.5 8.6 21.5 13.3 17 17 12 20.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+    </symbol>
     <symbol id="ico-search" viewBox="0 0 24 24" fill="none">
       <circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="1.85"/>
       <path d="m16 16 4.5 4.5" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"/>
@@ -301,7 +305,7 @@
           </span>
           <span class="brand-copy">
             <strong class="brand-name">FStars</strong>
-            <span class="brand-sub">Telegram Market</span>
+            <span class="brand-sub">Flow</span>
           </span>
         </a>
 
@@ -338,6 +342,15 @@
     </header>
 
     <main class="main-stage" id="main-stage">
+      <div class="flow-notice" id="flow-network" role="status" hidden></div>
+      <div id="flow-bootstrap" role="status" hidden></div>
+      <div id="flow-stars-switch" class="mobile-nft-switcher" hidden>
+        <div class="segmented-control glass-pill-track" aria-label="Telegram xizmatlari">
+          <span class="seg-glider" aria-hidden="true"></span>
+          <button type="button" class="seg-btn" data-nav="stars">Stars</button>
+          <button type="button" class="seg-btn" data-nav="premium">Premium</button>
+        </div>
+      </div>
       <!-- Mobile NFT Mode Switcher -->
       <div class="mobile-nft-switcher" id="mobile-nft-switcher" hidden>
         <div class="segmented-control glass-pill-track" role="tablist" aria-label="NFT bo‘limlari">
@@ -450,7 +463,7 @@
           <div class="rate-readout glass-surface-subtle">
             <span class="rate-caption">Joriy kurs</span>
             <strong class="rate-figure tabular">
-              <span id="stars-unit-rate">190 so‘m</span>
+              <span id="stars-unit-rate">—</span>
               <span class="rate-unit-badge">
                 <span>/ 1</span>
                 <svg class="svg-ico" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><use href="#ico-star-fill"/></svg>
@@ -586,7 +599,7 @@
               </div>
               <div class="summary-row">
                 <dt>1 Stars narxi</dt>
-                <dd id="stars-summary-unit" class="tabular">190 so‘m</dd>
+                <dd id="stars-summary-unit" class="tabular">—</dd>
               </div>
             </dl>
 
@@ -594,10 +607,10 @@
 
             <div class="summary-total-row">
               <span>Jami to‘lov</span>
-              <strong class="total-amount tabular" id="stars-summary-total">19 000 so‘m</strong>
+              <strong class="total-amount tabular" id="stars-summary-total">—</strong>
             </div>
 
-            <button type="button" class="btn-obsidian btn-full" id="btn-buy-stars">
+            <button type="button" class="btn-obsidian btn-full" id="btn-buy-stars" disabled>
               <span>Stars yuborish</span>
               <svg class="svg-ico svg-ico-arrow" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><use href="#ico-arrow-right"/></svg>
             </button>
@@ -657,10 +670,10 @@
 
           <div class="glass-card premium-checkout-bar" data-aos="fade-up" data-aos-delay="100">
             <div class="premium-selected-meta">
-              <span class="meta-caption" id="premium-selected-label">Tanlangan tarif: 3 oylik Premium</span>
-              <strong class="meta-price tabular" id="premium-selected-price">150 000 so‘m</strong>
+              <span class="meta-caption" id="premium-selected-label">Tarif tanlang</span>
+              <strong class="meta-price tabular" id="premium-selected-price">—</strong>
             </div>
-            <button type="button" class="btn-obsidian" id="btn-buy-premium">
+            <button type="button" class="btn-obsidian" id="btn-buy-premium" disabled>
               <span>Premium faollashtirish</span>
               <svg class="svg-ico svg-ico-arrow" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><use href="#ico-arrow-right"/></svg>
             </button>
@@ -712,18 +725,29 @@
             <button type="button" class="seg-btn is-active" data-rent-tab="market">Katalog</button>
             <button type="button" class="seg-btn" data-rent-tab="my">
               <span>Faol ijaralarim</span>
-              <span class="tab-count tabular" id="rent-my-count">0</span>
+              <span class="tab-count tabular" id="rent-my-count">—</span>
             </button>
           </div>
         </div>
 
         <div id="rent-market-pane">
+          <div class="flow-catalog-tools">
+            <button type="button" class="btn-glass" id="rent-favorites" aria-pressed="false" hidden>Saqlanganlar</button>
+            <button type="button" class="btn-glass" id="rent-filter-open" aria-haspopup="dialog">
+              <svg class="svg-ico" width="18" height="18" aria-hidden="true"><use href="#ico-sliders"/></svg>
+              <span>Filtrlar</span>
+            </button>
+            <button type="button" class="text-action-btn" id="rent-reset" hidden>Tozalash</button>
+          </div>
           <div class="collections-scroller" id="rent-collections-strip" aria-label="Ijara kolleksiyalari"></div>
 
           <div class="glass-card filter-toolbar">
             <div class="filter-search-wrap">
               <svg class="search-ico" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><use href="#ico-search"/></svg>
-              <input id="rent-search" class="toolbar-input" type="search" placeholder="Gift nomi yoki raqami (#1234)..." enterkeyhint="search">
+              <input id="rent-search" maxlength="64" aria-label="NFT nomi, kolleksiya yoki raqami" class="toolbar-input" type="search" placeholder="Nomi, kolleksiya yoki #raqam" enterkeyhint="search">
+              <button type="button" id="rent-clear" class="flow-icon" aria-label="Qidiruvni tozalash" hidden>
+                <svg width="18" height="18" aria-hidden="true"><use href="#ico-close"/></svg>
+              </button>
             </div>
 
             <div class="filter-selects">
@@ -745,6 +769,7 @@
             </div>
           </div>
 
+          <div class="flow-result" role="status" id="rent-result"></div>
           <div class="catalog-grid nft-grid" id="rent-gifts-grid"></div>
 
           <div class="infinite-scroll-sentinel" id="rent-scroll-sentinel" hidden>
@@ -909,7 +934,7 @@
                 <div class="profile-avatar" id="profile-avatar">F</div>
                 <div class="profile-identity">
                   <strong id="profile-fullname">Foydalanuvchi</strong>
-                  <span id="profile-username" class="mono">@fstars</span>
+                  <span id="profile-username" class="mono">—</span>
                 </div>
               </div>
               <div class="hairline-sep"></div>
@@ -927,7 +952,7 @@
                 </div>
                 <div class="wallet-metric">
                   <span>Faol ijaralar</span>
-                  <strong class="tabular" id="cabinet-active-rentals">0</strong>
+                  <strong class="tabular" id="cabinet-active-rentals">—</strong>
                 </div>
               </div>
             </div>
@@ -963,9 +988,22 @@
           </div>
 
           <div class="glass-card orders-panel" data-aos="fade-up" data-aos-delay="100">
+            <section id="flow-account" hidden>
+              <div class="orders-panel-header">
+                <h2 class="card-heading">Ijara tarixi</h2>
+                <button type="button" id="flow-inbox" class="btn-glass btn-sm" aria-haspopup="dialog">Xabarlar</button>
+              </div>
+              <div class="flow-history-filter" role="group" aria-label="Ijara tarixi">
+                <button type="button" data-history="active" aria-pressed="true">Faol</button>
+                <button type="button" data-history="ended" aria-pressed="false">Yakunlangan</button>
+                <button type="button" data-history="orders" aria-pressed="false">Ijara buyurtmalari</button>
+              </div>
+              <div id="flow-history" aria-live="polite"></div>
+            </section>
+            <div id="orders-warning" hidden></div>
             <div class="orders-panel-header">
               <h2 class="card-heading">So‘nggi buyurtmalar</h2>
-              <span class="field-meta tabular" id="orders-total-count">0 ta</span>
+              <span class="field-meta tabular" id="orders-total-count">—</span>
             </div>
             <div class="orders-list" id="orders-list"></div>
           </div>
@@ -1363,13 +1401,9 @@
       <span class="glass-specular" aria-hidden="true"></span>
       <div class="mobile-dock-content glass-content">
         <span class="dock-glider" id="mobile-dock-glider" aria-hidden="true"></span>
-        <button type="button" class="dock-btn is-active" data-nav="stars" aria-current="page">
+        <button type="button" class="dock-btn is-active" id="dock-stars-btn" data-nav="stars" aria-current="page">
           <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><use href="#ico-star"/></svg>
           <span>Stars</span>
-        </button>
-        <button type="button" class="dock-btn" data-nav="premium">
-          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><use href="#ico-premium"/></svg>
-          <span>Premium</span>
         </button>
         <button type="button" class="dock-btn" data-nav="gifts">
           <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><use href="#ico-gift"/></svg>
@@ -1407,7 +1441,7 @@
   </dialog>
 
   <!-- Native Sheet Dialog -->
-  <dialog class="glass-sheet" id="action-sheet" aria-modal="true">
+  <dialog class="glass-sheet" id="action-sheet" aria-modal="true" aria-labelledby="sheet-title">
     <div class="sheet-shell">
       <div class="sheet-handle" aria-hidden="true"></div>
       <div class="sheet-header">
@@ -1422,6 +1456,7 @@
 
   <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
 
-  <script src="/static/app.js?v=20261217-liquid-glass-v3"></script>
+  <script src="/static/flow.js?v=flow-20261230-1"></script>
+  <script src="/static/app.js?v=flow-20261230-1"></script>
 </body>
 </html>
