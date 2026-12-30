@@ -1,6 +1,7 @@
 (() => {
   "use strict";
 
+  const flow = window.FStarsFlow;
   const tg = window.Telegram?.WebApp || null;
   if (tg) {
     try {
@@ -44,7 +45,7 @@
       monochrome: "#F6F6F7",
     },
     dark: {
-      creamy: "#100E0C",
+      creamy: "#101010",
       ios_frost: "#090D16",
       emerald_jade: "#07100D",
       ocean_cobalt: "#060D17",
@@ -56,7 +57,7 @@
   function createDefaultCustom() {
     return {
       configVersion: 4,
-      schemeMode: "light",
+      schemeMode: "dark",
       theme: "creamy",
       accent: "auto",
       glassStyle: "liquid",
@@ -110,16 +111,11 @@
     view: "stars",
     user: null,
     apiBalance: null,
-    pricing: {
-      stars: { unit_uzs: 0, min_amount: 50, max_amount: 1_000_000 },
-      premium: [
-        { months: 3, price_uzs: 150_000 },
-        { months: 6, price_uzs: 200_000 },
-        { months: 12, price_uzs: 360_000 },
-      ],
-      nft_rent: { ton_rate_uzs: 35000, markup_percent: 20 },
-      nft_buy: { ton_rate_uzs: 35000, markup_percent: 20 },
-    },
+    pricing: { stars: null, premium: [], nft_rent: null, nft_buy: null },
+    scrollPositions: new Map(),
+    bootstrapLoading: false,
+    giftsLoading: false,
+    rentalsSeq: 0,
     services: {},
     starsAmount: 100,
     premiumMonths: 3,
@@ -130,6 +126,11 @@
     giftSearch: "",
 
     rentSubtab: "market",
+    rentFilters: {},
+    favorites: new Map(),
+    savedOnly: false,
+    rentSeenCursors: new Set(),
+    rentAttrSeq: 0,
     rentCollections: [],
     rentCollectionAddress: "",
     rentModel: "",
@@ -188,7 +189,11 @@
     constructor() {
       this.defs = $("#liquid-glass-defs");
       this.surfaces = $$(".liquid-glass-nav");
-      this.refract = this.supportsRefraction();
+      const lite = (navigator.deviceMemory && navigator.deviceMemory <= 4)
+        || (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4)
+        || navigator.connection?.saveData;
+      document.documentElement.toggleAttribute("data-lite", Boolean(lite));
+      this.refract = !lite && !window.matchMedia("(prefers-reduced-motion: reduce)").matches && this.supportsRefraction();
       document.documentElement.setAttribute("data-lg", this.refract ? "refract" : "blur");
       this.bindInteractionState();
       if (!this.refract || !this.defs || typeof ResizeObserver === "undefined") return;
@@ -511,6 +516,60 @@
     }, 3600);
   }
 
+  function notice(el, message, retry, label = "Qayta urinish", error = true) {
+    if (!el) return;
+    el.hidden = false;
+    el.innerHTML = `<div class="flow-state${error ? " is-error" : ""}" role="status">
+      ${ico(error ? "ico-alert" : "ico-inbox", 20)}
+      <span>${esc(message)}</span>
+      ${retry ? `<button type="button" class="btn-glass">${esc(label)}</button>` : ""}
+    </div>`;
+    if (retry) el.querySelector("button").onclick = () => retry();
+  }
+
+  function syncViewport() {
+    const root = document.documentElement;
+    const inset = (s) => (tg?.safeAreaInset?.[s] || 0) + (tg?.contentSafeAreaInset?.[s] || 0);
+    root.style.setProperty("--flow-top", inset("top") + "px");
+    root.style.setProperty("--flow-bottom", inset("bottom") + "px");
+    root.style.setProperty("--flow-x", Math.max(inset("left"), inset("right")) + "px");
+    const vv = window.visualViewport;
+    const focused = document.activeElement?.matches("textarea,input:not([type=range]),select");
+    const gap = vv && focused ? Math.max(0, innerHeight - vv.height - vv.offsetTop) : 0;
+    root.toggleAttribute("data-keyboard", Boolean(focused && (gap > 80 || innerWidth < 700)));
+    root.style.setProperty("--flow-keyboard", gap + "px");
+    const height = Math.min(tg?.viewportStableHeight || innerHeight, vv?.height || innerHeight);
+    root.style.setProperty("--flow-height", Math.round(height) + "px");
+  }
+
+  function setupViewport() {
+    let frame;
+    const update = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(syncViewport);
+    };
+    ["viewportChanged", "safeAreaChanged", "contentSafeAreaChanged"].forEach((event) => {
+      try { tg?.onEvent?.(event, update); } catch { /* Older Telegram clients */ }
+    });
+    window.visualViewport?.addEventListener("resize", update);
+    window.addEventListener("resize", update);
+    document.addEventListener("focusin", update);
+    document.addEventListener("focusout", update);
+    const connection = () => {
+      const banner = $("#flow-network");
+      banner.hidden = navigator.onLine;
+      banner.textContent = navigator.onLine ? "" : "Internet bilan aloqa uzildi. Ulanishni tekshiring.";
+    };
+    window.addEventListener("offline", connection);
+    window.addEventListener("online", () => {
+      connection();
+      showToast("Internetga qayta ulandingiz.");
+      if (!state.user) loadBootstrap();
+    });
+    connection();
+    syncViewport();
+  }
+
   async function apiFetch(url, options = {}) {
     const headers = { ...(options.headers || {}) };
     if (tg?.initData) {
@@ -519,8 +578,22 @@
     if (options.body && !headers["Content-Type"]) {
       headers["Content-Type"] = "application/json";
     }
-    const resp = await fetch(url, { ...options, headers });
-    const rawBody = await resp.text();
+    const controller = new AbortController();
+    const write = options.method === "POST";
+    const timer = setTimeout(() => controller.abort(), write ? 45000 : 20000);
+    let resp, rawBody;
+    try {
+      resp = await fetch(url, { ...options, headers, signal: controller.signal });
+      rawBody = await resp.text();
+    } catch {
+      const error = new Error(write
+        ? "Javob olinmadi. Takrorlashdan oldin Kabinetdagi holatni tekshiring."
+        : navigator.onLine ? "Serverdan javob olinmadi. Qayta urinib ko‘ring." : "Internetga ulanishni tekshiring.");
+      error.code = "NETWORK";
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
     let data = null;
     try {
       data = rawBody ? JSON.parse(rawBody) : {};
@@ -536,13 +609,31 @@
         data?.message ||
         data?.error?.message ||
         `So‘rov xatosi (${resp.status})`;
-      const err = new Error(msg);
+      const safe = resp.status === 401
+        ? "Sessiya tasdiqlanmadi. Ilovani Telegram botdan qayta oching."
+        : resp.status >= 500 || typeof msg !== "string" || /traceback|exception|stack trace|https?:\/\/|<html/i.test(msg)
+          ? "Xizmat vaqtincha javob bermayapti. Birozdan so‘ng urinib ko‘ring."
+          : msg.slice(0, 220);
+      const err = new Error(safe);
       err.code = data?.code || data?.error?.code || "API_ERROR";
       err.status = resp.status;
       err.data = data;
       throw err;
     }
+    if (write && /\/(buy|extend)$/.test(url)) {
+      const status = String(data.result?.status || data.result?.order?.status || "").toLowerCase();
+      if (["failed","rejected","error","cancelled","canceled","api_failed","refunded"].includes(status)) {
+        throw new Error("Buyurtma bajarilmadi. Kabinetdagi holatni tekshiring.");
+      }
+    }
     return data;
+  }
+
+  function paymentMessage(resp, success) {
+    const status = String(resp.result?.status || resp.result?.order?.status || "").toLowerCase();
+    const complete = ["success","completed","active","done","delivered","paid"].includes(status);
+    showToast(complete ? success : "So‘rov qabul qilindi. Holatni Kabinetdan tekshiring.");
+    triggerHaptic("medium");
   }
 
   // ----- Sliding Liquid Glass Glider -----
@@ -610,7 +701,7 @@
   }
 
   function triggerHaptic(style = "light") {
-    if (!state.custom?.haptics) return;
+    if (!state.custom?.haptics || state.custom?.reducedMotion || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     try {
       tg?.HapticFeedback?.impactOccurred?.(style);
     } catch {
@@ -709,6 +800,10 @@
       });
     });
 
+    const starsDock = $("#dock-stars-btn");
+    starsDock.hidden = mods.stars === false && mods.premium === false;
+    starsDock.dataset.nav = mods.stars === false ? "premium" : "stars";
+    starsDock.querySelector("span").textContent = mods.stars === false ? "Premium" : "Stars";
     const dockNftBtn = $("#dock-nft-btn");
     if (dockNftBtn) {
       const anyNft = mods.rent !== false || mods.nft !== false;
@@ -826,8 +921,17 @@
     if (!isViewEnabled(target)) {
       target = getFirstEnabledView();
     }
+    if (state.view !== target) {
+      state.scrollPositions.set(state.view, window.scrollY);
+      triggerHaptic("light");
+    }
     state.view = target;
-    triggerHaptic("light");
+    $("#flow-stars-switch").hidden = !["stars", "premium"].includes(target) ||
+      !isViewEnabled("stars") || !isViewEnabled("premium");
+    $$("#flow-stars-switch [data-nav], #mobile-nft-switcher [data-nav]").forEach((button) => {
+      button.classList.toggle("is-active", button.dataset.nav === target);
+      button.setAttribute("aria-selected", String(button.dataset.nav === target));
+    });
 
     $$(".view-section").forEach((sec) => {
       const active = sec.id === `view-${target}`;
@@ -848,7 +952,8 @@
       const nav = btn.dataset.nav;
       const isNftDock = btn.id === "dock-nft-btn" && (target === "rent" || target === "nft");
       const isKabinetDock = nav === "orders" && (target === "orders" || target === "design");
-      const isCurrent = nav === target || isNftDock || isKabinetDock;
+      const isStarsDock = btn.id === "dock-stars-btn" && ["stars", "premium"].includes(target);
+      const isCurrent = nav === target || isNftDock || isKabinetDock || isStarsDock;
       btn.classList.toggle("is-active", isCurrent);
       if (isCurrent) btn.setAttribute("aria-current", "page");
       else btn.removeAttribute("aria-current");
@@ -895,7 +1000,9 @@
       // ignore outside Telegram
     }
 
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    requestAnimationFrame(() => {
+      if (state.view === target) window.scrollTo({ top: state.scrollPositions.get(target) || 0, behavior: "instant" });
+    });
   }
 
   function resolveInitialView() {
@@ -913,10 +1020,17 @@
 
   // ----- Bootstrap & Balance -----
   async function loadBootstrap() {
+    if (state.bootstrapLoading) return;
+    state.bootstrapLoading = true;
+    const status = $("#flow-bootstrap");
+    status.hidden = false;
+    status.innerHTML = '<div class="flow-state"><span class="infinite-spinner"></span>Hisob va narxlar yuklanmoqda…</div>';
     try {
       const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
       const data = await apiFetch(`/api/v2/bootstrap?tz=${encodeURIComponent(tz)}`);
       state.user = data.user || null;
+      initFavorites();
+      initInbox();
       state.apiBalance = data.api_balance || null;
       if (data.pricing) {
         state.pricing = {
@@ -943,8 +1057,19 @@
       renderPremiumSection();
       renderCabinetProfile();
       renderBotStatusCard();
+      const starsReady = Number(state.pricing.stars?.unit_uzs) > 0;
+      const premiumReady = state.pricing.premium.some(t => Number(t.price_uzs) > 0);
+      $("#btn-buy-stars").disabled = !starsReady;
+      $("#btn-buy-premium").disabled = !premiumReady;
+      status.hidden = true;
+      if (!starsReady || !premiumReady) {
+        const unavailable = [!starsReady && "Stars", !premiumReady && "Premium"].filter(Boolean).join(", ");
+        notice(status, unavailable + " narxi hozircha mavjud emas.", loadBootstrap);
+      }
     } catch (err) {
-      showToast(err.message, true);
+      notice(status, err.message, loadBootstrap);
+    } finally {
+      state.bootstrapLoading = false;
     }
   }
 
@@ -1011,6 +1136,7 @@
   function renderStarsSection({ syncInput = true } = {}) {
     const starsCfg = state.pricing.stars || { unit_uzs: 0, min_amount: 50, max_amount: 1_000_000 };
     const unit = Number(starsCfg.unit_uzs || 0);
+    if (!(unit > 0)) return;
     const min = Number(starsCfg.min_amount || 50);
     const max = Number(starsCfg.max_amount || 1_000_000);
 
@@ -1056,6 +1182,7 @@
 
   async function submitStarsOrder() {
     const btn = $("#btn-buy-stars");
+    if (btn.disabled || !state.pricing.stars?.unit_uzs) return;
     const username = String($("#stars-username").value || "").trim().replace(/^@+/, "");
     const min = Number(state.pricing.stars?.min_amount || 50);
     const max = Number(state.pricing.stars?.max_amount || 1_000_000);
@@ -1075,39 +1202,54 @@
     }
 
     const totalUzs = amount * Number(state.pricing.stars?.unit_uzs || 0);
-    setBtnLoading(btn, true, "Yuborilmoqda...");
-    try {
-      const resp = await apiFetch("/api/v2/stars/buy", {
-        method: "POST",
-        body: JSON.stringify({
-          username,
-          amount,
-          sale_price_uzs: totalUzs,
-          idempotency_key: makeIdempotencyKey("stars"),
-        }),
-      });
-      const r = resp.result || {};
-      showToast(`@${username} ga ${formatNum(amount)} Stars muvaffaqiyatli yuborildi!`);
-      triggerHaptic("medium");
-      if (typeof r.balance_uzs !== "undefined") {
-        state.apiBalance = { ...(state.apiBalance || {}), balance_uzs: r.balance_uzs };
-        renderTopBalance();
-      } else {
-        refreshBalance();
+    confirmPurchase("stars", { username, amount, sale_price_uzs: totalUzs, expected_cost_uzs: totalUzs },
+      formatNum(amount) + " Stars", btn);
+  }
+
+  function confirmPurchase(kind, payload, product, source) {
+    const total = flow.amount(payload.sale_price_uzs);
+    if (!total) return showToast("Narx mavjud emas. Tarifni yangilang.", true);
+    openSheet("Buyurtmani tasdiqlash", `
+      <div class="flow-terms"><strong>${esc(product)}</strong> · @${esc(payload.username)}<br>
+        Tasdiqlasangiz, balansdan ${formatUzs(total)} yechiladi.</div>
+      <button type="button" class="btn-obsidian btn-full" id="confirm-purchase">Tasdiqlash · ${formatUzs(total)}</button>`);
+    const button = $("#confirm-purchase");
+    const key = makeIdempotencyKey(kind);
+    button.onclick = async () => {
+      if (button.disabled || source.disabled) return;
+      setBtnLoading(button, true);
+      source.disabled = true;
+      try {
+        const resp = await apiFetch("/api/v2/" + kind + "/buy", {
+          method: "POST", body: JSON.stringify({ ...payload, idempotency_key: key }),
+        });
+        if (button.isConnected) closeSheet();
+        paymentMessage(resp, product + " @" + payload.username + " ga yuborildi.");
+        if (typeof resp.result?.balance_uzs !== "undefined") {
+          state.apiBalance = { ...(state.apiBalance || {}), balance_uzs: resp.result.balance_uzs };
+          renderTopBalance();
+        } else refreshBalance();
+      } catch (err) {
+        if (button.isConnected) closeSheet();
+        showToast(err.message, true);
+        if (err.code === "PRICE_CHANGED") loadBootstrap();
+      } finally {
+        source.disabled = false;
       }
-    } catch (err) {
-      showToast(err.message, true);
-    } finally {
-      setBtnLoading(btn, false);
-    }
+    };
   }
 
   // ----- SECTION 2: PREMIUM -----
   function renderPremiumSection() {
     const grid = $("#premium-tiers-grid");
     if (!grid) return;
-    const tiers = state.pricing.premium || [];
-    const baseMonthly = tiers.length ? Number(tiers[0].price_uzs) / Number(tiers[0].months) : 50000;
+    const tiers = state.pricing.premium.filter(t => Number(t.price_uzs) > 0 && Number(t.months) > 0);
+    if (!tiers.length) {
+      notice(grid, "Premium tariflari mavjud emas.", loadBootstrap);
+      return;
+    }
+    if (!tiers.some(t => Number(t.months) === state.premiumMonths)) state.premiumMonths = Number(tiers[0].months);
+    const baseMonthly = Number(tiers[0].price_uzs) / Number(tiers[0].months);
 
     grid.innerHTML = tiers
       .map((tier, idx) => {
@@ -1156,6 +1298,7 @@
 
   async function submitPremiumOrder() {
     const btn = $("#btn-buy-premium");
+    if (btn.disabled) return;
     const username = String($("#premium-username").value || "").trim().replace(/^@+/, "");
     if (!/^[A-Za-z0-9_]{4,32}$/.test(username)) {
       showToast("Iltimos, to‘g‘ri @username kiriting.", true);
@@ -1163,44 +1306,32 @@
       return;
     }
     const activeTier = (state.pricing.premium || []).find((t) => Number(t.months) === state.premiumMonths);
-    setBtnLoading(btn, true, "Faollashtirilmoqda...");
-    try {
-      const resp = await apiFetch("/api/v2/premium/buy", {
-        method: "POST",
-        body: JSON.stringify({
-          username,
-          duration: state.premiumMonths,
-          sale_price_uzs: activeTier ? activeTier.price_uzs : undefined,
-          idempotency_key: makeIdempotencyKey("prem"),
-        }),
-      });
-      showToast(`@${username} uchun ${state.premiumMonths} oylik Premium yuborildi!`);
-      triggerHaptic("medium");
-      if (typeof resp.result?.balance_uzs !== "undefined") {
-        state.apiBalance = { ...(state.apiBalance || {}), balance_uzs: resp.result.balance_uzs };
-        renderTopBalance();
-      } else {
-        refreshBalance();
-      }
-    } catch (err) {
-      showToast(err.message, true);
-    } finally {
-      setBtnLoading(btn, false);
-    }
+    if (!(Number(activeTier?.price_uzs) > 0)) return;
+    confirmPurchase("premium", {
+      username, duration: state.premiumMonths, sale_price_uzs: activeTier.price_uzs,
+    }, state.premiumMonths + " oylik Premium", btn);
   }
 
   // ----- SECTION 3: ODDIY GIFTLAR -----
   async function loadGifts() {
     const grid = $("#gifts-grid");
-    if (!grid) return;
+    if (!grid || state.giftsLoading) return;
+    state.giftsLoading = true;
     grid.innerHTML = Array.from({ length: 8 }, () => `<div class="skeleton-card"></div>`).join("");
     try {
       const data = await apiFetch("/api/v2/gifts");
-      state.gifts = Array.isArray(data.result) ? data.result : [];
+      const result = data.result;
+      const items = [result, result?.gifts, result?.items, result?.list].find(Array.isArray);
+      if (!items) throw new Error("Gift katalogi yuklanmadi.");
+      state.gifts = items;
       state.giftsLoaded = true;
       renderGiftsGrid();
     } catch (err) {
-      grid.innerHTML = `<div class="glass-card empty-state">${esc(err.message)}</div>`;
+      state.gifts = [];
+      state.giftsLoaded = false;
+      notice(grid, err.message, loadGifts);
+    } finally {
+      state.giftsLoading = false;
     }
   }
 
@@ -1224,7 +1355,7 @@
 
     grid.innerHTML = list
       .map((gift, idx) => {
-        const available = Boolean(gift.purchasable);
+        const available = Boolean(gift.purchasable && flow.amount(gift.price_uzs));
         const mediaHtml = gift.emoji
           ? `<div class="gift-emoji-stage" aria-hidden="true">${esc(gift.emoji)}</div>`
           : `<div class="gift-emoji-stage" aria-hidden="true">${ico("ico-gift", 34)}</div>`;
@@ -1316,6 +1447,7 @@
 
     $("#sheet-gift-submit")?.addEventListener("click", async () => {
       const btn = $("#sheet-gift-submit");
+      if (btn.disabled || !flow.amount(gift.price_uzs)) return;
       const username = String($("#sheet-gift-username").value || "").trim().replace(/^@+/, "");
       const comment = String($("#sheet-gift-comment").value || "").trim();
       const anonymous = Boolean($("#sheet-gift-anon").checked);
@@ -1333,12 +1465,12 @@
             comment,
             anonymous,
             sale_price_uzs: gift.price_uzs,
+            expected_cost_uzs: flow.amount(gift.price_uzs),
             idempotency_key: makeIdempotencyKey("gift"),
           }),
         });
-        closeSheet();
-        showToast(`"${gift.title}" @${username} ga yuborildi!`);
-        triggerHaptic("medium");
+        if (btn.isConnected) closeSheet();
+        paymentMessage(resp, `"${gift.title}" @${username} ga yuborildi!`);
         if (typeof resp.result?.balance_uzs !== "undefined") {
           state.apiBalance = { ...(state.apiBalance || {}), balance_uzs: resp.result.balance_uzs };
           renderTopBalance();
@@ -1353,18 +1485,131 @@
   }
 
   // ----- SECTION 4: NFT GIFT IJARA -----
+  function initFavorites() {
+    const user = state.user?.user_id;
+    $("#rent-favorites").hidden = !user;
+    if (state.favoritesUser === user) return;
+    state.favoritesUser = user;
+    const stored = flow.preference(user, "favorites");
+    state.favorites = new Map(flow.listingPage([], Array.isArray(stored) ? stored : []).map(x => [x.nft_address, x]));
+    state.savedOnly = false;
+    if (state.rentLoaded) renderRentGiftsGrid();
+    updateFavoriteUI();
+  }
+
+  function favoriteButton(item) {
+    const saved = state.favorites.has(item.nft_address);
+    return `<button type="button" class="flow-icon flow-heart" data-save="${esc(item.nft_address)}"
+      aria-pressed="${saved}" aria-label="${saved ? "Saqlanganlardan olib tashlash" : "Saqlash"}: ${esc(item.nft_name)}"
+      ${state.user?.user_id ? "" : "hidden"}>${ico("ico-heart", 21)}</button>`;
+  }
+
+  function updateFavoriteUI() {
+    const button = $("#rent-favorites");
+    button.setAttribute("aria-pressed", String(state.savedOnly));
+    button.innerHTML = ico("ico-heart", 17) + `<span>Saqlanganlar · ${state.favorites.size}</span>`;
+    for (const heart of $$("[data-save]")) {
+      const saved = state.favorites.has(heart.dataset.save);
+      heart.hidden = !state.user?.user_id;
+      heart.setAttribute("aria-pressed", String(saved));
+      const name = heart.getAttribute("aria-label").split(": ").slice(1).join(": ");
+      heart.setAttribute("aria-label", (saved ? "Saqlanganlardan olib tashlash: " : "Saqlash: ") + name);
+    }
+  }
+
+  function toggleFavorite(item) {
+    if (!state.user?.user_id) return;
+    const key = item.nft_address;
+    if (state.favorites.has(key)) state.favorites.delete(key);
+    else {
+      // Store only public listing data. Always obtain a new server quote before payment.
+      const allowed = ["nft_name","nft_address","number","collection_name","collection_address","model",
+        "backdrop","symbol","preview_url","min_days","max_days","price_per_day_uzs","min_price_uzs"];
+      const saved = Object.fromEntries(allowed.filter(k => item[k] != null).map(k => [k, item[k]]));
+      state.favorites.set(key, saved);
+    }
+    const persisted = flow.preference(state.user.user_id, "favorites", Array.from(state.favorites.values()));
+    const label = state.favorites.has(key) ? "NFT saqlandi" : "Saqlanganlardan olib tashlandi";
+    showToast(persisted ? label : label + " · Faqat shu seansda");
+    triggerHaptic("light");
+    updateFavoriteUI();
+    if (state.savedOnly) renderRentGiftsGrid();
+  }
+
+  function resetRent() {
+    state.rentFilters = {};
+    state.rentCollectionAddress = state.rentModel = state.rentBackdrop = state.rentSearch = "";
+    state.rentSort = "price_per_day";
+    $("#rent-search").value = "";
+    $("#rent-sort").value = state.rentSort;
+    loadRentAttributes("");
+    renderRentCollectionsStrip();
+    loadRentGifts(true);
+  }
+
+  function openFilters() {
+    const f = state.rentFilters;
+    const collections = new Map(state.rentCollections.map(c => [c.address, c.name]));
+    for (const item of [...state.favorites.values(), ...state.rentGifts]) {
+      if (item.collection_address && item.collection_name) collections.set(item.collection_address, item.collection_name);
+    }
+    const options = [...collections].filter(([id, name]) => id && name)
+      .sort((a,b) => String(a[1]).localeCompare(String(b[1])))
+      .map(([id, name]) => `<option value="${esc(id)}">${esc(name)}</option>`).join("");
+    openSheet("Ijara filtrlari", `
+      <form id="rent-filters" class="flow-form">
+        <label>Kolleksiya<select class="glass-select" name="collection"><option value="">Barchasi</option>${options}</select></label>
+        <fieldset><legend>Kunlik narx, so‘m</legend>
+          <label>Eng kam<input name="min" type="number" min="0" step="1" inputmode="numeric" value="${f.min || ""}"></label>
+          <label>Eng ko‘p<input name="max" type="number" min="1" step="1" inputmode="numeric" value="${f.max || ""}"></label>
+        </fieldset>
+        <label>Ijara muddati, kun<input name="days" type="number" min="1" max="365" step="1" inputmode="numeric" value="${f.days || ""}"></label>
+        <label>Mavjudlik<select name="status" class="glass-select">
+          <option value="">Barchasi</option><option value="available">Mavjud</option>
+          <option value="unavailable">Band yoki yopiq</option><option value="unknown">Tasdiqlanmagan</option>
+        </select></label>
+        <span class="field-meta">Narx, muddat va holat har bir yuklangan sahifaga qo‘llanadi.</span>
+        <span class="flow-error" role="alert"></span>
+        <div class="flow-row"><button type="button" id="filters-clear" class="btn-glass">Tozalash</button>
+        <button type="submit" class="btn-obsidian">Qo‘llash</button></div>
+      </form>`);
+    const form = $("#rent-filters");
+    form.elements.collection.value = state.rentCollectionAddress;
+    form.elements.status.value = f.status || "";
+    $("#filters-clear").onclick = () => { closeSheet(); resetRent(); };
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      const { min, max, days, status, collection } = form.elements;
+      if (max.value && Number(min.value) > Number(max.value)) {
+        form.querySelector(".flow-error").textContent = "Eng kam narx eng yuqori narxdan oshmasligi kerak.";
+        min.focus();
+        return;
+      }
+      state.rentFilters = { min: +min.value, max: +max.value, days: +days.value, status: status.value };
+      if (collection.value !== state.rentCollectionAddress) {
+        state.rentCollectionAddress = collection.value;
+        state.rentModel = state.rentBackdrop = "";
+        loadRentAttributes(collection.value);
+        renderRentCollectionsStrip();
+      }
+      closeSheet();
+      loadRentGifts(true);
+    };
+  }
+
   async function loadRentMarketplace() {
-    await Promise.all([loadRentCollections(), loadRentGifts(true)]);
-    state.rentLoaded = true;
+    if (!state.rentLoadingMore) await Promise.all([loadRentCollections(), loadRentGifts(true)]);
   }
 
   async function loadRentCollections() {
     try {
       const data = await apiFetch("/api/v2/rent/collections");
-      state.rentCollections = data.result?.collections || [];
+      state.rentCollections = Array.isArray(data.result?.collections) ? data.result.collections : [];
       renderRentCollectionsStrip();
+      if (state.rentSearch && !state.savedOnly &&
+          flow.query(state.rentSearch, state.rentCollections, state.rentCollectionAddress).address !== state.rentCollectionAddress) loadRentGifts(true);
     } catch {
-      // ignore
+      notice($("#rent-collections-strip"), "Kolleksiyalar yuklanmadi.", loadRentCollections);
     }
   }
 
@@ -1383,7 +1628,7 @@
       const active = state.rentCollectionAddress === c.address;
       return `
         <button type="button" class="collection-chip${active ? " is-active" : ""}" data-rent-col="${esc(c.address)}">
-          ${c.preview_url ? `<img src="${esc(c.preview_url)}" alt="" loading="lazy">` : ""}
+          ${c.preview_url ? `<img src="${esc(c.preview_url)}" alt="" loading="lazy" decoding="async">` : ""}
           <div class="collection-chip-copy">
             <strong>${esc(c.name)}</strong>
             <span class="tabular">${formatUzs(c.rent_floor_uzs)}/kun · ${formatNum(c.for_rent)} ta</span>
@@ -1399,15 +1644,17 @@
         state.rentModel = "";
         state.rentBackdrop = "";
         renderRentCollectionsStrip();
-        await loadRentAttributes(state.rentCollectionAddress);
+        loadRentAttributes(state.rentCollectionAddress);
         loadRentGifts(true);
       });
     });
   }
 
   async function loadRentAttributes(collectionAddress) {
+    const seq = ++state.rentAttrSeq;
     const modelSel = $("#rent-model-filter");
     const backdropSel = $("#rent-backdrop-filter");
+    modelSel.hidden = backdropSel.hidden = true;
     if (!collectionAddress) {
       modelSel.hidden = true;
       backdropSel.hidden = true;
@@ -1421,6 +1668,7 @@
       const data = await apiFetch(
         `/api/v2/rent/attributes?collection_address=${encodeURIComponent(collectionAddress)}`
       );
+      if (seq !== state.rentAttrSeq) return;
       const res = data.result || {};
       const attrGroups = Array.isArray(res.attributes?.attributes)
         ? res.attributes.attributes
@@ -1458,6 +1706,7 @@
         backdropSel.value = "";
       }
     } catch {
+      if (seq !== state.rentAttrSeq) return;
       modelSel.hidden = true;
       backdropSel.hidden = true;
       modelSel.value = "";
@@ -1472,7 +1721,7 @@
     const moreBtn = $(`#btn-${prefix}-load-more`);
     if (!sentinel) return;
 
-    if (count === 0 && !loading) {
+    if (count === 0 && !loading && !hasMore) {
       sentinel.hidden = true;
       return;
     }
@@ -1485,14 +1734,14 @@
       if (spinner) spinner.hidden = true;
       if (statusEl) {
         statusEl.textContent = total > 0
-          ? `${formatNum(count)} / ${formatNum(total)} ta ko‘rsatilmoqda`
+          ? `${formatNum(count)} / ${formatNum(total)} ta yuklandi`
           : `${formatNum(count)} ta yuklandi`;
       }
       if (moreBtn) moreBtn.hidden = false;
     } else {
       if (spinner) spinner.hidden = true;
       if (statusEl) {
-        statusEl.textContent = `Barcha NFTlar ko‘rsatildi (${formatNum(count)} ta)`;
+        statusEl.textContent = `Ro‘yxat oxiri · ${formatNum(count)} ta yuklandi`;
       }
       if (moreBtn) moreBtn.hidden = true;
     }
@@ -1501,7 +1750,7 @@
   let infiniteObserver = null;
 
   function maybeAutoFetchVisibleSentinel(sentinelEl) {
-    if (!sentinelEl || sentinelEl.hidden) return;
+    if (!sentinelEl || sentinelEl.hidden || sentinelEl.dataset.manual) return;
     const rect = sentinelEl.getBoundingClientRect();
     if (rect.top <= window.innerHeight + 420 && rect.bottom >= -100) {
       if (
@@ -1530,7 +1779,7 @@
     infiniteObserver = new IntersectionObserver(
       (entries) => {
         entries.forEach((entry) => {
-          if (!entry.isIntersecting) return;
+          if (!entry.isIntersecting || entry.target.dataset.manual) return;
           if (
             entry.target.id === "rent-scroll-sentinel" &&
             state.view === "rent" &&
@@ -1561,12 +1810,25 @@
   async function loadRentGifts(reset = true) {
     const grid = $("#rent-gifts-grid");
     if (!grid) return;
-    if (!reset && (state.rentLoadingMore || !state.rentCursor)) return;
+    if (!reset && (state.rentLoadingMore || !state.rentCursor || state.savedOnly)) return;
+    clearTimeout(state.rentSearchTimer);
+    const sentinel = $("#rent-scroll-sentinel");
+    delete sentinel.dataset.manual;
+    updateRentTools();
+    if (state.savedOnly) {
+      state.rentReqSeq++;
+      state.rentLoadingMore = false;
+      sentinel.hidden = true;
+      renderRentGiftsGrid();
+      return;
+    }
 
     if (reset) {
       state.rentCursor = "";
       state.rentTotal = 0;
+      state.rentSeenCursors.clear();
       state.rentGifts = [];
+      $("#rent-result").textContent = "E’lonlar yuklanmoqda…";
       grid.innerHTML = Array.from({ length: 9 }, () => `<div class="skeleton-card"></div>`).join("");
       updateScrollSentinel("rent", { loading: false, hasMore: false, count: 0 });
     } else {
@@ -1582,10 +1844,11 @@
       sort_by: state.rentSort,
       limit: "24",
     });
-    if (state.rentCollectionAddress) params.set("collection_address", state.rentCollectionAddress);
+    const query = flow.query(state.rentSearch, state.rentCollections, state.rentCollectionAddress);
+    if (query.address) params.set("collection_address", query.address);
     if (state.rentModel) params.set("model", state.rentModel);
     if (state.rentBackdrop) params.set("backdrop", state.rentBackdrop);
-    if (state.rentSearch) params.set("search", state.rentSearch);
+    if (query.term) params.set("search", query.term);
     if (!reset && state.rentCursor) params.set("cursor", state.rentCursor);
 
     state.rentLoadingMore = true;
@@ -1593,15 +1856,20 @@
     try {
       const data = await apiFetch(`/api/v2/rent/gifts?${params.toString()}`);
       if (reqSeq !== state.rentReqSeq) return;
-      const items = data.result?.items || [];
-      state.rentCursor = data.result?.cursor || "";
+      if (!Array.isArray(data.result?.items)) throw new Error("E’lonlar ro‘yxatini olib bo‘lmadi.");
+      const items = flow.listingPage(state.rentGifts, data.result.items);
+      const cursor = data.result.cursor || "";
+      state.rentCursor = state.rentSeenCursors.has(cursor) ? "" : cursor;
+      if (cursor) state.rentSeenCursors.add(cursor);
       if (typeof data.result?.total_for_rent === "number") {
         state.rentTotal = data.result.total_for_rent;
       } else if (typeof data.result?.total === "number") {
         state.rentTotal = data.result.total;
       }
-      state.rentGifts = reset ? items : [...state.rentGifts, ...items];
-      renderRentGiftsGrid();
+      state.rentLoaded = true;
+      state.rentGifts.push(...items);
+      const shown = renderRentGiftsGrid(reset ? null : items);
+      if (!shown || !items.length) sentinel.dataset.manual = "true";
       updateScrollSentinel("rent", {
         loading: false,
         hasMore: Boolean(state.rentCursor),
@@ -1612,9 +1880,13 @@
     } catch (err) {
       if (reqSeq !== state.rentReqSeq) return;
       if (reset) {
-        grid.innerHTML = `<div class="glass-card empty-state">${esc(err.message)}</div>`;
+        state.rentLoaded = false;
+        $("#rent-result").textContent = "";
+        notice(grid, err.message, () => loadRentGifts(true));
         updateScrollSentinel("rent", { loading: false, hasMore: false, count: 0 });
       } else {
+        sentinel.dataset.manual = "true";
+        $("#rent-result").textContent = "Keyingi sahifa yuklanmadi. Yana yuklash tugmasini bosing.";
         showToast(err.message, true);
         updateScrollSentinel("rent", {
           loading: false,
@@ -1630,182 +1902,250 @@
     }
   }
 
-  function renderRentGiftsGrid() {
-    const grid = $("#rent-gifts-grid");
-    if (!grid) return;
-    if (!state.rentGifts.length) {
-      grid.innerHTML = `<div class="glass-card empty-state">${ico("ico-inbox", 28)}<span>Tanlangan filtrlar bo‘yicha ijaraga NFT topilmadi.</span></div>`;
-      return;
-    }
-
-    grid.innerHTML = state.rentGifts
-      .map((item, idx) => {
-        const meta = [item.model, item.backdrop].filter(Boolean).join(" · ") || "Collectible NFT";
-        return `
-          <article class="product-card" data-aos="fade-up" data-aos-delay="${Math.min(idx, 9) * 30}" style="--i:${idx}">
-            <div class="product-media">
-              ${
-                item.preview_url
-                  ? `<img src="${esc(item.preview_url)}" alt="${esc(item.nft_name)}" loading="lazy">`
-                  : `<div class="gift-emoji-stage">${ico("ico-nft", 34)}</div>`
-              }
-            </div>
-            <div class="product-body">
-              <span class="product-meta-line">${esc(meta)}</span>
-              <h3 class="product-title">${esc(item.nft_name)}</h3>
-              <div class="product-price-row">
-                <strong class="product-price tabular">${formatUzs(item.price_per_day_uzs)}/kun</strong>
-                <span class="product-subprice tabular">${item.min_days}–${item.max_days} kun</span>
-              </div>
-              <span class="field-meta tabular">Min. jami: ${formatUzs(item.min_price_uzs)}</span>
-              <button type="button" class="product-action-btn" data-rent-addr="${esc(item.nft_address)}">
-                Ijaraga olish
-              </button>
-            </div>
-          </article>
-        `;
-      })
-      .join("");
-
-    grid.querySelectorAll("[data-rent-addr]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const item = state.rentGifts.find((x) => x.nft_address === btn.dataset.rentAddr);
-        if (item) openRentSheet(item);
-      });
-    });
-    refreshAOS(grid);
+  function updateRentTools() {
+    const count = Object.values(state.rentFilters).filter(Boolean).length +
+      [state.rentModel, state.rentBackdrop, state.rentCollectionAddress].filter(Boolean).length;
+    $("#rent-filter-open span").textContent = count ? `Filtrlar · ${count}` : "Filtrlar";
+    $("#rent-clear").hidden = !$("#rent-search").value;
+    $("#rent-reset").hidden = !count && !state.rentSearch && state.rentSort === "price_per_day";
+    $("#rent-sort").hidden = state.savedOnly;
   }
 
-  function openRentSheet(item) {
+  function rentName(item) {
+    const name = item.nft_name || item.collection_name || item.nft_address;
+    return item.number && !name.includes("#") ? name + " #" + item.number : name;
+  }
+
+  function rentStatus(item) {
+    const value = flow.availability(item);
+    if (value === "available") return "Mavjud";
+    if (value === "unavailable") return "Band yoki yopiq";
+    return state.savedOnly ? "Qayta tekshiriladi" : "Ijara e’loni";
+  }
+
+  function rentCard(item) {
+    const name = rentName(item);
+    const model = [item.collection_name, item.model || item.backdrop].filter(Boolean).join(" · ");
+    const price = flow.amount(item.price_per_day_uzs);
+    const minimum = flow.amount(item.min_price_uzs);
+    const min = flow.amount(item.min_days), max = flow.amount(item.max_days);
+    const period = min && max && min <= max ? `${min}–${max} kun` : "";
+    return `<article class="product-card flow-rent-card" data-rental="${esc(item.nft_address)}">
+      <div class="product-media">
+        ${item.preview_url ? `<img src="${esc(item.preview_url)}" alt="" loading="lazy" decoding="async">` : `<div class="gift-emoji-stage">${ico("ico-nft", 34)}</div>`}
+        ${favoriteButton(item)}
+      </div>
+      <div class="product-body">
+        <span class="flow-availability" data-state="${flow.availability(item)}">${rentStatus(item)}</span>
+        <h3 class="product-title">${esc(name)}</h3>
+        ${model ? `<span class="product-meta-line">${esc(model)}</span>` : ""}
+        <div class="product-price-row">
+          <strong class="product-price tabular">${price ? formatUzs(price) + " / kun" : "Narx tekshiriladi"}</strong>
+          ${period ? `<span class="product-subprice tabular">${period}</span>` : ""}
+        </div>
+        ${minimum ? `<span class="field-meta tabular">Eng kam jami · ${formatUzs(minimum)}</span>` : ""}
+        <button type="button" class="product-action-btn" aria-haspopup="dialog" aria-label="${esc(name)} · Batafsil">
+        ${flow.availability(item) === "unavailable" || !period ? "Batafsil" : "Ijaraga olish"}</button>
+      </div>
+    </article>`;
+  }
+
+  function rentMatches(item) {
+    const saved = state.savedOnly;
+    const filters = saved ? { ...state.rentFilters, collection: state.rentCollectionAddress,
+      model: state.rentModel, backdrop: state.rentBackdrop } : state.rentFilters;
+    return flow.includes(item, filters, saved ? state.rentSearch : "");
+  }
+
+  function renderRentGiftsGrid(appendItems = null) {
+    const grid = $("#rent-gifts-grid");
+    const saved = state.savedOnly;
+    const source = saved ? Array.from(state.favorites.values()).reverse() : state.rentGifts;
+    const filtered = (appendItems || source).filter(rentMatches);
+    if (!appendItems || !grid.querySelector("[data-rental]")) grid.replaceChildren();
+    grid.insertAdjacentHTML("beforeend", filtered.map(rentCard).join(""));
+    const count = grid.childElementCount;
+    $("#rent-result").textContent = saved
+      ? `Saqlanganlar · ${count}. Narx tafsilotlarda qayta tekshiriladi.`
+      : `${count} ta mos e’lon · ${source.length} ta yuklandi`;
+    if (!count) {
+      if (saved && !state.favorites.size) {
+        notice(grid, "NFT kartasidagi yurakni bosing. Saqlanganlar shu yerda ko‘rinadi.",
+          () => $("#rent-favorites").click(), "Katalog", false);
+      } else {
+        const more = !saved && state.rentCursor;
+        notice(grid, more ? "Bu sahifada mos e’lon topilmadi. Keyingi sahifani tekshiring." :
+          "Mos NFT topilmadi. Qidiruv yoki filtrlarni o‘zgartiring.", resetRent, "Tozalash", false);
+      }
+    }
+    return filtered.length;
+  }
+
+  // Retain a key on an ambiguous response, including after the dialog reopens.
+  const rentAttempts = new Map();
+  const pendingRentals = new Set();
+
+  function openRentSheet(item, extend = false) {
     triggerHaptic("light");
-    let selectedDays = Number(item.min_days || 3);
-    const minDays = Number(item.min_days || 1);
-    const maxDays = Number(item.max_days || 30);
-
-    openSheet("NFT Gift Ijarasi", `
-      <div class="sheet-hero-preview sheet-nft-focus">
-        ${
-          item.preview_url
-            ? `<img src="${esc(item.preview_url)}" alt="${esc(item.nft_name)}">`
-            : `<div class="sheet-emoji-box">${ico("ico-nft", 56)}</div>`
-        }
-        <div class="recipient-info">
-          <strong>${esc(item.nft_name)}</strong>
-          <span>${esc([item.model, item.backdrop, item.symbol].filter(Boolean).join(" · "))}</span>
-          <span class="mono" style="font-size:11px;">${esc(item.nft_address.slice(0, 14))}…${esc(item.nft_address.slice(-6))}</span>
+    const address = item.nft_address;
+    const name = rentName(item);
+    const min = extend ? 1 : flow.amount(item.min_days);
+    const max = Math.min(365, flow.amount(extend ? item.extend_max_days : item.max_days) || (extend ? 30 : 0));
+    const canQuote = Boolean(address && min && min <= max && (extend || flow.availability(item) !== "unavailable"));
+    const preferred = extend ? 3 : state.rentFilters.days;
+    let days = preferred >= min && preferred <= max ? preferred : min;
+    const extra = [item.model, item.backdrop, item.symbol].filter(Boolean).join(" · ");
+    const title = extend ? "Ijarani uzaytirish" : "NFT ijarasi";
+    openSheet(title, `
+      <div class="flow-detail">
+        <div class="flow-art">
+          ${item.preview_url ? `<img src="${esc(item.preview_url)}" decoding="async" alt="${esc(name)}">` : ico("ico-nft", 60)}
+          ${extend ? "" : favoriteButton(item)}
+        </div>
+        <div class="flow-caption">
+          ${item.collection_name ? `<span>${esc(item.collection_name)}</span>` : ""}
+          <h3>${esc(name)}</h3>
+          ${extra ? `<span>${esc(extra)}</span>` : ""}
+          ${item.owner_verified === true && item.owner_name ? `<span>Egasi · ${esc(item.owner_name)}</span>` : ""}
+          ${address ? `<details><summary>NFT manzili</summary><code>${esc(address)}</code></details>` : ""}
+          ${extend ? "" : `<span class="flow-availability">${rentStatus(item)}</span>`}
         </div>
       </div>
-
-      <div class="field-block">
-        <div class="field-top">
-          <span class="field-label">Ijara muddati</span>
-          <span class="field-meta tabular">${minDays}–${maxDays} kun</span>
-        </div>
-        <div class="amount-stepper-row">
-          <button type="button" class="stepper-circle" id="rent-days-minus" aria-label="Kun kamaytirish">${ico("ico-minus", 17)}</button>
-          <div class="amount-display-wrap">
-            <strong class="amount-hero-input tabular" id="rent-days-val" style="width:auto;">${selectedDays}</strong>
-            <span class="amount-unit" style="font-size:15px;font-weight:700;">kun</span>
+      ${canQuote ? `
+        <div class="field-block" id="rent-editor">
+          <div class="field-top">
+            <label for="rent-days-slider" class="field-label">${extend ? "Qo‘shimcha muddat" : "Ijara muddati"}</label>
+            <span class="field-meta tabular">${min}–${max} kun</span>
           </div>
-          <button type="button" class="stepper-circle" id="rent-days-plus" aria-label="Kun ko‘paytirish">${ico("ico-plus", 17)}</button>
+          <div class="amount-stepper-row">
+            <button type="button" class="stepper-circle" id="rent-days-minus" aria-label="Bir kun kamaytirish">${ico("ico-minus", 17)}</button>
+            <div class="amount-display-wrap"><strong class="amount-hero-input tabular" id="rent-days-val">${days}</strong> kun</div>
+            <button type="button" class="stepper-circle" id="rent-days-plus" aria-label="Bir kun qo‘shish">${ico("ico-plus", 17)}</button>
+          </div>
+          <input id="rent-days-slider" class="ios-slider" type="range" min="${min}" max="${max}" value="${days}" ${min === max ? "disabled" : ""}>
         </div>
-        <input id="rent-days-slider" class="ios-slider" type="range" min="${minDays}" max="${maxDays}" value="${selectedDays}">
-      </div>
+        <div id="rent-quote-breakdown" aria-live="polite"></div>
+        <div class="flow-terms" id="rent-review" hidden></div>
+        <div class="flow-row">
+          <button class="btn-glass" type="button" id="rent-edit" hidden>O‘zgartirish</button>
+          <button type="button" class="btn-obsidian btn-full" id="sheet-rent-buy" disabled>Hisoblanmoqda…</button>
+        </div>` : `<p class="flow-state">Bu NFT uchun ijara shartlari hozir mavjud emas. Katalogni yangilang.</p>`}`);
+    const heart = $("#sheet-body [data-save]");
+    if (heart) heart.onclick = () => toggleFavorite(item);
+    if (!canQuote) return;
 
-      <dl class="summary-list" id="rent-quote-breakdown">
-        <div class="summary-row"><dt>${selectedDays} kunlik ijara (taxminiy)</dt><dd class="tabular">${formatUzs(Number(item.price_per_day_uzs || 0) * selectedDays)}</dd></div>
-        <div class="summary-row"><dt>Jami to‘lov</dt><dd class="tabular"><strong>${formatUzs(Number(item.price_per_day_uzs || 0) * selectedDays)}</strong></dd></div>
-      </dl>
+    const editor = $("#rent-editor"), breakdown = $("#rent-quote-breakdown");
+    const next = $("#sheet-rent-buy"), edit = $("#rent-edit"), review = $("#rent-review");
+    const slider = $("#rent-days-slider"), plus = $("#rent-days-plus"), minus = $("#rent-days-minus");
+    const current = () => next.isConnected && $("#action-sheet").open;
+    let serial = 0, timer, quote = null, busy = false;
 
-      <button type="button" class="btn-obsidian btn-full" id="sheet-rent-buy">
-        <span>Ijaraga olish</span>
-        ${ico("ico-arrow-right", 17, "svg-ico-arrow")}
-      </button>
-    `);
-
-    function renderEstimateBreakdown() {
-      const daily = Number(item.price_per_day_uzs || 0);
-      if (daily > 0) {
-        const rentPart = daily * selectedDays;
-        $("#rent-quote-breakdown").innerHTML = `
-          <div class="summary-row"><dt>${selectedDays} kunlik ijara (taxminiy)</dt><dd class="tabular">${formatUzs(rentPart)}</dd></div>
-          <div class="summary-row"><dt>Jami to‘lov</dt><dd class="tabular"><strong>${formatUzs(rentPart)}</strong></dd></div>
-        `;
-      }
+    function reviewMode(on) {
+      editor.hidden = on;
+      review.hidden = edit.hidden = !on;
+      $("#sheet-title").textContent = on ? "Buyurtmani tasdiqlash" : title;
+      if (!quote) return;
+      review.textContent = `${name} · ${extend ? "ijaraga qo‘shimcha" : "ijara"} ${quote.days} kun. Tasdiqlasangiz, balansdan ${formatUzs(quote.total)} yechiladi. Muddat tugaganda NFTdan foydalanish huquqi tugaydi.`;
+      next.textContent = on ? `Tasdiqlash · ${formatUzs(quote.total)}` : "Davom etish";
+      if (on) edit.focus({ preventScroll: true });
     }
 
-    let quoteTimer = null;
-    async function refreshQuote() {
-      $("#rent-days-val").textContent = String(selectedDays);
-      $("#rent-days-slider").value = String(selectedDays);
-      renderEstimateBreakdown();
-      try {
-        const resp = await apiFetch(
-          `/api/v2/rent/quote?nft_address=${encodeURIComponent(item.nft_address)}&days=${selectedDays}`
-        );
-        const q = resp.result?.quote;
-        if (q) {
-          $("#rent-quote-breakdown").innerHTML = `
-            <div class="summary-row"><dt>${q.days} kunlik ijara (${formatUzs(q.daily_uzs)}/kun)</dt><dd class="tabular">${formatUzs(q.rent_uzs)}</dd></div>
-            <div class="summary-row"><dt>Jami to‘lov</dt><dd class="tabular"><strong>${formatUzs(q.rent_uzs)}</strong></dd></div>
-          `;
-          const buyBtn = $("#sheet-rent-buy");
-          if (buyBtn && !buyBtn.disabled) {
-            buyBtn.innerHTML = `<span>Ijaraga olish · ${formatUzs(q.rent_uzs)}</span>${ico("ico-arrow-right", 17, "svg-ico-arrow")}`;
-          }
+    function updateDays(value, delay = 170) {
+      if (busy) return;
+      days = Math.min(max, Math.max(min, Math.trunc(value)));
+      const version = ++serial;
+      clearTimeout(timer);
+      quote = null;
+      reviewMode(false);
+      $("#rent-days-val").textContent = String(days);
+      slider.value = String(days);
+      minus.disabled = days === min;
+      plus.disabled = days === max;
+      next.disabled = true;
+      next.textContent = "Hisoblanmoqda…";
+      breakdown.textContent = "Serverdan narx olinmoqda…";
+      timer = setTimeout(async () => {
+        if (!current()) return;
+        try {
+          const resp = await apiFetch(`/api/v2/rent/quote?nft_address=${encodeURIComponent(address)}&days=${days}`);
+          if (!current() || version !== serial) return;
+          quote = flow.quote(resp.result?.quote, days, address);
+          if (!quote) throw new Error("Ijara summasi tasdiqlanmadi.");
+          breakdown.innerHTML = `<dl class="summary-list">
+            ${quote.daily ? `<div class="summary-row"><dt>Bir kunlik narx</dt><dd class="tabular">${formatUzs(quote.daily)}</dd></div>` : ""}
+            <div class="summary-row"><dt>${extend ? "Qo‘shimcha muddat" : "Ijara muddati"}</dt><dd>${days} kun</dd></div>
+            <div class="summary-row"><dt>Jami to‘lov</dt><dd class="tabular"><strong>${formatUzs(quote.total)}</strong></dd></div>
+          </dl>`;
+          reviewMode(false);
+          next.disabled = false;
+        } catch (err) {
+          if (!current() || version !== serial) return;
+          breakdown.textContent = err.message;
+          next.disabled = false;
+          next.textContent = "Narxni qayta tekshirish";
         }
-      } catch {
-        // keep estimated breakdown
-      }
+      }, delay);
     }
 
-    function updateDays(next) {
-      selectedDays = Math.min(maxDays, Math.max(minDays, next));
-      $("#rent-days-val").textContent = String(selectedDays);
-      $("#rent-days-slider").value = String(selectedDays);
-      clearTimeout(quoteTimer);
-      quoteTimer = setTimeout(refreshQuote, 180);
-    }
-
-    $("#rent-days-minus").addEventListener("click", () => updateDays(selectedDays - 1));
-    $("#rent-days-plus").addEventListener("click", () => updateDays(selectedDays + 1));
-    $("#rent-days-slider").addEventListener("input", (e) => updateDays(Number(e.target.value)));
-    refreshQuote();
-
-    $("#sheet-rent-buy").addEventListener("click", async () => {
-      const btn = $("#sheet-rent-buy");
-      setBtnLoading(btn, true, "Tranzaksiya yuborilmoqda...");
+    minus.onclick = () => updateDays(days - 1);
+    plus.onclick = () => updateDays(days + 1);
+    slider.oninput = () => updateDays(Number(slider.value));
+    edit.onclick = () => { if (!busy) reviewMode(false); };
+    updateDays(days, 0);
+    next.onclick = async () => {
+      if (busy || next.disabled || !current()) return;
+      if (!quote) return updateDays(days, 0);
+      if (review.hidden) return reviewMode(true);
+      const target = state.user?.user_id + "/" + address;
+      if (pendingRentals.has(target)) return showToast("Bu NFT bo‘yicha so‘rov yuborilgan.", true);
+      const action = extend ? "extend" : "buy";
+      const attempt = [target, action, item.order_id, days, quote.total].join("/");
+      const key = rentAttempts.get(attempt) || makeIdempotencyKey(extend ? "rext" : "rent");
+      rentAttempts.set(attempt, key);
+      pendingRentals.add(target);
+      busy = edit.disabled = next.disabled = true;
+      next.textContent = "Yuborilmoqda…";
       try {
-        const resp = await apiFetch("/api/v2/rent/buy", {
+        const resp = await apiFetch("/api/v2/rent/" + action, {
           method: "POST",
-          body: JSON.stringify({
-            nft_address: item.nft_address,
-            days: selectedDays,
-            idempotency_key: makeIdempotencyKey("rent"),
-          }),
+          body: JSON.stringify({ nft_address: address, days, expected_cost_uzs: quote.total,
+            ...(extend ? { order_id: item.order_id || "" } : {}), idempotency_key: key }),
         });
-        closeSheet();
-        showToast(`${item.nft_name} (${selectedDays} kun) ijaraga olindi!`);
+        const status = String(resp.result?.status || resp.result?.order?.status || "").toLowerCase();
+        const pending = status
+          ? !["active","success","completed","done","rented","extended"].includes(status)
+          : !resp.result || typeof resp.result !== "object" || !Object.keys(resp.result).length;
+        if (!pending) rentAttempts.delete(attempt);
+        const present = current();
+        if (present) closeSheet();
+        showToast(pending ? "Buyurtma qabul qilindi. Holatini Kabinetda tekshiring."
+          : extend ? `${name} ijarasi ${days} kunga uzaytirildi.` : `${name} ${days} kunga ijaraga olindi.`);
         triggerHaptic("medium");
         if (typeof resp.result?.balance_uzs !== "undefined") {
           state.apiBalance = { ...(state.apiBalance || {}), balance_uzs: resp.result.balance_uzs };
           renderTopBalance();
-        }
-        await loadMyRentals();
-        openFragmentLinkSheet(
-          {
-            nft_address: item.nft_address,
-            nft_name: item.nft_name,
-            preview_url: item.preview_url,
-          },
-          true
-        );
+        } else refreshBalance();
+        loadMyRentals();
+        if (present && !extend && !pending) openFragmentLinkSheet({
+          nft_address: address, nft_name: name, preview_url: item.preview_url,
+        }, true);
       } catch (err) {
+        if (err.status >= 400 && err.status < 500) rentAttempts.delete(attempt);
         showToast(err.message, true);
-        setBtnLoading(btn, false);
-        refreshQuote();
+        if (current()) {
+          busy = edit.disabled = false;
+          updateDays(days, 0);
+          $("#sheet-body .flow-error")?.remove();
+          const alert = document.createElement("p");
+          alert.setAttribute("role", "alert");
+          alert.className = "flow-error";
+          alert.textContent = err.message;
+          editor.before(alert);
+        }
+      } finally {
+        pendingRentals.delete(target);
       }
-    });
+    };
   }
 
   const FRAGMENT_GIFTS_URL = "https://fragment.com/my/gifts";
@@ -1990,10 +2330,13 @@
   }
 
   async function loadMyRentals() {
+    const sequence = ++state.rentalsSeq;
+    if (!state.myRentals.length) $("#rent-my-list").innerHTML = '<div class="flow-state" role="status">Ijaralar yuklanmoqda…</div>';
     const [rentResult, tgRes] = await Promise.all([
       apiFetch("/api/v2/rent/my").then((value) => ({ value })).catch((error) => ({ error })),
       apiFetch("/api/v2/rent/tg/status").catch(() => ({ ok: false })),
     ]);
+    if (sequence !== state.rentalsSeq) return;
     state.tgStatus = tgRes.ok && tgRes.result ? tgRes.result : { account_link_set: false, account_link: "" };
     if ("error" in rentResult) {
       state.myRentals = [];
@@ -2001,11 +2344,11 @@
       $("#rent-my-count").textContent = "—";
       $("#cabinet-active-rentals").textContent = "—";
       renderMyRentals();
-      showToast(rentResult.error.message, true);
       return;
     }
 
-    state.myRentals = rentResult.value.result?.items || [];
+    const rentals = rentResult.value.result?.items;
+    state.myRentals = Array.isArray(rentals) ? rentals.filter(item => item && !flow.ended(item)) : [];
     state.rentalsError = "";
     $("#rent-my-count").textContent = String(state.myRentals.length);
     $("#cabinet-active-rentals").textContent = String(state.myRentals.length);
@@ -2048,6 +2391,7 @@
     }
 
     if (!listEl) return;
+    if (state.rentalsError) return notice(listEl, state.rentalsError, loadMyRentals);
     if (!state.myRentals.length) {
       const emptyMessage = state.rentalsError
         ? esc(state.rentalsError)
@@ -2068,11 +2412,13 @@
         return `
           <div class="glass-card rental-row-card" style="--i:${idx}">
             <div class="rental-row-main">
-              ${r.preview_url ? `<img class="rental-thumb" src="${esc(r.preview_url)}" alt="">` : ""}
+              ${r.preview_url ? `<img class="rental-thumb" loading="lazy" decoding="async" src="${esc(r.preview_url)}" alt="">` : ""}
               <div class="rental-meta">
                 <strong>${esc(r.nft_name)} ${displayBadge}</strong>
-                <span class="tabular">Qolgan vaqt: ${remDays} kun ${remRestHours} soat · Tugashi: ${esc(r.end_date || "")}</span>
-                <span class="field-meta tabular">Xarajat: ${formatUzs(r.cost_uzs)} · +1 kun: ${formatUzs(r.extend_daily_uzs)}</span>
+                <span class="tabular">${[r.remaining_hours != null && `Qolgan vaqt · ${remDays} kun ${remRestHours} soat`,
+                  r.end_date && "Tugashi · " + esc(r.end_date)].filter(Boolean).join(" · ")}</span>
+                <span class="field-meta tabular">${[flow.amount(r.cost_uzs) && "Xarajat · " + formatUzs(r.cost_uzs),
+                  flow.amount(r.extend_daily_uzs) && "+1 kun · " + formatUzs(r.extend_daily_uzs)].filter(Boolean).join(" · ")}</span>
               </div>
             </div>
             <div class="rental-row-actions">
@@ -2138,67 +2484,7 @@
   }
 
   function openExtendSheet(rental) {
-    let days = 3;
-    const maxDays = Math.max(1, Number(rental.extend_max_days || 30));
-    const daily = Number(rental.extend_daily_uzs || 0);
-    const calcExtendTotal = (d) => (daily > 0 ? d * daily : 0);
-    const initTotal = calcExtendTotal(days);
-    openSheet("Ijarani uzaytirish", `
-      <div class="sheet-hero-preview">
-        ${rental.preview_url ? `<img src="${esc(rental.preview_url)}" alt="">` : `<div class="sheet-emoji-box">${ico("ico-nft", 28)}</div>`}
-        <div class="recipient-info">
-          <strong>${esc(rental.nft_name)}</strong>
-          <span class="tabular">1 kunlik qo‘shimcha: ${formatUzs(daily)}</span>
-        </div>
-      </div>
-      <div class="field-block">
-        <label for="extend-days-input" class="field-label">Necha kunga uzaytirasiz? (1–${maxDays} kun)</label>
-        <div class="glass-input-wrap">
-          <input id="extend-days-input" class="glass-input tabular" type="number" min="1" max="${maxDays}" value="${days}">
-        </div>
-      </div>
-      <button type="button" class="btn-obsidian btn-full" id="sheet-extend-submit">
-        <span>Uzaytirishni tasdiqlash${initTotal ? ` · ${formatUzs(initTotal)}` : ""}</span>
-        ${ico("ico-arrow-right", 17, "svg-ico-arrow")}
-      </button>
-    `);
-
-    $("#extend-days-input")?.addEventListener("input", () => {
-      const d = Math.min(maxDays, Math.max(1, Math.trunc(Number($("#extend-days-input").value) || 1)));
-      const tot = calcExtendTotal(d);
-      const submitBtn = $("#sheet-extend-submit");
-      if (submitBtn && !submitBtn.disabled) {
-        submitBtn.innerHTML = `<span>Uzaytirishni tasdiqlash${tot ? ` · ${formatUzs(tot)}` : ""}</span>${ico("ico-arrow-right", 17, "svg-ico-arrow")}`;
-      }
-    });
-
-    $("#sheet-extend-submit").addEventListener("click", async () => {
-      const btn = $("#sheet-extend-submit");
-      const d = Number($("#extend-days-input").value);
-      if (!Number.isInteger(d) || d < 1 || d > maxDays) {
-        showToast(`Kunlar soni 1 dan ${maxDays} gacha bo‘lishi kerak.`, true);
-        return;
-      }
-      setBtnLoading(btn, true, "Uzaytirilmoqda...");
-      try {
-        await apiFetch("/api/v2/rent/extend", {
-          method: "POST",
-          body: JSON.stringify({
-            nft_address: rental.nft_address,
-            order_id: rental.order_id || "",
-            days: d,
-            idempotency_key: makeIdempotencyKey("rext"),
-          }),
-        });
-        closeSheet();
-        showToast(`${rental.nft_name} yana ${d} kunga uzaytirildi!`);
-        refreshBalance();
-        loadMyRentals();
-      } catch (err) {
-        showToast(err.message, true);
-        setBtnLoading(btn, false);
-      }
-    });
+    openRentSheet(rental, true);
   }
 
   // ----- SECTION 5: NFT GIFT SOTUV -----
@@ -2251,6 +2537,7 @@
       state.nftSource = data.source || state.nftSource;
       state.nftPaidPlanRequired = Boolean(data.paid_plan_required);
       state.nftNotice = data.notice || state.nftNotice;
+      recordSystemNotice(data.notice);
       state.nftLoaded = true;
 
       if (reset) {
@@ -2273,7 +2560,8 @@
       if (reqSeq !== state.nftReqSeq) return;
       if (reset) {
         if (grid) {
-          grid.innerHTML = `<div class="glass-card empty-state">${esc(err.message)}</div>`;
+          state.nftLoaded = false;
+          notice(grid, err.message, () => loadNftMarketplace(true));
         }
         updateScrollSentinel("nft", { loading: false, hasMore: false, count: 0 });
       } else {
@@ -2322,7 +2610,7 @@
       const active = state.nftCollectionAddress === c.address;
       return `
         <button type="button" class="collection-chip${active ? " is-active" : ""}" data-nft-col="${esc(c.address)}" data-nft-slug="${esc(slug)}">
-          ${c.preview_url ? `<img src="${esc(c.preview_url)}" alt="" loading="lazy">` : ""}
+          ${c.preview_url ? `<img src="${esc(c.preview_url)}" alt="" loading="lazy" decoding="async">` : ""}
           <div class="collection-chip-copy">
             <strong>${esc(c.name)}</strong>
             <span class="tabular">Floor: ${formatUzs(c.floor_uzs)} · ${formatNum(c.on_sale_onchain)} ta</span>
@@ -2428,7 +2716,7 @@
             .map((c, idx) => `
               <article class="product-card" data-aos="fade-up" data-aos-delay="${Math.min(idx, 9) * 24}" style="--i:${idx}">
                 <div class="product-media">
-                  ${c.preview_url ? `<img src="${esc(c.preview_url)}" alt="${esc(c.name)}" loading="lazy">` : `<div class="gift-emoji-stage">${ico("ico-nft", 34)}</div>`}
+                  ${c.preview_url ? `<img src="${esc(c.preview_url)}" alt="${esc(c.name)}" loading="lazy" decoding="async">` : `<div class="gift-emoji-stage">${ico("ico-nft", 34)}</div>`}
                 </div>
                 <div class="product-body">
                   <span class="product-meta-line tabular">${formatNum(c.on_sale_onchain)} sotuvda · ${formatNum(c.for_rent)} ijara</span>
@@ -2486,7 +2774,7 @@
             <div class="product-media">
               ${
                 item.preview_url
-                  ? `<button type="button" class="nft-artwork-trigger" data-nft-view-index="${idx}" aria-label="NFT tasvirini kattalashtirish: ${esc(title)}"><img src="${esc(item.preview_url)}" alt="${esc(title)}" loading="lazy"></button>`
+                  ? `<button type="button" class="nft-artwork-trigger" data-nft-view-index="${idx}" aria-label="NFT tasvirini kattalashtirish: ${esc(title)}"><img src="${esc(item.preview_url)}" alt="${esc(title)}" loading="lazy" decoding="async"></button>`
                   : `<div class="gift-emoji-stage">${ico("ico-nft", 34)}</div>`
               }
             </div>
@@ -2541,7 +2829,7 @@
       .map((c, idx) => `
         <article class="product-card" style="--i:${idx}">
           <div class="product-media">
-            ${c.preview_url ? `<img src="${esc(c.preview_url)}" alt="${esc(c.name)}" loading="lazy">` : `<div class="gift-emoji-stage">${ico("ico-nft", 34)}</div>`}
+            ${c.preview_url ? `<img src="${esc(c.preview_url)}" alt="${esc(c.name)}" loading="lazy" decoding="async">` : `<div class="gift-emoji-stage">${ico("ico-nft", 34)}</div>`}
           </div>
           <div class="product-body">
             <span class="product-meta-line tabular">${formatNum(c.on_sale_onchain)} sotuvda · ${formatNum(c.for_rent)} ijara</span>
@@ -2603,7 +2891,7 @@
         ${item?.fragment_url ? `<a href="${esc(item.fragment_url)}" target="_blank" rel="noopener noreferrer" class="text-action-btn" style="padding-left:0;"><span>Fragment sahifasida ko‘rish</span>${ico("ico-external", 14)}</a>` : ""}
       </div>
 
-      ${!item ? `<div class="field-meta" id="sheet-nft-quote-box" hidden></div>` : ""}
+      <div class="field-meta" role="status" id="sheet-nft-quote-box"></div>
 
       <div class="field-block">
         <label for="sheet-nft-wallet" class="field-label">Qabul qiluvchi TON hamyoni (UQ... / EQ...)</label>
@@ -2623,7 +2911,7 @@
         </div>
       </div>
 
-      <button type="button" class="btn-obsidian btn-full" id="sheet-nft-submit">
+      <button type="button" class="btn-obsidian btn-full" id="sheet-nft-submit" disabled>
         <span>Xaridni amalga oshirish</span>
         ${ico("ico-arrow-right", 17, "svg-ico-arrow")}
       </button>
@@ -2646,37 +2934,46 @@
       }
     });
 
-    if (!item) {
-      let nftQuoteTimer = null;
-      const quoteBox = $("#sheet-nft-quote-box");
-      $("#sheet-nft-addr")?.addEventListener("input", () => {
-        const addr = String($("#sheet-nft-addr").value || "").trim();
-        clearTimeout(nftQuoteTimer);
-        if (!addr || addr.length < 40) {
-          if (quoteBox) quoteBox.hidden = true;
-          return;
+    const submit = $("#sheet-nft-submit");
+    const addrInput = $("#sheet-nft-addr");
+    const quoteBox = $("#sheet-nft-quote-box");
+    let nftQuoteTimer, serial = 0, quoted = null, posting = false;
+    function requestPrice() {
+      if (posting) return;
+      const addr = addrInput.value.trim();
+      const version = ++serial;
+      quoted = null;
+      clearTimeout(nftQuoteTimer);
+      submit.disabled = true;
+      submit.textContent = "Narxni tekshirish";
+      quoteBox.textContent = "";
+      if (!addr) return;
+      quoteBox.textContent = "Narx tekshirilmoqda…";
+      nftQuoteTimer = setTimeout(async () => {
+        if (!submit.isConnected || !$("#action-sheet").open) return;
+        try {
+          const response = await apiFetch(`/api/v2/nft/quote?nft_address=${encodeURIComponent(addr)}`);
+          if (serial !== version || !submit.isConnected) return;
+          const q = response.result?.quote || response.result || {};
+          const price = flow.amount(q.cost_uzs ?? q.total_uzs ?? q.price_uzs);
+          if (!price || (q.nft_address && q.nft_address !== addr)) throw new Error("Narx tasdiqlanmadi.");
+          quoted = { addr, price };
+          quoteBox.textContent = "Jami to‘lov · " + formatUzs(price);
+          submit.textContent = "Xaridni tasdiqlash · " + formatUzs(price);
+          submit.disabled = false;
+        } catch (err) {
+          if (serial !== version || !submit.isConnected) return;
+          notice(quoteBox, err.message, requestPrice);
         }
-        nftQuoteTimer = setTimeout(async () => {
-          if (!quoteBox) return;
-          quoteBox.hidden = false;
-          quoteBox.textContent = "Narx tekshirilmoqda...";
-          try {
-            const qResp = await apiFetch(`/api/v2/nft/quote?nft_address=${encodeURIComponent(addr)}`);
-            const q = qResp.result?.quote || qResp.result || {};
-            const price = q.cost_uzs || q.total_uzs || q.price_uzs;
-            quoteBox.textContent = price
-              ? `Taxminiy narx: ${formatUzs(price)}`
-              : "NFT xarid uchun tayyor.";
-          } catch (err) {
-            quoteBox.textContent = err.message;
-          }
-        }, 350);
-      });
+      }, 350);
     }
+    addrInput.addEventListener("input", requestPrice);
+    requestPrice();
 
     $("#sheet-nft-submit").addEventListener("click", async () => {
       const btn = $("#sheet-nft-submit");
-      const nftAddress = String($("#sheet-nft-addr").value || "").trim();
+      const nftAddress = addrInput.value.trim();
+      if (posting || !quoted || quoted.addr !== nftAddress) return requestPrice();
       const walletAddress = String($("#sheet-nft-wallet").value || "").trim();
       const username = String($("#sheet-nft-username").value || "").trim().replace(/^@+/, "");
 
@@ -2692,25 +2989,30 @@
         showToast("To‘g‘ri Telegram @username kiriting (4–32 belgi).", true);
         return;
       }
+      posting = true;
+      addrInput.readOnly = true;
       setBtnLoading(btn, true, "Xarid bajarilmoqda...");
       try {
-        await apiFetch("/api/v2/nft/buy", {
+        const resp = await apiFetch("/api/v2/nft/buy", {
           method: "POST",
           body: JSON.stringify({
             nft_address: nftAddress,
             wallet_address: walletAddress,
             username: walletAddress ? "" : username,
+            expected_cost_uzs: quoted.price,
             idempotency_key: makeIdempotencyKey("nftbuy"),
           }),
         });
-        closeSheet();
-        showToast("NFT Gift xaridi muvaffaqiyatli amalga oshirildi!");
-        triggerHaptic("medium");
+        if (btn.isConnected) closeSheet();
+        paymentMessage(resp, "NFT Gift xaridi muvaffaqiyatli amalga oshirildi!");
         refreshBalance();
         if (state.nftSubtab === "my") loadMyNfts();
       } catch (err) {
         showToast(err.message, true);
+        posting = false;
+        addrInput.readOnly = false;
         setBtnLoading(btn, false);
+        requestPrice();
       }
     });
   }
@@ -2744,7 +3046,7 @@
         .join("");
       refreshAOS(grid);
     } catch (err) {
-      grid.innerHTML = `<div class="glass-card empty-state">${ico("ico-alert", 26)}<span>${esc(err.message)}</span></div>`;
+      notice(grid, err.message, loadMyNfts);
     }
   }
 
@@ -2818,60 +3120,185 @@
   }
 
   async function repeatCompletedOrder(order, button) {
-    if (!order) return;
+    if (!order || button.disabled) return;
     const username = String(order.target || "").replace(/^@+/, "");
-    if (!username) {
-      showToast("Avvalgi buyurtmada qabul qiluvchi topilmadi.", true);
+    if (!username) return showToast("Avvalgi buyurtmada qabul qiluvchi topilmadi.", true);
+    if (order.kind === "stars" && isViewEnabled("stars")) {
+      state.starsAmount = order.quantity;
+      $("#stars-username").value = username;
+      renderStarsSection();
+      switchView("stars");
+    } else if (order.kind === "premium" && isViewEnabled("premium")) {
+      if (!state.pricing.premium.some(t => Number(t.months) === order.duration))
+        return showToast("Bu tarif hozir mavjud emas.", true);
+      state.premiumMonths = order.duration;
+      $("#premium-username").value = username;
+      renderPremiumSection();
+      switchView("premium");
+    } else if (order.kind === "gift" && order.giftId && isViewEnabled("gifts")) {
+      setBtnLoading(button, true);
+      try {
+        await loadGifts();
+        const gift = state.gifts.find(g => String(g.gift_id) === String(order.giftId));
+        if (!gift?.purchasable || !flow.amount(gift.price_uzs)) return showToast("Bu gift hozir mavjud emas.", true);
+        if (state.view !== "orders") return;
+        openGiftSheet(gift);
+        $("#sheet-gift-username").value = username;
+      } finally { setBtnLoading(button, false); }
+    } else return showToast("Bu xizmat hozir faol emas.", true);
+    showToast("Qabul qiluvchi va joriy narxni tekshiring.");
+  }
+
+  const statusLabels = {
+    completed: "Bajarildi",
+    success: "Bajarildi",
+    done: "Bajarildi",
+    active: "Faol",
+    ended: "Yakunlangan",
+    paid: "To‘langan",
+    pending: "Kutilmoqda",
+    processing: "Jarayonda",
+    review: "Tekshiruvda",
+    partial: "Qisman bajarildi",
+    rejected: "Rad etildi",
+    failed: "Xatolik",
+    error: "Xatolik",
+    api_failed: "Xatolik (qaytarildi)",
+    cancelled: "Bekor qilindi",
+    refunded: "Qaytarildi",
+  };
+
+  let accountData = null;
+  let historyGroup = "active";
+  let inbox = null;
+
+  function updateInbox() {
+    const count = inbox.messages.filter(m => !m.read).length;
+    $("#flow-inbox").textContent = count ? "Xabarlar · " + count : "Xabarlar";
+    return flow.preference(inbox.user, "inbox", inbox);
+  }
+
+  function recordMessage(text) {
+    if (!inbox || !text) return;
+    const last = inbox.messages[0];
+    if (last?.text === text && Date.now() - last.when < 60000) return;
+    inbox.messages.unshift({text, when: Date.now(), read: false});
+    inbox.messages.length = Math.min(inbox.messages.length, 30);
+    updateInbox();
+  }
+
+  function initInbox() {
+    const user = state.user?.user_id;
+    if (!user || inbox?.user === user) return;
+    const saved = flow.preference(user, "inbox");
+    inbox = {user, watch: saved?.watch === true,
+      messages: Array.isArray(saved?.messages) ? saved.messages.filter(m => typeof m?.text === "string").slice(0,30) : [],
+      entries: Array.isArray(saved?.entries) ? saved.entries.filter(Array.isArray) : [],
+      listings: Array.isArray(saved?.listings) ? saved.listings : null,
+      system: saved?.system || "" };
+    updateInbox();
+    if (accountData) updateHistory();
+    if (state.nftNotice) recordSystemNotice(state.nftNotice);
+  }
+
+  function recordSystemNotice(message) {
+    if (!inbox || !message || inbox.system === message || typeof message !== "string") return;
+    inbox.system = message.slice(0, 200);
+    recordMessage("Tizim · " + inbox.system);
+  }
+
+  function openInbox() {
+    if (!inbox) return;
+    inbox.messages.forEach(m => { m.read = true; });
+    const stored = updateInbox();
+    openSheet("Xabarlar", `
+      <label class="flow-check"><input id="flow-watch" type="checkbox" ${inbox.watch ? "checked" : ""}>Yangi ijara e’lonlari</label>
+      <p class="field-meta">Kabinet yangilanganda holatlar tekshiriladi. Xabarlar faqat shu qurilmada ko‘rinadi.${stored ? "" : " Xotira yopiq, faqat shu seansda saqlanadi."}</p>
+      <div class="flow-timeline">${inbox.messages.map(m => `
+        <article><strong>${esc(m.text)}</strong><time>${esc(new Date(m.when).toLocaleString("uz-UZ"))}</time></article>`).join("") ||
+        '<p class="flow-state">Yangi xabar yo‘q.</p>'}</div>
+      ${inbox.messages.length ? '<button type="button" id="flow-clear-inbox" class="btn-glass">Xabarlarni tozalash</button>' : ""}`);
+    $("#flow-watch").onchange = e => {
+      inbox.watch = e.target.checked;
+      inbox.listings = null;
+      if (!updateInbox()) showToast("Sozlama faqat shu seansda saqlanadi.");
+      if (inbox.watch) checkListings();
+    };
+    const clear = $("#flow-clear-inbox");
+    if (clear) clear.onclick = () => { inbox.messages = []; openInbox(); };
+  }
+
+  let listingRequest = 0;
+  async function checkListings() {
+    if (!inbox?.watch || !isViewEnabled("rent")) return;
+    const current = inbox, seq = ++listingRequest;
+    try {
+      const resp = await apiFetch("/api/v2/rent/gifts?sort_by=recently_touch&limit=24");
+      if (current !== inbox || !current.watch || seq !== listingRequest || !Array.isArray(resp.result?.items)) return;
+      const page = flow.listingPage([], resp.result.items).map(item => item.nft_address);
+      const known = new Set(inbox.listings || []);
+      if (inbox.listings && page.some(address => !known.has(address))) {
+        recordMessage("Ijara · So‘nggi e’lonlar orasida yangi NFT bor.");
+      }
+      inbox.listings = [...new Set([...page, ...known])].slice(0, 200);
+      updateInbox();
+    } catch { /* A failed refresh never creates a listing or changes the last successful snapshot. */ }
+  }
+
+  function updateHistory() {
+    if (!inbox || !accountData) return;
+    const rows = flow.history(accountData, state.user);
+    $("#flow-account").hidden = false;
+    const events = [];
+    for (const o of accountData.orders || []) {
+      if (o.order_id && o.status && o.params?.customer_id === "tg_" + inbox.user)
+        events.push(["api:" + o.order_id, String(o.status).toLowerCase()]);
+    }
+    for (const o of accountData.local_orders || []) {
+      if (o.order_uid && o.status) events.push(["local:" + o.order_uid, String(o.status).toLowerCase()]);
+    }
+    for (const row of [...rows.active, ...rows.ended]) {
+      if (row.id) events.push(["rent:" + row.id, row.status]);
+    }
+    const {changed, snapshot} = flow.changes(inbox.entries, events);
+    inbox.entries = snapshot;
+    for (const [key, status] of changed.slice(0, 5)) {
+      const kind = key.startsWith("rent:") ? "Ijara" : "Buyurtma";
+      recordMessage(`${kind} · ${key.slice(key.indexOf(":") + 1).slice(-12)} · ${statusLabels[status] || status}`);
+    }
+    if (changed.length > 5) recordMessage(`Yana ${changed.length - 5} ta o‘zgarish. Kabinetni tekshiring.`);
+    const unavailable = Object.values(accountData.source_status || {}).some(v => !v);
+    $("#orders-warning").hidden = !unavailable;
+    if (unavailable) {
+      notice($("#orders-warning"), "Tarix to‘liq yuklanmadi. Mavjud ma’lumotlar ko‘rsatilmoqda.", loadOrdersAndCabinet);
+      recordSystemNotice("Buyurtma yoki ijara tarixi to‘liq yuklanmadi.");
+    }
+    updateInbox();
+    renderHistory(rows);
+    checkListings();
+  }
+
+  function renderHistory(rows) {
+    const list = $("#flow-history");
+    const entries = rows[historyGroup];
+    for (const b of document.querySelectorAll("[data-history]")) {
+      b.setAttribute("aria-pressed", String(b.dataset.history === historyGroup));
+    }
+    if (!entries.length) {
+      const message = historyGroup === "active" ? "Shaxsiy faol ijara topilmadi." :
+        historyGroup === "ended" ? "Tugagani tasdiqlangan ijara yo‘q." : "Boshqa ijara buyurtmalari topilmadi.";
+      notice(list, message, isViewEnabled("rent") ? () => switchView("rent") : null, "Ijara katalogi", false);
       return;
     }
-
-    setBtnLoading(button, true, "...");
-    try {
-      if (order.kind === "stars") {
-        const unit = Number(state.pricing.stars?.unit_uzs || 0);
-        await apiFetch("/api/v2/stars/buy", {
-          method: "POST",
-          body: JSON.stringify({
-            username,
-            amount: order.quantity,
-            sale_price_uzs: order.quantity * unit,
-            idempotency_key: makeIdempotencyKey("repeat-stars"),
-          }),
-        });
-        showToast(`${formatNum(order.quantity)} Stars @${username} ga yuborildi!`);
-      } else if (order.kind === "premium") {
-        const tier = (state.pricing.premium || []).find((item) => Number(item.months) === order.duration);
-        await apiFetch("/api/v2/premium/buy", {
-          method: "POST",
-          body: JSON.stringify({
-            username,
-            duration: order.duration,
-            sale_price_uzs: tier ? tier.price_uzs : undefined,
-            idempotency_key: makeIdempotencyKey("repeat-prem"),
-          }),
-        });
-        showToast(`@${username} uchun ${order.duration} oylik Premium yuborildi!`);
-      } else if (order.kind === "gift" && order.giftId) {
-        await apiFetch("/api/v2/gift/buy", {
-          method: "POST",
-          body: JSON.stringify({
-            username,
-            gift_id: order.giftId,
-            comment: "",
-            anonymous: false,
-            sale_price_uzs: order.amount,
-            idempotency_key: makeIdempotencyKey("repeat-gift"),
-          }),
-        });
-        showToast(`Gift @${username} ga qayta yuborildi!`);
-      }
-      refreshBalance();
-      loadOrdersAndCabinet();
-    } catch (err) {
-      showToast(err.message, true);
-    } finally {
-      setBtnLoading(button, false);
-    }
+    list.innerHTML = `<div class="flow-timeline">${entries.map(r => {
+      const status = statusLabels[r.status] || r.status || "Holat ko‘rsatilmagan";
+      const date = typeof r.date === "number" ? new Date(r.date < 1e12 ? r.date * 1000 : r.date).toLocaleDateString("uz-UZ") : r.date;
+      const detail = [r.days && r.days + " kun", r.cost && formatUzs(r.cost), date].filter(Boolean);
+      return `<article><strong>${esc(r.name || "NFT")}</strong>
+        <span>${esc(status)}${r.id ? " · " + esc(r.id) : ""}</span>
+        ${detail.length ? `<span class="tabular">${esc(detail.join(" · "))}</span>` : ""}
+      </article>`;
+    }).join("")}</div>`;
   }
 
   async function loadOrdersAndCabinet() {
@@ -2932,8 +3359,11 @@
 
       const orders = normalizedApi.length ? [...normalizedApi, ...normalizedLocal] : normalizedLocal;
       state.orders = orders;
+      accountData = ordersData;
+      updateHistory();
       $("#orders-total-count").textContent = `${orders.length} ta`;
-      $("#cabinet-active-rentals").textContent = String((ordersData.rentals || []).length);
+      $("#cabinet-active-rentals").textContent = ordersData.source_status?.rentals === false
+        ? "—" : String((ordersData.rentals || []).filter(r => !flow.ended(r)).length);
 
       if (!orders.length) {
         listEl.innerHTML = `<div class="empty-state">${ico("ico-inbox", 28)}<span>Hali buyurtmalar mavjud emas.</span></div>`;
@@ -2968,23 +3398,6 @@
         apilarim_nft: "ico-nft",
         apilarim_gift: "ico-gift",
       };
-      const statusLabels = {
-        completed: "Bajarildi",
-        success: "Bajarildi",
-        done: "Bajarildi",
-        active: "Faol",
-        pending: "Kutilmoqda",
-        processing: "Jarayonda",
-        review: "Tekshiruvda",
-        partial: "Qisman bajarildi",
-        rejected: "Rad etildi",
-        failed: "Xatolik",
-        error: "Xatolik",
-        api_failed: "Xatolik (qaytarildi)",
-        cancelled: "Bekor qilindi",
-        refunded: "Qaytarildi",
-      };
-
       listEl.innerHTML = orders
         .map((o, idx) => {
           const title = typeNames[o.kind] || o.kind || "Buyurtma";
@@ -3024,7 +3437,7 @@
       refreshAOS(listEl);
     } catch (err) {
       if (reqSeq !== state.ordersReqSeq) return;
-      listEl.innerHTML = `<div class="empty-state">${ico("ico-alert", 26)}<span>${esc(err.message)}</span></div>`;
+      notice(listEl, err.message, loadOrdersAndCabinet);
     }
   }
 
@@ -3034,13 +3447,15 @@
     $("#sheet-title").textContent = title;
     const body = $("#sheet-body");
     body.innerHTML = htmlContent;
+    body.scrollTop = 0;
     // Enter tugmasi — forma submit tugmasini bosadi
     body.querySelectorAll(".glass-input").forEach((input) => {
       input.addEventListener("keydown", (e) => {
         if (e.key !== "Enter") return;
         e.preventDefault();
         const submitBtn = body.querySelector(".btn-obsidian");
-        if (submitBtn && !submitBtn.disabled) submitBtn.click();
+        if (submitBtn?.matches("#sheet-gift-submit,#sheet-nft-submit")) submitBtn.focus();
+        else if (submitBtn && !submitBtn.disabled) submitBtn.click();
       });
     });
     if (!dlg.open) {
@@ -3297,11 +3712,35 @@
       });
     });
 
-    let rentSearchTimer = null;
-    $("#rent-search")?.addEventListener("input", (e) => {
+    $("#rent-search").addEventListener("input", (e) => {
       state.rentSearch = e.target.value.trim();
-      clearTimeout(rentSearchTimer);
-      rentSearchTimer = setTimeout(() => loadRentGifts(true), 320);
+      state.rentReqSeq++;
+      state.rentLoadingMore = true;
+      clearTimeout(state.rentSearchTimer);
+      updateRentTools();
+      $("#rent-result").textContent = "Qidirilmoqda…";
+      state.rentSearchTimer = setTimeout(() => loadRentGifts(true), 260);
+    });
+    $("#rent-reset").onclick = resetRent;
+    $("#rent-clear").onclick = () => {
+      $("#rent-search").value = state.rentSearch = "";
+      loadRentGifts(true);
+      $("#rent-search").focus();
+    };
+    $("#rent-filter-open").onclick = openFilters;
+    $("#rent-favorites").onclick = () => {
+      state.savedOnly = !state.savedOnly;
+      updateFavoriteUI();
+      loadRentGifts(true);
+    };
+    $("#rent-gifts-grid").addEventListener("click", e => {
+      const card = e.target.closest("[data-rental]");
+      if (!card) return;
+      const key = card.dataset.rental;
+      const item = state.savedOnly ? state.favorites.get(key) : state.rentGifts.find(x => x.nft_address === key);
+      if (!item) return;
+      if (e.target.closest("[data-save]")) toggleFavorite(item);
+      else openRentSheet(item);
     });
     $("#rent-sort")?.addEventListener("change", (e) => {
       state.rentSort = e.target.value;
@@ -3354,6 +3793,13 @@
     $("#btn-nft-direct-buy")?.addEventListener("click", () => openNftBuySheet(null));
 
     // Cabinet refresh
+    $("#flow-inbox").onclick = openInbox;
+    for (const button of document.querySelectorAll("[data-history]")) {
+      button.onclick = () => {
+        historyGroup = button.dataset.history;
+        renderHistory(flow.history(accountData || {}, state.user));
+      };
+    }
     $("#btn-refresh-orders")?.addEventListener("click", loadOrdersAndCabinet);
 
     // Back-to-top
@@ -3368,17 +3814,7 @@
       window.scrollTo({ top: 0, behavior: "smooth" });
     });
 
-    // Idle prefetch: kataloglarni oldindan yuklab qo‘yish
-    const prefetchCatalogs = () => {
-      if (!state.giftsLoaded && isViewEnabled("gifts")) loadGifts();
-      if (isViewEnabled("rent") && !state.rentLoaded) loadRentMarketplace();
-      if (isViewEnabled("nft") && !state.nftLoaded) loadNftMarketplace();
-    };
-    if ("requestIdleCallback" in window) {
-      requestIdleCallback(prefetchCatalogs, { timeout: 5000 });
-    } else {
-      setTimeout(prefetchCatalogs, 3000);
-    }
+    // Fetch each catalog only when the corresponding tab is first opened.
 
     // ----- Design & Customization Studio Bindings -----
     function toggleQuickScheme() {
@@ -3584,6 +4020,7 @@
   }
 
   document.body.classList.add("is-loading");
+  setupViewport();
   new LiquidGlassNav();
   bindEvents();
   setupInfiniteScroll();

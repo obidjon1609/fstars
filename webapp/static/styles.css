@@ -4390,91 +4390,11 @@ html[data-dock="full"] .mobile-dock .dock-glider {
 }
 
 
-/* =====================================================================
-   NFT LISTS: artwork first, 3 per row on every screen, endless scroll
-   (rent + market grids share .nft-grid; more items load via the sentinel)
-   ===================================================================== */
-html[data-grid] .nft-grid {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-}
-html .nft-grid .skeleton-card {
-  min-height: 0;
-  aspect-ratio: 3 / 4;
-  border-radius: 16px;
-}
-html .nft-grid .product-card {
-  border-radius: 16px;
-}
-html .nft-grid .product-media {
-  aspect-ratio: 1 / 1;
-}
-html .nft-grid .product-media img,
-html .nft-grid .nft-artwork-trigger {
-  width: 100%;
-  height: 100%;
-}
-html .nft-grid .nft-artwork-trigger {
-  display: block;
-  padding: 0;
-  border: 0;
-  background: none;
-  cursor: zoom-in;
-}
-html .nft-grid .product-body {
-  padding: 6px 7px 7px;
-  gap: 2px;
-}
-html .nft-grid .product-meta-line {
-  font-size: 8px;
-  letter-spacing: 0.01em;
-}
-html .nft-grid .product-title {
-  font-size: 10.5px;
-}
-html .nft-grid .product-price {
-  font-size: 10.5px;
-}
-html .nft-grid .product-subprice,
-html .nft-grid .product-body .field-meta {
-  font-size: 8.5px;
-}
-html .nft-grid .product-price-row {
-  padding-top: 2px;
-  gap: 1px 4px;
-}
-html .nft-grid .product-action-btn {
-  min-height: 26px;
-  margin-top: 4px;
-  padding: 0 6px;
-  border-radius: 8px;
-  font-size: 10px;
-}
-html .nft-grid .gift-emoji-stage {
-  font-size: 40px;
-}
+/* Shared NFT artwork sizes. Responsive card layout is in flow.css. */
+.nft-grid .product-media { aspect-ratio: 1; }
+.nft-grid .product-media img, .nft-grid .nft-artwork-trigger { width: 100%; height: 100%; }
+.nft-grid .nft-artwork-trigger { display: block; padding: 0; border: 0; background: none; cursor: zoom-in; }
 
-@media (min-width: 700px) {
-  html[data-grid] .nft-grid { gap: 14px; }
-  html .nft-grid .product-body { padding: 10px 11px 11px; gap: 3px; }
-  html .nft-grid .product-meta-line { font-size: 9.5px; }
-  html .nft-grid .product-title,
-  html .nft-grid .product-price { font-size: 12.5px; }
-  html .nft-grid .product-subprice,
-  html .nft-grid .product-body .field-meta { font-size: 10px; }
-  html .nft-grid .product-action-btn { min-height: 32px; font-size: 11.5px; margin-top: 6px; }
-}
-@media (min-width: 1024px) {
-  html[data-grid] .nft-grid { gap: 18px; }
-  html .nft-grid .product-card { border-radius: 20px; }
-  html .nft-grid .product-body { padding: 12px 14px 14px; }
-  html .nft-grid .product-title,
-  html .nft-grid .product-price { font-size: 14px; }
-  html .nft-grid .product-meta-line { font-size: 10.5px; }
-  html .nft-grid .product-action-btn { min-height: 38px; font-size: 12.5px; }
-}
-
-/* Rent / buy sheet: the NFT itself is the hero */
 .sheet-hero-preview.sheet-nft-focus {
   flex-direction: column;
   align-items: stretch;
