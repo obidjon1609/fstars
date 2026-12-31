@@ -26,7 +26,7 @@ from config import Config
 from database.db import LEGACY_DEFAULT_BOT_TEXTS
 from database.repositories import OrderRepository, UserRepository
 from services.apilarim_service import ApilarimService
-from services.pricing_service import getStarsPrice
+from services.pricing_service import getStarsPrice, gift_units
 from services.text_service import TextService
 
 
@@ -64,12 +64,7 @@ def _gift_emoji(gift: dict[str, Any]) -> str:
 
 
 def _gift_stars(gift: dict[str, Any]) -> int:
-    value = gift.get("stars")
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return 0
-    if value <= 0 or int(value) != value:
-        return 0
-    return int(value)
+    return gift_units(gift)
 
 
 def _sell_price(gift: dict[str, Any], text_service: TextService) -> int:

@@ -115,8 +115,8 @@
         date: r.end_date || r.ends_at || r.expires_at, status, rental: true,
       });
     }
-    for (const o of [...orders, ...(data.local_orders || []).filter(o=>o && ["nft_rent","apilarim_rent"].includes(o.order_type))]) {
-      const id = String(o.order_id || o.order_uid || "");
+    for (const o of [...orders, ...(data.local_orders || []).filter(o=>o && ["nft_rent","apilarim_rent","rent_extend"].includes(o.order_type))]) {
+      const id = String(o.order_id || o.external_order_id || o.order_uid || "");
       if (id && ids.has(id)) continue;
       if (id) ids.add(id);
       const p = o.params || {};

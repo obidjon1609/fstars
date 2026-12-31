@@ -134,6 +134,9 @@ class PricingService:
         sell_price = math.ceil(
             provider_price * (Decimal(100) + markup) / Decimal(100) + surcharge
         )
+        # A manual admin edit may have landed during the provider round trip.
+        if self.text_service.get_setting("auto_price_enabled", "1") != "1":
+            return False
         await self.text_service.set_setting("stars_price", str(sell_price))
         if self.product_repo is not None:
             await sync_star_prices(self.text_service, self.product_repo)
@@ -156,3 +159,30 @@ class PricingService:
             except Exception:
                 logger.exception("Automatic Stars price sync failed")
             await asyncio.sleep(interval_seconds)
+
+
+def gift_units(gift):
+    value = gift.get("stars")
+    if type(value) in (float, int) and 0 < value <= 1_000_000 and int(value) == value:
+        return int(value)
+    if isinstance(value, str) and value.isdecimal() and len(value) <= 7 and 0 < int(value) <= 1_000_000:
+        return int(value)
+    return 0
+
+
+async def catalog_gift_stars(api, product, catalog=None):
+    """Resolve a legacy catalog slug to one real gift, never infer Stars from a UZS price."""
+    response = catalog if catalog is not None else await api.get_gifts()
+    result = response.get("result") if response.get("ok") else None
+    if isinstance(result, dict):
+        result = next((result[k] for k in ("gifts", "items", "list") if isinstance(result.get(k), list)), [])
+    if not isinstance(result, list):
+        return 0
+    code = str(product.get("api_code") or "").strip().casefold()
+    title = str(product.get("title") or "").split(" ", 1)[-1].casefold()
+    def matches(gift):
+        ids = {str(gift.get(k) or "").casefold() for k in ("id", "slug", "gift_id", "code", "name")}
+        return (code and code in ids) or (title and title == str(gift.get("title") or "").casefold())
+    units = [gift_units(g) for g in result if isinstance(g, dict) and matches(g)
+             and g.get("purchasable") is not False and g.get("is_available") is not False]
+    return units[0] if len(units) == 1 else 0

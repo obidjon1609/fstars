@@ -505,6 +505,8 @@ class WebAppApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(nft_disabled.status, 403)
 
     async def test_v2_stars_buy_uses_current_shared_price(self) -> None:
+        await self.user_repo.get_or_create(1001, "uz_user", "Azizbek")
+        await self.user_repo.credit_balance(1001, 1_000_000)
         fake_api = FakeApilarimService({"ok": True, "result": {"items": []}})
         self.app[APP_APILARIM_SERVICE] = fake_api
         await self.text_service.set_setting("stars_price", "200")
@@ -567,6 +569,8 @@ class WebAppApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload["provider"], "marketapp")
 
     async def test_flow_premium_matches_fresh_provider_price_and_keeps_legacy_payload(self) -> None:
+        await self.user_repo.get_or_create(1001, "uz_user", "Azizbek")
+        await self.user_repo.credit_balance(1001, 1_000_000)
         class PricedService(FakeApilarimService):
             price = 100_000
 
@@ -634,6 +638,8 @@ class WebAppApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(any(key.startswith("buy_") for key, _ in service.calls))
 
     async def test_flow_nft_purchase_uses_quote_and_stops_on_drift(self) -> None:
+        await self.user_repo.get_or_create(1001, "uz_user", "Azizbek")
+        await self.user_repo.credit_balance(1001, 1_000_000)
         service = FakeApilarimService({"ok": True, "result": {"quote": {"cost_uzs": 3000}}})
         self.app[APP_APILARIM_SERVICE] = service
         address = "0:" + "a" * 64
@@ -659,12 +665,17 @@ class WebAppApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(service.calls), 2)
 
     async def test_flow_rejects_changed_rental_price_before_provider_write(self) -> None:
+        await self.user_repo.get_or_create(1001, "uz_user", "Azizbek")
+        await self.user_repo.credit_balance(1001, 1_000_000)
         service = FakeApilarimService({"ok": True, "result": {"items": []}})
         service.rent_quote_response = {
             "ok": True,
             "result": {"quote": {"days": 3, "rent_uzs": 3000, "gas_uzs": 700}},
         }
         self.app[APP_APILARIM_SERVICE] = service
+        service.tg_status_response = {"ok": True, "result": {"connected": True}}
+        service.rent_my_by_customer["tg_1001"] = [{"customer_id":"tg_1001", "nft_address":address,
+            "order_id":"r-user", "end_date":"2099-01-02T10:00:00Z"}]
         address = "0:" + "a" * 64
         headers = self._headers(1001)
         resp = await self.client.get(
@@ -689,6 +700,8 @@ class WebAppApiTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([p["sale_price_uzs"] for p in calls], [total])
 
     async def test_rent_quotes_and_charges_exclude_ton_gas(self) -> None:
+        await self.user_repo.get_or_create(1001, "uz_user", "Azizbek")
+        await self.user_repo.credit_balance(1001, 1_000_000)
         fake_api = FakeApilarimService({"ok": True, "result": {"items": []}})
         fake_api.rent_quote_response = {
             "ok": True,
@@ -705,6 +718,8 @@ class WebAppApiTests(unittest.IsolatedAsyncioTestCase):
         }
         fake_api.rent_my_by_customer["tg_1001"] = [
             {
+                "customer_id": "tg_1001",
+                "end_date": "2099-01-02T10:00:00Z",
                 "order_id": "r-user",
                 "nft_address": "0:" + "a" * 64,
                 "nft_name": "User NFT",
@@ -712,6 +727,7 @@ class WebAppApiTests(unittest.IsolatedAsyncioTestCase):
                 "extend_gas_uzs": 500,
             }
         ]
+        fake_api.tg_status_response = {"ok": True, "result": {"connected": True, "telegram": {"id": 1001}}}
         self.app[APP_APILARIM_SERVICE] = fake_api
 
         quote_resp = await self.client.get(
@@ -752,9 +768,12 @@ class WebAppApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("extend_gas_uzs", rental)
 
     async def test_rent_customer_binding_and_tg_connect_display_flow(self) -> None:
+        await self.user_repo.get_or_create(1001, "uz_user", "Azizbek")
+        await self.user_repo.credit_balance(1001, 1_000_000)
         fake_api = FakeApilarimService({"ok": True, "result": {"items": []}})
         fake_api.rent_my_by_customer["tg_1001"] = [
             {
+                "end_date": "2099-01-02T10:00:00Z",
                 "order_id": "r-user",
                 "nft_address": "0:" + "a" * 64,
                 "nft_name": "User NFT",
@@ -779,6 +798,8 @@ class WebAppApiTests(unittest.IsolatedAsyncioTestCase):
         self.app[APP_APILARIM_SERVICE] = fake_api
 
         # 1. Buying rental attaches tg_<user_id> customer_id
+        initial_status = fake_api.tg_status_response
+        fake_api.tg_status_response = {"ok": True, "result": {"connected": True, "telegram": {"id": 1001}}}
         buy_resp = await self.client.post(
             "/api/v2/rent/buy",
             headers=self._headers(1001),
@@ -802,6 +823,7 @@ class WebAppApiTests(unittest.IsolatedAsyncioTestCase):
         admin_ids = [it["order_id"] for it in (await admin_my.json())["result"]["items"]]
         self.assertIn("r-legacy", admin_ids)
 
+        fake_api.tg_status_response = initial_status
         # 4. tg/status returns 200 not_connected instead of 400 when not started
         st_resp = await self.client.get("/api/v2/rent/tg/status", headers=self._headers(1001))
         self.assertEqual(st_resp.status, 200)
@@ -828,13 +850,7 @@ class WebAppApiTests(unittest.IsolatedAsyncioTestCase):
         conn_call = [c for name, c in fake_api.calls if name == "tg_connect"][-1]
         self.assertEqual(conn_call["customer_id"], "tg_1001")
 
-        # 7. tg/display passes user's customer_id (requires a saved tc:// account link)
-        link_resp = await self.client.post(
-            "/api/v2/rent/tg/account-link",
-            headers=self._headers(1001),
-            json={"account_link": "tc://account?id=1001"},
-        )
-        self.assertEqual(link_resp.status, 200)
+        # Display is scoped to the connected renter, never to a TON Connect link.
         disp_resp = await self.client.post(
             "/api/v2/rent/tg/display",
             headers=self._headers(1001),
@@ -880,6 +896,8 @@ class WebAppApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(done["winner_id"], 1001)
 
     async def test_v2_gift_buy_uses_shared_stars_price(self) -> None:
+        await self.user_repo.get_or_create(1001, "uz_user", "Azizbek")
+        await self.user_repo.credit_balance(1001, 1_000_000)
         fake_api = FakeApilarimService({"ok": True, "result": {"items": []}})
         await self.text_service.set_setting("stars_price", "200")
         self.app[APP_APILARIM_SERVICE] = fake_api
@@ -907,29 +925,126 @@ class WebAppApiTests(unittest.IsolatedAsyncioTestCase):
         cat_resp = await self.client.get("/api/v2/gifts", headers=self._headers(1001))
         self.assertEqual((await cat_resp.json())["result"]["gifts"][0]["price_uzs"], 6250)
 
-    async def test_rent_tg_display_accepts_direct_tc_link_and_saves(self) -> None:
-        fake_api = FakeApilarimService({"ok": True, "result": {"items": []}})
-        self.app[APP_APILARIM_SERVICE] = fake_api
+    async def test_retired_tc_links_are_never_saved_or_shared(self):
+        service = FakeApilarimService({})
+        self.app[APP_APILARIM_SERVICE] = service
+        for endpoint in ("display", "account-link"):
+            response = await self.client.post("/api/v2/rent/tg/" + endpoint, headers=self._headers(),
+                json={"nft_address": "n", "account_link": "tc://account?id=2026"})
+            self.assertEqual(response.status, 410)
+        self.assertFalse(await self.user_repo.get_tc_account_link(1001))
+        self.assertFalse(self.bot.sent_messages)
+        self.assertFalse(service.calls)
 
-        bad_resp = await self.client.post(
-            "/api/v2/rent/tg/display",
-            headers=self._headers(1001),
-            json={"nft_address": "0:" + "b" * 64, "account_link": "https://example.com"},
-        )
-        self.assertEqual(bad_resp.status, 400)
-        self.assertEqual((await bad_resp.json())["error"]["code"], "INVALID_ACCOUNT_LINK")
+    async def test_shared_wallet_debits_retail_once_and_never_shows_provider_funds(self):
+        api = FakeApilarimService({})
+        self.app[APP_APILARIM_SERVICE] = api
+        await self.text_service.set_setting("stars_price", "210")
+        headers = self._headers()
+        url = "/api/v2/stars/buy"
+        payload = {"username":"uz_user", "amount":100, "sale_price_uzs":20800,
+                   "expected_cost_uzs":21000, "idempotency_key":"once"}
+        boot = await (await self.client.get("/api/v2/bootstrap", headers=headers)).json()
+        self.assertEqual(boot["api_balance"]["balance_uzs"], 0)
+        denied = await self.client.post(url, headers=headers, json=payload)
+        self.assertEqual(denied.status, 402)
+        self.assertFalse(any(k=="buy_stars" for k,_ in api.calls))
+        await self.user_repo.credit_balance(1001, 30000)
+        import asyncio
+        replies = await asyncio.gather(*(self.client.post(url,headers=headers,json=payload) for _ in range(4)))
+        self.assertEqual([r.status for r in replies], [200]*4)
+        self.assertEqual(len([k for k,_ in api.calls if k=="buy_stars"]), 1)
+        self.assertEqual((await self.user_repo.get_by_id(1001))["balance"], 9000)
+        again = await self.client.post(url, headers=headers, json={**payload, "username":"changed"})
+        self.assertEqual(again.status,409)
+        gift = await self.client.post("/api/v2/gift/buy", headers=headers,
+            json={"username":"uz_user","gift_id":"gift-rose-1","expected_cost_uzs":5250})
+        self.assertEqual(gift.status,200)
+        self.assertEqual((await gift.json())["result"]["balance_uzs"],3750)
+        balance = await (await self.client.get("/api/v2/balance",headers=headers)).json()
+        self.assertEqual(balance["result"],{"balance_uzs":3750,"stars_afforded":17})
+        other = await (await self.client.get("/api/v2/balance",headers=self._headers(2002))).json()
+        self.assertEqual(other["result"]["balance_uzs"],0)
 
-        ok_resp = await self.client.post(
-            "/api/v2/rent/tg/display",
-            headers=self._headers(1001),
-            json={"nft_address": "0:" + "b" * 64, "account_link": "tc://account?id=2026"},
-        )
-        self.assertEqual(ok_resp.status, 200)
-        ok_json = await ok_resp.json()
-        self.assertTrue(ok_json["result"]["account_link_set"])
-        self.assertEqual(ok_json["result"]["account_link"], "tc://account?id=2026")
-        saved = await self.user_repo.get_tc_account_link(1001)
-        self.assertEqual(saved, "tc://account?id=2026")
+    async def test_nft_retail_markup_without_client_price_and_provider_failure(self):
+        api = FakeApilarimService({"ok": True, "result": {"quote": {"cost_uzs": 10000}}})
+        self.app[APP_APILARIM_SERVICE] = api
+        await self.text_service.set_setting("nft_markup_percent","35")
+        await self.user_repo.get_or_create(1001,"uz_user","Ali")
+        await self.user_repo.credit_balance(1001,50000)
+        body = {"username":"uz_user","nft_address":"a","sale_price_uzs":1,"idempotency_key":"nft1"}
+        async def pay(key):
+            return await self.client.post("/api/v2/nft/buy", headers=self._headers(),
+                                          json={**body,"idempotency_key":key})
+        self.assertEqual((await pay("nft1")).status,200)
+        user = await self.user_repo.get_by_id(1001)
+        self.assertEqual((user["balance"],user["total_spent"]),(36500,13500))
+        from unittest.mock import AsyncMock
+        api.buy_nft = AsyncMock(return_value={"ok":False, "httpStatus":400, "code":"SOLD"})
+        for _ in range(2):
+            self.assertEqual((await pay("nft2")).status,409)
+        self.assertEqual(api.buy_nft.await_count,1)
+        self.assertEqual((await self.user_repo.get_by_id(1001))["balance"],36500)
+        api.buy_nft = AsyncMock(return_value={"ok":False, "httpStatus":504,"code":"PROVIDER_TIMEOUT"})
+        response = await pay("nft3")
+        self.assertEqual((await response.json())["result"]["status"],"processing")
+        await pay("nft4")
+        self.assertEqual(api.buy_nft.await_count,1)
+        self.assertEqual((await self.user_repo.get_by_id(1001))["balance"],23000)
+
+    async def test_rent_auto_display_ownership_expiry_and_reconciliation(self):
+        from services import rental_display
+        from services.flow_checkout import reconcile
+        from unittest.mock import AsyncMock
+        api = FakeApilarimService({})
+        self.app[APP_APILARIM_SERVICE] = api
+        await self.user_repo.get_or_create(1001,"uz_user","Ali")
+        await self.user_repo.credit_balance(1001,50000)
+        await self.text_service.set_setting("nft_markup_percent","30")
+        body = {"nft_address":"a","days":3,"expected_cost_uzs":3900,"idempotency_key":"r"}
+        path = "/api/v2/rent/"
+        resp = await self.client.post(path+"buy",headers=self._headers(),json=body)
+        self.assertEqual(resp.status,409)
+        self.assertEqual((await self.user_repo.get_by_id(1001))["balance"],50000)
+        api.tg_status_response = {"ok":True, "result":{"connected":True,"telegram":{"id":1001}}}
+        res = await self.client.post(path+"buy",headers=self._headers(),json=body)
+        self.assertEqual(res.status,200)
+        self.assertEqual((await res.json())["result"]["balance_uzs"],46100)
+        row = {"customer_id":"tg_1001","status":"active","order_id":"rent-1",
+               "nft_address":"a","end_date":"2099-03-04T10:00:00Z"}
+        api.rent_my_by_customer["tg_1001"] = [row]
+        api.rent_my_by_customer["tg_2002"] = [row]
+        denied = await self.client.post(path+"tg/display",headers=self._headers(2002),json=body)
+        self.assertEqual(denied.status,403)
+        denied = await self.client.post(path+"extend",headers=self._headers(2002),json=body)
+        self.assertEqual(denied.status,403)
+        api.get_order = AsyncMock(return_value={"ok":True,"result":{"order_id":"rent-1","status":"completed"}})
+        await reconcile(self.db,api)
+        await reconcile(self.db,api)
+        self.assertEqual((await self.user_repo.get_by_id(1001))["total_spent"],3900)
+        await rental_display.refresh(self.db,api)
+        await rental_display.refresh(self.db,api)
+        self.assertEqual([args for k,args in api.calls if k=="tg_display"],
+                         [{"customer_id":"tg_1001","nft_address":"a"}])
+        self.assertFalse(self.bot.sent_messages)
+        row["end_date"]="2000-01-01T00:00:00Z"
+        await rental_display.expire(self.db,4102444800)
+        check = await self.client.post(path+"tg/display",headers=self._headers(),json=body)
+        self.assertEqual(check.status,403)
+        state = await (await self.db.get_connection().execute("SELECT state FROM rental_display")).fetchone()
+        self.assertEqual(state[0],"expired")
+
+    async def test_provider_display_error_is_not_an_admin_queue(self):
+        api = FakeApilarimService({})
+        self.app[APP_APILARIM_SERVICE] = api
+        api.tg_status_response = {"ok":True, "result":{"connected":True}}
+        api.tg_display_response = {"ok":False,"httpStatus":403}
+        api.rent_my_by_customer["tg_1001"] = [{"order_id":"xx","customer_id":"tg_1001",
+            "nft_address":"asset","end_date":"2099-01-01T00:00:00Z"}]
+        r = await self.client.post("/api/v2/rent/tg/display",headers=self._headers(),json={"nft_address":"asset"})
+        self.assertEqual(r.status,409)
+        self.assertFalse(self.bot.sent_messages)
+
 
 
 if __name__ == "__main__":

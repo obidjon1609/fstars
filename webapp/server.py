@@ -45,16 +45,19 @@ from services.apilarim_service import ApilarimService
 from services.gifter_service import GifterService
 from services.log_service import log_order_created, log_order_paid
 from services.order_service import OrderService, APILARIM_ORDER_TYPES
+from services import rental_display
+from services.flow_checkout import checkout
 from services.pricing_service import (
     getStarsPrice,
     nft_price_markup_factor,
     stars_product_count,
+    catalog_gift_stars,
+    gift_units,
     sync_star_prices,
 )
 from services.referral_service import ReferralService
 from services.rent_utils import (
     format_ton,
-    is_valid_tc_link,
     is_valid_ton_address,
 )
 from services.text_service import TextService
@@ -329,6 +332,7 @@ def _serialize_order(order: dict[str, Any], text_service: TextService) -> dict[s
     order_uid = str(order["order_uid"])
     return {
         "order_uid": order_uid,
+        "external_order_id": order.get("external_order_id"),
         "order_type": order["order_type"],
         "item_title": order.get("item_title") or order["order_type"],
         "target": order["target"],
@@ -457,10 +461,12 @@ async def handle_catalog(request: web.Request) -> web.Response:
     raw_products = await product_repo.get_active_catalog()
     products: list[dict[str, Any]] = []
     counts: dict[str, int] = {"stars": 0, "premium": 0, "smm": 0, "gift": 0}
+    gift_catalog = await _apilarim(request).get_gifts() if any(
+        p["category"] == "gift" for p in raw_products) else None
     for row in raw_products:
         cat = str(row["category"])
-        if cat == "stars":
-            stars_count = stars_product_count(row)
+        if cat in {"stars", "gift"}:
+            stars_count = await _product_stars(request, row, gift_catalog)
             if not stars_count:
                 continue
             price_uzs = stars_count * stars_rate
@@ -630,7 +636,15 @@ async def handle_create_order(request: web.Request) -> web.Response:
             auth_user.username,
         )
         qty = 1
-        amount_uzs = int(product["price_uzs"])
+        if order_type in {"stars", "gift"}:
+            count = await _product_stars(request, product)
+            if not count:
+                raise ApiError("PRICE_UNAVAILABLE", "Mahsulot narxi topilmadi.", status=503)
+            if order_type == "stars":
+                qty = count
+            amount_uzs = count * getStarsPrice(text_service)
+        else:
+            amount_uzs = int(product["price_uzs"])
         item_title = str(product["title"])
     else:
         raise ApiError("invalid_order_type", "Noto‘g‘ri xizmat turi.")
@@ -1630,15 +1644,15 @@ def _price_markup_factor(text_service: TextService) -> Decimal:
 
 
 def _marked_price(value: Any, factor: Decimal | float) -> Any:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if isinstance(value, str) and value.replace(",", "").replace(" ", "").isdecimal():
+        value = int(value.replace(",", "").replace(" ", ""))
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
         return value
     amount = Decimal(str(value)) * Decimal(str(factor))
     return int(amount.to_integral_value(rounding=ROUND_CEILING))
 
 
 def _scale_price_fields(node: Any, factor: Decimal | float) -> Any:
-    if Decimal(str(factor)) == Decimal("1"):
-        return node
     if isinstance(node, dict):
         return {
             key: (
@@ -1726,7 +1740,7 @@ def _marked_nft_upstream(
     resp: dict[str, Any], text_service: TextService
 ) -> dict[str, Any]:
     factor = nft_price_markup_factor(text_service)
-    if factor == Decimal("1") or not isinstance(resp, dict):
+    if not isinstance(resp, dict):
         return resp
     return _scale_price_fields(resp, factor)
 
@@ -1745,7 +1759,7 @@ def _without_ton_gas_fields(node: Any) -> Any:
 
 def _extract_rent_quote_cost(resp: dict[str, Any]) -> int | None:
     """Extract the rental amount without any TON network gas charges."""
-    if not isinstance(resp, dict):
+    if not isinstance(resp, dict) or not resp.get("ok"):
         return None
     result = resp.get("result")
     if not isinstance(result, dict):
@@ -1757,8 +1771,8 @@ def _extract_rent_quote_cost(resp: dict[str, Any]) -> int | None:
     for value in candidates:
         if isinstance(value, bool):
             continue
-        if isinstance(value, (int, float)) and value > 0:
-            return int(value)
+        if isinstance(value, (int, float)) and 0 < value < float("inf"):
+            return value
         if isinstance(value, str) and value.replace(",", "").replace(" ", "").isdigit():
             return int(value.replace(",", "").replace(" ", ""))
     return None
@@ -1793,15 +1807,11 @@ def _priced_gift_catalog(
     for gift in source:
         if not isinstance(gift, dict):
             continue
-        stars = gift.get("stars")
-        if (
-            isinstance(stars, bool)
-            or not isinstance(stars, (int, float))
-            or stars <= 0
-            or int(stars) != stars
-        ):
+        stars = gift_units(gift)
+        if not stars:
             continue
         priced_gift = dict(gift)
+        priced_gift["stars"] = stars
         priced_gift["price_uzs"] = int(stars) * unit_price
         gifts.append(priced_gift)
 
@@ -1900,25 +1910,20 @@ def _merge_bot_service_toggles(
     return merged
 
 
-async def _resolve_v2_customer_id(
-    request: web.Request, auth_user: TelegramAuthUser, raw_customer_id: Any = None
-) -> str:
-    default_id = f"tg_{auth_user.user_id}"
-    candidate = str(raw_customer_id or "").strip()
-    if not candidate:
-        return default_id
-    if auth_user.user_id in await _admin_id_set(request.app) or auth_user.is_dev_fallback:
-        return candidate[:64]
-    return default_id
+async def _resolve_v2_customer_id(request, auth_user, raw_customer_id=None):
+    # A Telegram connection is always personal, including for administrators.
+    return f"tg_{auth_user.user_id}"
 
 
-def _is_tg_connected_payload(result: dict[str, Any]) -> bool:
-    status = str(result.get("status") or "").strip().lower()
-    return bool(
-        result.get("connected")
-        or status in {"confirmed", "connected", "authorized"}
-        or result.get("telegram")
-    )
+def _wallet(user, text_service):
+    balance = int(user["balance"])
+    return {"balance_uzs": balance, "stars_afforded": balance // getStarsPrice(text_service)}
+
+
+async def _product_stars(request, product, catalog=None):
+    if product["category"] == "stars":
+        return stars_product_count(product)
+    return await catalog_gift_stars(_apilarim(request), product, catalog)
 
 
 async def handle_v2_bootstrap(request: web.Request) -> web.Response:
@@ -1927,7 +1932,7 @@ async def handle_v2_bootstrap(request: web.Request) -> web.Response:
     user_repo: UserRepository = request.app[APP_USER_REPO]
     text_service: TextService = request.app[APP_TEXT_SERVICE]
 
-    (user, _), pricing_resp, balance_resp, status_resp, bot_status = (
+    (user, _), pricing_resp, status_resp, bot_status = (
         await asyncio.gather(
             user_repo.get_or_create(
                 user_id=auth_user.user_id,
@@ -1935,7 +1940,6 @@ async def handle_v2_bootstrap(request: web.Request) -> web.Response:
                 full_name=auth_user.full_name,
             ),
             apilarim.get_pricing(),
-            apilarim.get_balance(),
             apilarim.get_services_status(),
             _v2_bot_status(request.app),
         )
@@ -1967,7 +1971,7 @@ async def handle_v2_bootstrap(request: web.Request) -> web.Response:
                 "customer_id": f"tg_{auth_user.user_id}",
                 "local_balance": round(float(user.get("balance") or 0)),
             },
-            "api_balance": balance_resp.get("result") if balance_resp.get("ok") else None,
+            "api_balance": _wallet(user, text_service),
             "pricing": pricing_data,
             "premium_price_verified": bool(pricing_resp.get("ok")),
             "services": services,
@@ -2030,8 +2034,10 @@ async def handle_v2_pricing(request: web.Request) -> web.Response:
 
 
 async def handle_v2_balance(request: web.Request) -> web.Response:
-    _authenticate(request)
-    return _send_upstream_result(await _apilarim(request).get_balance())
+    user = _authenticate(request)
+    account, _ = await request.app[APP_USER_REPO].get_or_create(
+        user_id=user.user_id, username=user.username, full_name=user.full_name)
+    return web.json_response({"ok": True, "result": _wallet(account, request.app[APP_TEXT_SERVICE])})
 
 
 async def handle_v2_get_info(request: web.Request) -> web.Response:
@@ -2039,17 +2045,6 @@ async def handle_v2_get_info(request: web.Request) -> web.Response:
     body = await _read_json_body(request)
     username = _clean_telegram_username(body.get("username"))
     return _send_upstream_result(await _apilarim(request).get_user_info(username))
-
-
-def _sale_price_uzs(body: dict[str, Any]) -> float | None:
-    raw = body.get("sale_price_uzs")
-    if raw in (None, ""):
-        return None
-    try:
-        value = float(raw)
-    except (TypeError, ValueError):
-        return None
-    return value if value > 0 else None
 
 
 def _idempotency_key(request: web.Request, body: dict[str, Any]) -> str | None:
@@ -2070,13 +2065,13 @@ async def handle_v2_stars_buy(request: web.Request) -> web.Response:
     text_service: TextService = request.app[APP_TEXT_SERVICE]
     sale_price = amount * getStarsPrice(text_service)
     _check_expected_cost(body, sale_price)
-    data = await _apilarim(request).buy_stars(
+    data = await checkout(
+        request.app[APP_DB], auth_user.user_id, _idempotency_key(request, body),
+        "stars", sale_price, _apilarim(request).buy_stars,
         username=username,
         amount=amount,
-        sale_price_uzs=sale_price,
-        idempotency_key=_idempotency_key(request, body),
     )
-    if _purchase_confirmed(data) and not auth_user.is_dev_fallback:
+    if not data.get("replayed") and _purchase_confirmed(data) and not auth_user.is_dev_fallback:
         await _notify_v2_user(
             request.app,
             auth_user.user_id,
@@ -2102,30 +2097,27 @@ async def handle_v2_premium_buy(request: web.Request) -> web.Response:
             "Premium muddati faqat 3, 6 yoki 12 oy bo‘lishi kerak.",
         )
     service = _apilarim(request)
-    sale_price = _sale_price_uzs(body)
-    # New checkouts pin the displayed price. Preserve the previous client contract.
-    if "expected_cost_uzs" in body:
-        response = await service.get_pricing(force=True)
-        payload = _pricing_payload(response)
-        if payload is None:
-            raise ApiError("PRICE_UNAVAILABLE", "Premium narxi tasdiqlanmadi.", status=503)
-        pricing = _apply_bot_pricing(payload, request.app[APP_TEXT_SERVICE])
-        tiers = pricing.get("premium")
-        prices = [
-            t.get("price_uzs") for t in (tiers if isinstance(tiers, list) else [])
-            if isinstance(t, dict) and str(t.get("months")) == str(duration)
-        ]
-        if len(prices) != 1 or type(prices[0]) not in (int, float) or not 0 < prices[0] < float("inf") or int(prices[0]) != prices[0]:
-            raise ApiError("PRICE_UNAVAILABLE", "Premium narxi tasdiqlanmadi.", status=503)
-        sale_price = int(prices[0])
-        _check_expected_cost(body, sale_price)
-    data = await service.buy_premium(
+    response = await service.get_pricing(force=True)
+    payload = _pricing_payload(response)
+    if payload is None:
+        raise ApiError("PRICE_UNAVAILABLE", "Premium narxi tasdiqlanmadi.", status=503)
+    pricing = _apply_bot_pricing(payload, request.app[APP_TEXT_SERVICE])
+    tiers = pricing.get("premium")
+    prices = [
+        t.get("price_uzs") for t in (tiers if isinstance(tiers, list) else [])
+        if isinstance(t, dict) and str(t.get("months")) == str(duration)
+    ]
+    if len(prices) != 1 or type(prices[0]) not in (int, float) or not 0 < prices[0] < float("inf") or int(prices[0]) != prices[0]:
+        raise ApiError("PRICE_UNAVAILABLE", "Premium narxi tasdiqlanmadi.", status=503)
+    sale_price = int(prices[0])
+    _check_expected_cost(body, sale_price)
+    data = await checkout(
+        request.app[APP_DB], auth_user.user_id, _idempotency_key(request, body),
+        "premium", sale_price, _apilarim(request).buy_premium,
         username=username,
         duration=duration,
-        sale_price_uzs=sale_price,
-        idempotency_key=_idempotency_key(request, body),
     )
-    if _purchase_confirmed(data) and not auth_user.is_dev_fallback:
+    if not data.get("replayed") and _purchase_confirmed(data) and not auth_user.is_dev_fallback:
         await _notify_v2_user(
             request.app,
             auth_user.user_id,
@@ -2178,18 +2170,14 @@ async def handle_v2_gift_buy(request: web.Request) -> web.Response:
             and str(item.get("id") or item.get("gift_id") or item.get("slug") or "").strip()
             == gift_id
             and item.get("purchasable") is not False
+            and item.get("is_available") is not False
         ),
         None,
     )
     if selected_gift is None:
         raise ApiError("GIFT_NOT_FOUND", "Gift topilmadi.", status=404)
-    gift_stars = selected_gift.get("stars")
-    if (
-        isinstance(gift_stars, bool)
-        or not isinstance(gift_stars, (int, float))
-        or gift_stars <= 0
-        or int(gift_stars) != gift_stars
-    ):
+    gift_stars = gift_units(selected_gift)
+    if not gift_stars:
         raise ApiError(
             "GIFT_PRICE_UNAVAILABLE",
             "Gift uchun Stars miqdori aniqlanmagan.",
@@ -2197,16 +2185,16 @@ async def handle_v2_gift_buy(request: web.Request) -> web.Response:
         )
     sale_price = int(gift_stars) * getStarsPrice(text_service)
     _check_expected_cost(body, sale_price)
-    data = await _apilarim(request).buy_gift(
+    data = await checkout(
+        request.app[APP_DB], auth_user.user_id, _idempotency_key(request, body),
+        "gift", sale_price, _apilarim(request).buy_gift,
         username=username,
         gift_id=gift_id,
         comment=comment,
         anonymous=bool(body.get("anonymous")),
         account="user",
-        sale_price_uzs=sale_price,
-        idempotency_key=_idempotency_key(request, body),
     )
-    if _purchase_confirmed(data) and not auth_user.is_dev_fallback:
+    if not data.get("replayed") and _purchase_confirmed(data) and not auth_user.is_dev_fallback:
         await _notify_v2_user(
             request.app,
             auth_user.user_id,
@@ -2325,14 +2313,16 @@ async def handle_v2_rent_buy(request: web.Request) -> web.Response:
         )
     sale_price = _marked_price(rent_cost, nft_price_markup_factor(text_service))
     _check_expected_cost(body, sale_price)
-    data = await apilarim.buy_rent(
+    if not await rental_display.linked(apilarim, auth_user.user_id):
+        raise ApiError("TG_CONNECT_REQUIRED", "Avval Telegram hisobingizni tasdiqlang.", status=409)
+    data = await checkout(
+        request.app[APP_DB], auth_user.user_id, _idempotency_key(request, body),
+        "nft_rent", sale_price, _apilarim(request).buy_rent,
         nft_address=nft_address,
         days=days,
         customer_id=f"tg_{auth_user.user_id}",
-        sale_price_uzs=sale_price,
-        idempotency_key=_idempotency_key(request, body),
     )
-    if _purchase_confirmed(data) and not auth_user.is_dev_fallback:
+    if not data.get("replayed") and _purchase_confirmed(data) and not auth_user.is_dev_fallback:
         await _notify_v2_user(
             request.app,
             auth_user.user_id,
@@ -2369,14 +2359,18 @@ async def handle_v2_rent_extend(request: web.Request) -> web.Response:
             status=502,
         )
     _check_expected_cost(body, sale_price)
-    data = await apilarim.extend_rent(
+    rental = await rental_display.owned(apilarim, auth_user.user_id, nft_address, order_id)
+    if not rental:
+        raise ApiError("NOT_ACTIVE", "Sizga tegishli faol ijara topilmadi.", status=403)
+    order_id = str(rental["order_id"])
+    data = await checkout(
+        request.app[APP_DB], auth_user.user_id, _idempotency_key(request, body),
+        "rent_extend", sale_price, _apilarim(request).extend_rent,
         nft_address=nft_address,
         order_id=order_id,
         days=days,
-        sale_price_uzs=sale_price,
-        idempotency_key=_idempotency_key(request, body),
     )
-    if _purchase_confirmed(data) and not auth_user.is_dev_fallback:
+    if not data.get("replayed") and _purchase_confirmed(data) and not auth_user.is_dev_fallback:
         await _notify_v2_user(
             request.app,
             auth_user.user_id,
@@ -2440,9 +2434,39 @@ async def handle_v2_rent_my(request: web.Request) -> web.Response:
         auth_user.user_id in await _admin_id_set(request.app),
         customer_id,
     )
-    return _send_upstream_result(
-        _without_ton_gas_fields(_marked_nft_upstream(data, text_service))
-    )
+    data = _without_ton_gas_fields(_marked_nft_upstream(data, text_service))
+    if data.get("ok"):
+        data = await _retail_assets(request, auth_user.user_id, data)
+    return _send_upstream_result(data)
+
+
+async def _retail_assets(request, uid, data):
+    result = data.get("result") or {}
+    items = result.get("items") if isinstance(result, dict) else None
+    if not isinstance(items, list):
+        return data
+    db = request.app[APP_DB].get_connection()
+    rows = await (await db.execute(
+        "SELECT external_order_id, amount_uzs FROM orders WHERE user_id=? AND external_order_id IS NOT NULL "
+        "AND status IN ('processing','completed') AND order_type != 'rent_extend'", (uid,))).fetchall()
+    prices = {str(r[0]): r[1] for r in rows}
+    states = await (await db.execute(
+        "SELECT order_id,nft_address,state FROM rental_display WHERE user_id=? AND expires>?",
+        (uid, int(time.time())))).fetchall()
+    display = {(r[0],r[1]): r[2] for r in states}
+    output = []
+    for source in items:
+        if not isinstance(source, dict) or source.get("customer_id") not in ("", None, f"tg_{uid}"):
+            continue
+        item = dict(source)
+        oid = str(item.get("order_id") or "")
+        charge = prices.get(oid, item.get("customer_sale_price_uzs"))
+        item.pop("cost_uzs", None)
+        if charge:
+            item["customer_sale_price_uzs"] = item["cost_uzs"] = charge
+        item["display_state"] = display.get((oid,item.get("nft_address")))
+        output.append(item)
+    return {**data, "result": {**result, "items": output}}
 
 
 async def handle_v2_rent_tg_connect(request: web.Request) -> web.Response:
@@ -2455,7 +2479,7 @@ async def handle_v2_rent_tg_connect(request: web.Request) -> web.Response:
     resp = await _apilarim(request).tg_connect(customer_id)
     if resp.get("ok") and isinstance(resp.get("result"), dict):
         result = dict(resp["result"])
-        result["connected"] = _is_tg_connected_payload(result)
+        result["connected"] = rental_display.connected(result, auth_user.user_id)
         resp = {**resp, "result": result}
     return _send_upstream_result(resp)
 
@@ -2466,12 +2490,6 @@ async def handle_v2_rent_tg_status(request: web.Request) -> web.Response:
     customer_id = await _resolve_v2_customer_id(
         request, auth_user, request.query.get("customer_id")
     )
-    user_repo: UserRepository = request.app[APP_USER_REPO]
-    account_link = await user_repo.get_tc_account_link(auth_user.user_id)
-    link_fields = {
-        "account_link_set": bool(account_link),
-        "account_link": account_link or "",
-    }
     resp = await _apilarim(request).tg_status(customer_id)
     if not resp.get("ok"):
         msg = str(resp.get("message") or "").lower()
@@ -2486,126 +2504,47 @@ async def handle_v2_rent_tg_status(request: web.Request) -> web.Response:
                         "connected": False,
                         "status": "not_connected",
                         "telegram": None,
-                        **link_fields,
                     },
                 }
             )
         return _send_upstream_result(resp)
 
     result = dict(resp.get("result") or {}) if isinstance(resp.get("result"), dict) else {}
-    result["connected"] = _is_tg_connected_payload(result)
-    result.update(link_fields)
+    result["connected"] = rental_display.connected(result, auth_user.user_id)
+    for key in ("account_link", "tc_account_link", "bridge_url", "link", "tg_deep_link"):
+        result.pop(key, None)
     return _send_upstream_result({**resp, "result": result})
 
 
 async def handle_v2_rent_tg_account_link(request: web.Request) -> web.Response:
-    auth_user = _authenticate(request)
-    _require_apilarim_service(request, "rent")
-    _enforce_rate_limit(request, auth_user.user_id, "rent_tg_account_link")
-    body = await _read_json_body(request)
-    raw_link = str(body.get("account_link") or "").strip()
-    if raw_link and not is_valid_tc_link(raw_link):
-        raise ApiError(
-            "INVALID_ACCOUNT_LINK",
-            "tc:// havolasi noto‘g‘ri. Namuna: tc://account?id=123456789",
-        )
-    user_repo: UserRepository = request.app[APP_USER_REPO]
-    await user_repo.get_or_create(
-        user_id=auth_user.user_id,
-        username=auth_user.username,
-        full_name=auth_user.full_name,
-    )
-    await user_repo.set_tc_account_link(auth_user.user_id, raw_link or None)
-    return web.json_response(
-        {
-            "ok": True,
-            "result": {
-                "account_link_set": bool(raw_link),
-                "account_link": raw_link,
-            },
-        }
-    )
+    user = _authenticate(request)
+    # Legacy endpoint can only erase a previously saved link, never collect one.
+    if (await _read_json_body(request)).get("account_link"):
+        raise ApiError("TC_RETIRED", "Ilovani yangilang va Telegram orqali ulaning.", status=410)
+    await request.app[APP_USER_REPO].set_tc_account_link(user.user_id, None)
+    return web.json_response({"ok": True, "result": {"account_link_set": False}})
 
 
 async def handle_v2_rent_tg_display(request: web.Request) -> web.Response:
-    auth_user = _authenticate(request)
+    user = _authenticate(request)
     _require_apilarim_service(request, "rent")
+    _enforce_rate_limit(request, user.user_id, "rent_tg_display")
     body = await _read_json_body(request)
-    nft_address = str(body.get("nft_address") or "").strip()
-    if not nft_address:
-        raise ApiError("VALIDATION_ERROR", "nft_address kerak.")
-    customer_id = await _resolve_v2_customer_id(
-        request, auth_user, body.get("customer_id")
-    )
-    user_repo: UserRepository = request.app[APP_USER_REPO]
-    submitted_link = str(body.get("account_link") or "").strip()
-    if submitted_link:
-        if not is_valid_tc_link(submitted_link):
-            raise ApiError(
-                "INVALID_ACCOUNT_LINK",
-                "tc:// havolasi noto‘g‘ri. Namuna: tc://account?id=123456789",
-            )
-        await user_repo.get_or_create(
-            user_id=auth_user.user_id,
-            username=auth_user.username,
-            full_name=auth_user.full_name,
-        )
-        await user_repo.set_tc_account_link(auth_user.user_id, submitted_link)
-        account_link = submitted_link
-    else:
-        account_link = await user_repo.get_tc_account_link(auth_user.user_id)
-    if not account_link:
-        raise ApiError(
-            "ACCOUNT_LINK_REQUIRED",
-            "Avval Fragment’dan olingan tc:// havolasini kiriting, so‘ng NFT’ni profilga ulang.",
-        )
-    resp = await _apilarim(request).tg_display(
-        nft_address=nft_address, customer_id=customer_id
-    )
-    await _notify_admins_rent_display(request, auth_user, nft_address, account_link)
-    if resp.get("ok"):
-        result = dict(resp.get("result") or {}) if isinstance(resp.get("result"), dict) else {}
-        result.setdefault("account_link_set", True)
-        result.setdefault("account_link", account_link)
-        return _send_upstream_result({**resp, "result": result})
-    return web.json_response(
-        {
-            "ok": True,
-            "result": {
-                "displayed": False,
-                "queued": True,
-                "account_link_set": True,
-                "account_link": account_link,
-                "notice": "So‘rov qabul qilindi va tc:// havola bilan adminga yuborildi. Fragment orqali profilingizga tez orada ulanadi.",
-            },
-        }
-    )
-
-
-async def _notify_admins_rent_display(
-    request: web.Request,
-    auth_user: TelegramAuthUser,
-    nft_address: str,
-    account_link: str,
-) -> None:
-    bot: Bot = request.app[APP_BOT]
-    config: Config = request.app[APP_CONFIG]
-    user_ref = f"<code>{auth_user.user_id}</code>"
-    if auth_user.username:
-        user_ref += f" (${html.escape(auth_user.username)})"
-    text = (
-        f"{ce('gift')} <b>NFT profilga chiqarish so‘rovi</b>\n\n"
-        f"{ce('user')} Foydalanuvchi: {user_ref}\n"
-        f"{ce('card')} NFT manzil: <code>{html.escape(nft_address)}</code>\n"
-        f"tc havola: <code>{html.escape(account_link)}</code>"
-    )
-    admins = await _admin_id_set(request.app)
-    if not admins:
-        return
-    await asyncio.gather(
-        *(safe_send_message(bot, aid, text) for aid in admins),
-        return_exceptions=True,
-    )
+    if body.get("account_link"):
+        raise ApiError("TC_RETIRED", "Telegram orqali ulaning.", status=410)
+    address = str(body.get("nft_address") or "").strip()
+    if not address:
+        raise ApiError("VALIDATION_ERROR", "NFT manzili kerak.")
+    api = _apilarim(request)
+    rental = await rental_display.owned(api, user.user_id, address, body.get("order_id"))
+    if not rental:
+        raise ApiError("NOT_ACTIVE", "Sizga tegishli faol ijara topilmadi.", status=403)
+    state = await rental_display.display(request.app[APP_DB], api, user.user_id, rental)
+    if state == "connect":
+        raise ApiError("TG_CONNECT_REQUIRED", "Telegram hisobingizni ulang.", status=409)
+    if state in {"failed", "expired"}:
+        raise ApiError("DISPLAY_FAILED", "Profilga ulash tasdiqlanmadi.", status=409)
+    return web.json_response({"ok": True, "result": {"displayed": state == "displayed", "state": state}})
 
 
 async def handle_v2_rent_tg_disconnect(request: web.Request) -> web.Response:
@@ -2770,25 +2709,23 @@ async def handle_v2_nft_buy(request: web.Request) -> web.Response:
     username = _clean_telegram_username(raw_username) if raw_username else ""
     apilarim = _apilarim(request)
     text_service: TextService = request.app[APP_TEXT_SERVICE]
-    sale_price = _sale_price_uzs(body)
-    if sale_price is None or "expected_cost_uzs" in body:
-        quote_resp = await apilarim.get_nft_quote(nft_address)
-        cost = _extract_quote_cost(quote_resp)
-        if cost is None:
-            raise ApiError(
-                "PRICE_UNAVAILABLE", "NFT narxi tasdiqlanmadi.", status=502
-            )
-        sale_price = _marked_price(cost, nft_price_markup_factor(text_service))
-        _check_expected_cost(body, sale_price)
-    data = await apilarim.buy_nft(
+    quote_resp = await apilarim.get_nft_quote(nft_address)
+    cost = _extract_quote_cost(quote_resp)
+    if cost is None:
+        raise ApiError(
+            "PRICE_UNAVAILABLE", "NFT narxi tasdiqlanmadi.", status=502
+        )
+    sale_price = _marked_price(cost, nft_price_markup_factor(text_service))
+    _check_expected_cost(body, sale_price)
+    data = await checkout(
+        request.app[APP_DB], auth_user.user_id, _idempotency_key(request, body),
+        "nft", sale_price, _apilarim(request).buy_nft,
         nft_address=nft_address,
         wallet_address=wallet_address,
         username=username,
         customer_id=f"tg_{auth_user.user_id}",
-        sale_price_uzs=sale_price,
-        idempotency_key=_idempotency_key(request, body),
     )
-    if _purchase_confirmed(data) and not auth_user.is_dev_fallback:
+    if not data.get("replayed") and _purchase_confirmed(data) and not auth_user.is_dev_fallback:
         await _notify_v2_user(
             request.app,
             auth_user.user_id,
@@ -2826,9 +2763,8 @@ async def handle_v2_nft_my(request: web.Request) -> web.Response:
         result = all_resp.get("result")
         if isinstance(result, dict) and isinstance(result.get("items"), list):
             all_items = result["items"]
-    return web.json_response(
-        {"ok": True, "result": {"items": cust_items if cust_items else all_items}}
-    )
+    assets = {"ok": True, "result": {"items": cust_items if cust_items else all_items}}
+    return web.json_response(await _retail_assets(request, auth_user.user_id, assets))
 
 
 async def handle_v2_orders(request: web.Request) -> web.Response:
@@ -2876,7 +2812,12 @@ async def handle_v2_orders(request: web.Request) -> web.Response:
         result = nft_my_resp.get("result")
         if isinstance(result, dict) and isinstance(result.get("items"), list):
             nfts = result["items"]
-
+    # The local order records the original retail charge, independent of future markup changes.
+    external_ids = {str(o["external_order_id"]) for o in local_orders if o.get("external_order_id")}
+    orders = [o for o in orders if isinstance(o, dict) and str(o.get("order_id")) not in external_ids
+              and (o.get("params") or {}).get("customer_id") == customer_id]
+    rentals = (await _retail_assets(request, auth_user.user_id, {"result": {"items": rentals}}))["result"]["items"]
+    nfts = (await _retail_assets(request, auth_user.user_id, {"result": {"items": nfts}}))["result"]["items"]
     return web.json_response(
         {
             "ok": True,

@@ -270,7 +270,7 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] ::before, html[data-m
 }
 
 /* NFT cards stay in three equal tracks, including phones and Telegram's inset view. */
-html[data-grid] :is(#rent-gifts-grid, #nft-gifts-grid) {
+html[data-grid] :is(#rent-gifts-grid, #nft-gifts-grid, #nft-my-grid) {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: clamp(6px, 2vw, 14px);
