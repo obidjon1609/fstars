@@ -35,3 +35,18 @@ jobs:
         run: |
           python -m pip install -q -r requirements.txt
           python -m unittest discover -s tests
+  webkit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check the artwork lens in WebKit
+        run: |
+          npm install --no-save --no-package-lock --ignore-scripts playwright-core@1 pngjs@7
+          npx playwright-core install --with-deps webkit
+          node tests/glass.chromium.mjs --webkit

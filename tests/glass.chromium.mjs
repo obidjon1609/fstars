@@ -1,5 +1,6 @@
-// Run with playwright-core, pngjs and a local Chromium. No network or production credentials.
-import { chromium } from "playwright-core";
+// Use CHROME_BIN for local Chromium or pass --webkit for Playwright WebKit.
+// All browser traffic is intercepted in memory, including the layout runner.
+import { chromium, webkit } from "playwright-core";
 import png from "pngjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -9,7 +10,8 @@ const origin = "http://127.0.0.1:8799";
 const files = new Map(["styles.css","flow.css","index.html","flow.js","app.js","liquid-glass.js"]
   .map(name=>["/static/"+name,read("../webapp/static/"+name)]));
 files.set("/static/flow_layout.html",read("flow_layout.html"));
-const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless:true });
+const useWebKit=process.argv.includes("--webkit");
+const browser = useWebKit ? await webkit.launch() : await chromium.launch({executablePath:process.env.CHROME_BIN});
 async function pageFor(options={}) {
   const page = await browser.newPage({viewport:{width:390,height:844},deviceScaleFactor:1,...options});
   await page.route("**/*", route=>{
@@ -51,8 +53,8 @@ try {
     .replace(/<link[^>]*https:[^>]*>/g,"")
     .replace(/<script src="(?!\/static\/liquid-glass\.js)[^>]+><\/script>/g,"");
   files.set("/static/optics.html",markup);
-  for(const mode of ["refract","art"]) {
-    const page=await pageFor(mode==="art"?{userAgent:"Mozilla/5.0 AppleWebKit/605.1.15 Safari/605.1.15"}:{});
+  for(const mode of useWebKit ? ["art"] : ["refract","art"]) {
+    const page=await pageFor(!useWebKit && mode==="art"?{userAgent:"Mozilla/5.0 AppleWebKit/605.1.15 Safari/605.1.15"}:{});
     await page.goto(origin+"/static/optics.html");
     await page.addStyleTag({content:`
       * {animation:none!important;transition:none!important}
@@ -76,52 +78,12 @@ try {
       const shot=await bar.screenshot();
       shots.push(shot);
     }
-    await page.waitForFunction(()=>Array.from(document.querySelectorAll("#liquid-glass-defs feImage")).every(n=>n.getAttribute("href")?.startsWith("data:image/png")));
     const disable=await page.addStyleTag({content:".liquid-glass-nav{backdrop-filter:none!important}.lg-art>span{filter:none!important}"});
     for(let i=0;i<bars.length;i++) {
       console.log(mode,i===0?"header":"navbar");
       compare(shots[i],await bars[i].screenshot());
     }
     await disable.evaluate(el=>el.remove());
-    if (errors.length && mode==="refract") {
-      const base=await page.addStyleTag({content:".liquid-glass-nav{backdrop-filter:none!important}"});
-      const reference=await bars[0].screenshot();
-      await base.evaluate(el=>el.remove());
-      const variants=["same","raw","raw-no-alpha","xlink","css-url","percentage","sized-root","fraction","raw-pct","preset"];
-      for (const name of variants) {
-        await page.evaluate(async name=>{
-          const ori=document.querySelector("#lg-filter-0"), copied=ori.cloneNode(true);
-          const map=copied.querySelector("feImage"), lens=copied.querySelector("feDisplacementMap");
-          const w=ori.getAttribute("width"),h=ori.getAttribute("height");
-          copied.id="verify-"+name;
-          if(name.startsWith("raw"))while(copied.lastChild!==lens)copied.lastChild.remove();
-          if(name==="raw-no-alpha"||name==="css-url") {
-            const data=new Image();data.src=map.getAttribute("href");await data.decode();
-            const canvas=document.createElement("canvas");canvas.width=data.width;canvas.height=data.height;
-            const c=canvas.getContext("2d");c.drawImage(data,0,0);
-            const p=c.getImageData(0,0,data.width,data.height);for(let i=2;i<p.data.length;i+=4)p.data[i]=255;
-            c.putImageData(p,0,0); map.setAttribute("href",canvas.toDataURL());
-          }
-          if(name==="xlink"){map.setAttributeNS("http://www.w3.org/1999/xlink","xlink:href",map.getAttribute("href"));map.removeAttribute("href");}
-          if(name==="fraction"||name==="percentage"||name==="raw-pct"){
-            copied.setAttribute("filterUnits","objectBoundingBox");copied.setAttribute("width","100%");copied.setAttribute("height","100%");
-            if(name!=="fraction"){map.setAttribute("width","100%");map.setAttribute("height","100%");}
-          }
-          if(name==="sized-root"){
-            const root=ori.ownerSVGElement;root.style.width=w+"px";root.style.height=h+"px";
-          }
-          if(name==="preset"){
-            const flood=document.createElementNS("http://www.w3.org/2000/svg","feFlood");
-            flood.setAttribute("flood-color","#8080ff");flood.setAttribute("result","map");map.replaceWith(flood);
-          }
-          ori.parentNode.append(copied);
-          document.querySelector(".top-bar").style.setProperty("--lg-filter","url(#"+copied.id+")");
-          await new Promise(requestAnimationFrame);
-        },name);
-        console.log("Comparison",name);
-        compare(await bars[0].screenshot(),reference);
-      }
-    }
     const changed=await page.evaluate(async()=>{
       const old=document.querySelector("#lg-filter-0 feImage");
       window.lens.configure("liquid",30);
@@ -134,12 +96,59 @@ try {
     assert.deepEqual(changed,{same:true,scale:10.8,remaining:0});
     await page.close();
   }
-  const app=await pageFor();
-  await app.goto(origin+"/static/flow_layout.html");
-  try {
-    await app.waitForFunction(()=>document.querySelector("#status")?.textContent.includes("Completed"),null,{timeout:65000});
-  } finally { console.log(await app.locator("#status").textContent()); }
-  assert.equal(await app.title(),"FStars Flow 8/8");
+  if(!useWebKit) {
+    const app=await pageFor();
+    await app.goto(origin+"/static/flow_layout.html");
+    try {
+      await app.waitForFunction(()=>document.querySelector("#status")?.textContent.includes("Completed"),null,{timeout:65000});
+    } finally { console.log(await app.locator("#status").textContent()); }
+    assert.equal(await app.title(),"FStars Flow 8/8");
+    const frame=app.frames().find(f=>f.parentFrame());
+    const summary=await frame.evaluate(async()=>{
+      const $=s=>document.querySelector(s);
+      const press=s=>$(s).click();
+      const wait=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())));
+      const bounds=s=>({width:$(s).offsetWidth,height:$(s).offsetHeight});
+      const sizes=[".top-bar",".mobile-dock","#mobile-nft-switcher .segmented-control","#btn-back-top"]
+        .map(s=>[Math.round(bounds(s).width),Math.round(bounds(s).height)]);
+      press("#btn-quick-design");
+      await wait();
+      const slider=$("#studio-refraction");
+      slider.value="85";
+      slider.dispatchEvent(new Event("input",{bubbles:true}));
+      slider.dispatchEvent(new Event("change",{bubbles:true}));
+      await wait();
+      const scale=+$("#lg-filter-0 feDisplacementMap").getAttribute("scale");
+      const saved=JSON.parse(localStorage.getItem("fstars_custom_v1"));
+      press("#studio-glass-effect-tabs [data-glass-effect=solid]");
+      await wait();
+      const off=slider.disabled && !$("#liquid-glass-defs filter") && !$(".lg-art");
+      press("#studio-glass-effect-tabs [data-glass-effect=liquid]");
+      const modes=[];
+      for (const key of ["full","icons","floating"]) {
+        press("#studio-dock-tabs [data-dock-style="+key+"]");
+        await new Promise(resolve=>setTimeout(resolve,350));
+        await wait();
+        const dock=$("#mobile-dock");
+        const id=dock.style.getPropertyValue("--lg-filter").match(/lg-filter-\d+/)?.[0];
+        const lens=id && document.getElementById(id);
+        const valid=lens && +lens.getAttribute("width")===dock.offsetWidth && +lens.getAttribute("height")===dock.offsetHeight;
+        modes.push([key, !!valid, getComputedStyle(dock).borderBottomLeftRadius]);
+      }
+      return {sizes,scale,saved:saved.refraction,off,modes,errs:window.testErrors};
+    });
+    console.log("Studio",JSON.stringify(summary));
+    assert.equal(summary.scale,30.6);
+    assert.equal(summary.saved,85);
+    assert.equal(summary.off,true);
+    assert.equal(summary.modes.every(m=>m[1]),true);
+    assert.equal(summary.modes[0][2],"0px");
+    assert.deepEqual(summary.errs,[]);
+    for (const [i,h] of [56,58,52,44].entries()) {
+      assert.ok(Math.abs(summary.sizes[i][1]-h)<=1,"Figma height "+i);
+      if(i<3) assert.equal(summary.sizes[i][0],366);
+    }
+  }
   assert.deepEqual(errors,[]);
 } finally {
   await browser.close();

@@ -49,9 +49,21 @@ html[data-scheme="dark"][data-theme="creamy"] {
   --fg-obj-c: #498da7;
   --fg-obj-rim: #f4d2a5;
 }
-html[data-scheme="dark"][data-theme="creamy"] .glass-obj-ring { opacity: .52; }
-html[data-scheme="dark"][data-theme="creamy"] .glass-obj-sphere { opacity: .37; }
-html[data-scheme="dark"][data-theme="creamy"] .glass-obj-pill { opacity: .46; }
+html[data-scheme="dark"][data-theme="creamy"] .glass-obj-ring {
+  width: clamp(255px, 72vw, 340px);
+  right: -64px;
+  top: calc(var(--safe-top) - 36px);
+  opacity: .52;
+}
+html[data-scheme="dark"][data-theme="creamy"] .glass-obj-sphere { width: clamp(220px, 70vw, 292px); top: 26%; left: -82px; opacity: .37; }
+html[data-scheme="dark"][data-theme="creamy"] .glass-obj-pill {
+  width: clamp(300px, 105vw, 436px);
+  right: max(-90px, -22vw);
+  bottom: calc(var(--safe-bottom) - 34px);
+  opacity: .46;
+}
+/* The SVG artwork view tracks the actual vector positions on scroll and resize. */
+html[data-lg="art"] .figma-glass-obj { animation: none; }
 html[data-scheme="dark"] .status-pill.is-online { background: var(--flow-success); color: #a7e7bf; }
 /* A transformed ancestor changes the containing block of the fixed dock.
    Keep it attached to the viewport throughout the splash transition. */
