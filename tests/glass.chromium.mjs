@@ -76,12 +76,52 @@ try {
       const shot=await bar.screenshot();
       shots.push(shot);
     }
+    await page.waitForFunction(()=>Array.from(document.querySelectorAll("#liquid-glass-defs feImage")).every(n=>n.getAttribute("href")?.startsWith("data:image/png")));
     const disable=await page.addStyleTag({content:".liquid-glass-nav{backdrop-filter:none!important}.lg-art>span{filter:none!important}"});
     for(let i=0;i<bars.length;i++) {
       console.log(mode,i===0?"header":"navbar");
       compare(shots[i],await bars[i].screenshot());
     }
     await disable.evaluate(el=>el.remove());
+    if (errors.length && mode==="refract") {
+      const base=await page.addStyleTag({content:".liquid-glass-nav{backdrop-filter:none!important}"});
+      const reference=await bars[0].screenshot();
+      await base.evaluate(el=>el.remove());
+      const variants=["same","raw","raw-no-alpha","xlink","css-url","percentage","sized-root","fraction","raw-pct","preset"];
+      for (const name of variants) {
+        await page.evaluate(async name=>{
+          const ori=document.querySelector("#lg-filter-0"), copied=ori.cloneNode(true);
+          const map=copied.querySelector("feImage"), lens=copied.querySelector("feDisplacementMap");
+          const w=ori.getAttribute("width"),h=ori.getAttribute("height");
+          copied.id="verify-"+name;
+          if(name.startsWith("raw"))while(copied.lastChild!==lens)copied.lastChild.remove();
+          if(name==="raw-no-alpha"||name==="css-url") {
+            const data=new Image();data.src=map.getAttribute("href");await data.decode();
+            const canvas=document.createElement("canvas");canvas.width=data.width;canvas.height=data.height;
+            const c=canvas.getContext("2d");c.drawImage(data,0,0);
+            const p=c.getImageData(0,0,data.width,data.height);for(let i=2;i<p.data.length;i+=4)p.data[i]=255;
+            c.putImageData(p,0,0); map.setAttribute("href",canvas.toDataURL());
+          }
+          if(name==="xlink"){map.setAttributeNS("http://www.w3.org/1999/xlink","xlink:href",map.getAttribute("href"));map.removeAttribute("href");}
+          if(name==="fraction"||name==="percentage"||name==="raw-pct"){
+            copied.setAttribute("filterUnits","objectBoundingBox");copied.setAttribute("width","100%");copied.setAttribute("height","100%");
+            if(name!=="fraction"){map.setAttribute("width","100%");map.setAttribute("height","100%");}
+          }
+          if(name==="sized-root"){
+            const root=ori.ownerSVGElement;root.style.width=w+"px";root.style.height=h+"px";
+          }
+          if(name==="preset"){
+            const flood=document.createElementNS("http://www.w3.org/2000/svg","feFlood");
+            flood.setAttribute("flood-color","#8080ff");flood.setAttribute("result","map");map.replaceWith(flood);
+          }
+          ori.parentNode.append(copied);
+          document.querySelector(".top-bar").style.setProperty("--lg-filter","url(#"+copied.id+")");
+          await new Promise(requestAnimationFrame);
+        },name);
+        console.log("Comparison",name);
+        compare(await bars[0].screenshot(),reference);
+      }
+    }
     const changed=await page.evaluate(async()=>{
       const old=document.querySelector("#lg-filter-0 feImage");
       window.lens.configure("liquid",30);

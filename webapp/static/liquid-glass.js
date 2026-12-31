@@ -194,16 +194,19 @@
 
     function refresh(panel, shape, index) {
       if (!shape) return drop(panel);
-      const {key, depth} = shape;
+      const {w, h, key, depth} = shape;
       let item = active.get(panel);
       if (item?.key !== key) {
         const url = createMap(shape);
         if (!url.startsWith("data:image/png")) throw new Error("Map unavailable");
         const id = "lg-filter-" + index;
+        // Chromium resolves percentage feImage sizes against the zero-size
+        // defs viewport in backdrop filters. Use the measured CSS pixels.
         const filter = svg("filter", {
-          id, x: 0, y: 0, width: "100%", height: "100%", "color-interpolation-filters": "sRGB"
+          id, x: 0, y: 0, width: w, height: h, filterUnits: "userSpaceOnUse",
+          primitiveUnits: "userSpaceOnUse", "color-interpolation-filters": "sRGB"
         });
-        const map = svg("feImage", {href: url, x: 0, y: 0, width: "100%", height: "100%",
+        const map = svg("feImage", {href: url, x: 0, y: 0, width: w, height: h,
           preserveAspectRatio: "none", result: "map"});
         const lens = svg("feDisplacementMap", {in: "SourceGraphic", in2: "map",
           xChannelSelector: "R", yChannelSelector: "G", result: "bent"});
