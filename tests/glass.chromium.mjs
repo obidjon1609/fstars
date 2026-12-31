@@ -23,21 +23,26 @@ async function pageFor(options={}) {
   page.on("pageerror",error=>console.error(error.message));
   return page;
 }
+const errors=[];
 function compare(on, off) {
   const a=png.PNG.sync.read(on), b=png.PNG.sync.read(off);
   assert.equal(a.width,b.width);
   assert.equal(a.height,b.height);
-  let center=0, edges=0;
+  let center=0, edges=0, peak=0;
+  const columns=new Set();
   for(let y=0;y<a.height;y++) for(let x=0;x<a.width;x++) {
     const i=4*(y*a.width+x);
     const diff=Math.abs(a.data[i]-b.data[i])+Math.abs(a.data[i+1]-b.data[i+1])+Math.abs(a.data[i+2]-b.data[i+2]);
     if(diff<30) continue;
     if(Math.min(y,a.height-1-y)<10) edges++;
-    if(x>34 && x<a.width-34 && y>20 && y<a.height-21) center++;
+    if(x>34 && x<a.width-34 && y>20 && y<a.height-21) {
+      center++;
+      columns.add(x);
+      peak=Math.max(peak,diff);
+    }
   }
-  console.log("Pixels differing by at least 30 RGB levels", {edges,center});
-  assert.ok(edges>100,"Lens did not visibly displace the background");
-  assert.ok(center<12,"The flat core must preserve detail");
+  console.log("Pixels differing by at least 30 RGB levels", {edges,center,peak,columns:columns.size});
+  if (edges<=100 || center>=12) errors.push({edges,center,reason:"Expected displaced edges and a sharp core"});
 }
 try {
   // Use the real navigation markup over a high-contrast optical chart.
@@ -95,6 +100,7 @@ try {
     await app.waitForFunction(()=>document.querySelector("#status")?.textContent.includes("Completed"),null,{timeout:65000});
   } finally { console.log(await app.locator("#status").textContent()); }
   assert.equal(await app.title(),"FStars Flow 8/8");
+  assert.deepEqual(errors,[]);
 } finally {
   await browser.close();
 }

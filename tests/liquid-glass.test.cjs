@@ -19,10 +19,11 @@ test("lens has an inward falloff with a flat transparent core", () => {
   assert.ok(profile.every((v, i) => Number.isFinite(v) && v >= 0 && v <= 1 && (!i || profile[i-1] >= v)));
   const sample = map(366, 56, [28,28,28,28], 18);
   for (let y = 18; y < 38; y++) {
-    for (let x = 28; x < 338; x++) assert.deepEqual(sample(x,y), [128,128,128,255]);
+    for (let x = 28; x < 338; x++) assert.deepEqual(sample(x,y), [128,128,0,255]);
   }
   assert.ok(sample(183,0)[1] > sample(183,7)[1]);
   assert.equal(sample(183,0)[0], 128);
+  assert.equal(sample(183,0)[2], 255);
 });
 
 test("dock, segment and round button bend symmetrically without colour fringes", () => {
@@ -33,7 +34,7 @@ test("dock, segment and round button bend symmetrically without colour fringes",
     const left = sample(2,Math.floor(h/2)), right = sample(w-3,Math.floor(h/2));
     assert.ok(left[0] > 128 && right[0] < 128);
     assert.equal(left[0]+right[0],255);
-    assert.deepEqual(sample(0,0),[128,128,128,255]);
+    assert.deepEqual(sample(0,0),[128,128,0,255]);
     const inset = Math.ceil(h*.15);
     const corner = sample(inset,inset);
     assert.ok(corner[0] > 128 && corner[1] > 128);
@@ -42,12 +43,12 @@ test("dock, segment and round button bend symmetrically without colour fringes",
 
 test("full dock has square bottom corners and rounded top corners", () => {
   const sample = map(390,86,[18,18,0,0],18);
-  assert.deepEqual(sample(0,0), [128,128,128,255]);
+  assert.deepEqual(sample(0,0), [128,128,0,255]);
   assert.ok(sample(1,85)[1] < 128);
   assert.ok(sample(389,81)[0] < 128);
 });
 
-test("every optical surface uses the same sharp, single-pass renderer", () => {
+test("every optical surface uses the same sharp, displacement map", () => {
   const html = read("index.html");
   assert.equal((html.match(/\bliquid-glass-nav\b/g)||[]).length,8);
   assert.doesNotMatch(html, /glass-specular|studio-blur|data-glass-effect="blur"/);

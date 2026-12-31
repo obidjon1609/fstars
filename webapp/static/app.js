@@ -578,8 +578,8 @@
     if (schemeBtn) {
       const sun = schemeBtn.querySelector(".icon-sun");
       const moon = schemeBtn.querySelector(".icon-moon");
-      if (sun) sun.hidden = resolvedScheme === "light";
-      if (moon) moon.hidden = resolvedScheme === "dark";
+      sun?.toggleAttribute("hidden", resolvedScheme === "light");
+      moon?.toggleAttribute("hidden", resolvedScheme === "dark");
     }
     const balBtn = $("#btn-top-balance");
     if (balBtn) balBtn.hidden = !cfg.showBalance;

@@ -47,7 +47,9 @@
           ? profile[Math.round(256 * distance / depth)] : 0;
         data[i] = Math.round(127.5 * (1 - nx * bend));
         data[i + 1] = Math.round(127.5 * (1 - ny * bend));
-        data[i + 2] = 128;
+        // An 8-bit channel cannot encode exactly 0.5. Carry the rim mask in
+        // blue so the core uses the original pixels even at maximum strength.
+        data[i + 2] = Math.min(255, Math.round(bend * 4096));
         data[i + 3] = 255;
       }
     }
@@ -192,7 +194,7 @@
 
     function refresh(panel, shape, index) {
       if (!shape) return drop(panel);
-      const {w, h, key, depth} = shape;
+      const {key, depth} = shape;
       let item = active.get(panel);
       if (item?.key !== key) {
         const url = createMap(shape);
@@ -204,8 +206,12 @@
         const map = svg("feImage", {href: url, x: 0, y: 0, width: "100%", height: "100%",
           preserveAspectRatio: "none", result: "map"});
         const lens = svg("feDisplacementMap", {in: "SourceGraphic", in2: "map",
-          xChannelSelector: "R", yChannelSelector: "G"});
-        filter.append(map, lens);
+          xChannelSelector: "R", yChannelSelector: "G", result: "bent"});
+        const mask = svg("feColorMatrix", {in: "map", type: "matrix", result: "rim",
+          values: "0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 1 0 0"});
+        const rim = svg("feComposite", {in: "bent", in2: "rim", operator: "in", result: "edge"});
+        const composite = svg("feComposite", {in: "edge", in2: "SourceGraphic", operator: "over"});
+        filter.append(map, lens, mask, rim, composite);
         const layer = item?.layer || renderer?.attach(panel);
         item?.filter.remove();
         defs.append(filter);

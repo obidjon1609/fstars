@@ -471,6 +471,9 @@ test("old frost settings retire without losing theme, dock, modules or user pref
   assert.equal($("#studio-refraction").value,"100");
   assert.equal($("#studio-refraction").disabled,true);
   assert.equal($("#btn-top-balance").hidden,true);
+  click("#btn-quick-scheme");
+  assert.equal($(".icon-sun").hasAttribute("hidden"),true);
+  assert.equal($(".icon-moon").hasAttribute("hidden"),false);
   assert.equal($("#studio-glass-effect-tabs [data-glass-effect=liquid]").getAttribute("aria-pressed"),"true");
   click("#studio-glass-effect-tabs [data-glass-effect=solid]");
   assert.equal(d.documentElement.dataset.lg,"solid");
