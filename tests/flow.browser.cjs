@@ -511,3 +511,23 @@ test("reduced transparency can switch live without overriding a solid choice", a
   assert.equal(d.documentElement.dataset.lg,"solid");
   assert.equal(d.querySelectorAll("#liquid-glass-defs filter").length,0);
 });
+
+test("header displays personal funds, not the upstream project wallet", async t=>{
+  const {$}=fixture(t,r=>r.path.endsWith("/bootstrap") ? {...bootstrap,
+    user:{...bootstrap.user,local_balance:21000},api_balance:{balance_uzs:888888}}:null,"stars");
+  await pause(85);
+  assert.equal($("#top-balance-value").textContent.replace(/\D/g,""),"21000");
+});
+
+test("Telegram display uses only the active NFT address and no TC link",async t=>{
+  const {click,requests,$}=fixture(t,r=>{
+    if(r.path.endsWith("/tg/status"))return {result:{connected:true}};
+    if(r.path.endsWith("/rent/my"))return {result:{items:[{...listing,status:"active",order_id:"mine"}]}};
+    if(r.path.endsWith("/tg/display"))return {result:{displayed:true}};
+  });
+  await pause(90);
+  assert.equal($("#sheet-tc-link"),null);
+  click("[data-display-nft]");
+  await pause(50);
+  assert.deepEqual(requests.find(r=>r.path.endsWith("/tg/display")).body,{nft_address:listing.nft_address});
+});

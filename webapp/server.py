@@ -1415,10 +1415,10 @@ async def handle_admin_product_price(request: web.Request) -> web.Response:
     product = await product_repo.get_by_id(product_id)
     if product is None:
         raise ApiError("product_not_found", "Mahsulot topilmadi.", status=404)
-    if product["category"] == "stars":
+    if product["category"] in {"stars", "gift"}:
         raise ApiError(
             "derived_price",
-            "Stars paketi narxi yagona Stars narxidan avtomatik hisoblanadi.",
+            "Stars va Gift narxlari yagona Stars narxidan hisoblanadi.",
             status=400,
         )
     await product_repo.update_price(product_id, price_uzs)
@@ -2065,6 +2065,8 @@ async def handle_v2_stars_buy(request: web.Request) -> web.Response:
     text_service: TextService = request.app[APP_TEXT_SERVICE]
     sale_price = amount * getStarsPrice(text_service)
     _check_expected_cost(body, sale_price)
+    if auth_user.is_dev_fallback:
+        raise ApiError("TELEGRAM_REQUIRED", "Telegram orqali kiring.", status=403)
     data = await checkout(
         request.app[APP_DB], auth_user.user_id, _idempotency_key(request, body),
         "stars", sale_price, _apilarim(request).buy_stars,
@@ -2111,6 +2113,8 @@ async def handle_v2_premium_buy(request: web.Request) -> web.Response:
         raise ApiError("PRICE_UNAVAILABLE", "Premium narxi tasdiqlanmadi.", status=503)
     sale_price = int(prices[0])
     _check_expected_cost(body, sale_price)
+    if auth_user.is_dev_fallback:
+        raise ApiError("TELEGRAM_REQUIRED", "Telegram orqali kiring.", status=403)
     data = await checkout(
         request.app[APP_DB], auth_user.user_id, _idempotency_key(request, body),
         "premium", sale_price, _apilarim(request).buy_premium,
@@ -2146,7 +2150,7 @@ async def handle_v2_gift_buy(request: web.Request) -> web.Response:
         raise ApiError("MISSING_GIFT_ID", "Gift ID tanlanmadi.")
     comment = str(body.get("comment") or "").strip()[:128]
     text_service: TextService = request.app[APP_TEXT_SERVICE]
-    catalog = await _apilarim(request).get_gifts()
+    catalog = await _apilarim(request).get_gifts(force=True)
     if not catalog.get("ok"):
         return _send_upstream_result(catalog)
     result = catalog.get("result") if isinstance(catalog, dict) else None
@@ -2185,6 +2189,8 @@ async def handle_v2_gift_buy(request: web.Request) -> web.Response:
         )
     sale_price = int(gift_stars) * getStarsPrice(text_service)
     _check_expected_cost(body, sale_price)
+    if auth_user.is_dev_fallback:
+        raise ApiError("TELEGRAM_REQUIRED", "Telegram orqali kiring.", status=403)
     data = await checkout(
         request.app[APP_DB], auth_user.user_id, _idempotency_key(request, body),
         "gift", sale_price, _apilarim(request).buy_gift,
@@ -2315,6 +2321,8 @@ async def handle_v2_rent_buy(request: web.Request) -> web.Response:
     _check_expected_cost(body, sale_price)
     if not await rental_display.linked(apilarim, auth_user.user_id):
         raise ApiError("TG_CONNECT_REQUIRED", "Avval Telegram hisobingizni tasdiqlang.", status=409)
+    if auth_user.is_dev_fallback:
+        raise ApiError("TELEGRAM_REQUIRED", "Telegram orqali kiring.", status=403)
     data = await checkout(
         request.app[APP_DB], auth_user.user_id, _idempotency_key(request, body),
         "nft_rent", sale_price, _apilarim(request).buy_rent,
@@ -2363,6 +2371,8 @@ async def handle_v2_rent_extend(request: web.Request) -> web.Response:
     if not rental:
         raise ApiError("NOT_ACTIVE", "Sizga tegishli faol ijara topilmadi.", status=403)
     order_id = str(rental["order_id"])
+    if auth_user.is_dev_fallback:
+        raise ApiError("TELEGRAM_REQUIRED", "Telegram orqali kiring.", status=403)
     data = await checkout(
         request.app[APP_DB], auth_user.user_id, _idempotency_key(request, body),
         "rent_extend", sale_price, _apilarim(request).extend_rent,
@@ -2717,6 +2727,8 @@ async def handle_v2_nft_buy(request: web.Request) -> web.Response:
         )
     sale_price = _marked_price(cost, nft_price_markup_factor(text_service))
     _check_expected_cost(body, sale_price)
+    if auth_user.is_dev_fallback:
+        raise ApiError("TELEGRAM_REQUIRED", "Telegram orqali kiring.", status=403)
     data = await checkout(
         request.app[APP_DB], auth_user.user_id, _idempotency_key(request, body),
         "nft", sale_price, _apilarim(request).buy_nft,
@@ -2815,7 +2827,7 @@ async def handle_v2_orders(request: web.Request) -> web.Response:
     # The local order records the original retail charge, independent of future markup changes.
     external_ids = {str(o["external_order_id"]) for o in local_orders if o.get("external_order_id")}
     orders = [o for o in orders if isinstance(o, dict) and str(o.get("order_id")) not in external_ids
-              and (o.get("params") or {}).get("customer_id") == customer_id]
+              and isinstance(o.get("params"), dict) and o["params"].get("customer_id") == customer_id]
     rentals = (await _retail_assets(request, auth_user.user_id, {"result": {"items": rentals}}))["result"]["items"]
     nfts = (await _retail_assets(request, auth_user.user_id, {"result": {"items": nfts}}))["result"]["items"]
     return web.json_response(

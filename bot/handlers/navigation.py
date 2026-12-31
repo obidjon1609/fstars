@@ -272,7 +272,7 @@ async def _dispatch_deep_link(
                 "NFT bo‘limi",
                 "diamond",
                 kv=[
-                    ("Ijara", "tc:// ko‘rsatish bilan kunlik"),
+                    ("Ijara", "Telegram profilida ko‘rsatish"),
                     ("Sotib olish", "TON yoki username orqali"),
                 ],
                 paragraphs=["Kerakli rejimni tanlang:"],

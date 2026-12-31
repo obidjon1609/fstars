@@ -674,9 +674,9 @@ class WebAppApiTests(unittest.IsolatedAsyncioTestCase):
         }
         self.app[APP_APILARIM_SERVICE] = service
         service.tg_status_response = {"ok": True, "result": {"connected": True}}
+        address = "0:" + "a" * 64
         service.rent_my_by_customer["tg_1001"] = [{"customer_id":"tg_1001", "nft_address":address,
             "order_id":"r-user", "end_date":"2099-01-02T10:00:00Z"}]
-        address = "0:" + "a" * 64
         headers = self._headers(1001)
         resp = await self.client.get(
             "/api/v2/rent/quote?nft_address=" + address + "&days=3", headers=headers

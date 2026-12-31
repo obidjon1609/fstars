@@ -698,6 +698,9 @@ class BugfixAndUiTests(unittest.IsolatedAsyncioTestCase):
 
                 self.assertTrue(build_welcome_rich_message("Ali", "Hi", 250, 1).blocks)
                 self.assertTrue(build_help_rich_message().blocks)
+                for panel in (build_help_rich_message(), build_welcome_rich_message("Ali", "Hi", 250, 1),
+                              build_support_ticket_rich_message(1, 2, "Yordam")):
+                    self.assertFalse(any(block.type == "buttons" for block in panel.blocks))
                 self.assertTrue(
                     build_loyalty_rich_message(
                         250_000,

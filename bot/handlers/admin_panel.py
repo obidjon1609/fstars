@@ -1276,12 +1276,12 @@ async def prod_save_new_price(
     data = await state.get_data()
     product_id = int(data["edit_product_id"])
     product = await product_repo.get_by_id(product_id)
-    if not product or product["category"] == "stars":
+    if not product or product["category"] in {"stars", "gift"}:
         await state.clear()
         await _show_admin_input_feedback(
             message,
             bot,
-            f"{ce('warning')} Stars paketlarining narxi yagona Stars narxidan hisoblanadi.",
+            f"{ce('warning')} Stars va Gift narxlari yagona Stars narxidan hisoblanadi.",
         )
         return
     await product_repo.update_price(product_id, int(raw))
@@ -1787,9 +1787,9 @@ async def set_save_value(
     if key == "nft_markup_percent" and (not val.isdigit() or int(val) > 500):
         await invalid_input(f"{ce('warning')} 0 dan 500 gacha butun son kiriting.")
         return
-    await text_service.set_setting(key, val)
     if key == "stars_price":
         await text_service.set_setting("auto_price_enabled", "0")
+    await text_service.set_setting(key, val)
     if key == "required_channel_link" and required_channels:
         await text_service.set_setting(
             "required_channels",

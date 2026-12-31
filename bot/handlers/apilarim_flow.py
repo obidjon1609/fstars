@@ -1,11 +1,13 @@
 import html
 import re
+import time
+from services import rental_display
 from decimal import Decimal, ROUND_CEILING
 from typing import Any
 
 from aiogram import Bot, F, Router
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery, Message, InlineKeyboardButton, InlineKeyboardMarkup
 
 from bot.filters import DynamicButtonFilter
 from bot.handlers.moderation import submit_receipt_to_admins
@@ -35,7 +37,7 @@ from services.apilarim_service import ApilarimService
 from services.log_service import log_order_created
 from services.order_service import OrderService
 from services.pricing_service import getStarsPrice, nft_price_markup_factor
-from services.rent_utils import is_valid_tc_link, is_valid_ton_address
+from services.rent_utils import is_valid_ton_address
 from services.text_service import TextService
 from services.ton_service import uzs_to_stars
 
@@ -51,37 +53,37 @@ def _service_enabled(text_service: TextService, mode: str) -> bool:
     return text_service.get_setting(APILARIM_TOGGLE_KEYS[mode], "1") == "1"
 
 
-def _markup_factor(text_service: TextService) -> float:
-    return float(nft_price_markup_factor(text_service))
+def _markup_factor(text_service: TextService) -> Decimal:
+    return nft_price_markup_factor(text_service)
 
 
-def _marked_price(cost: float, factor: float) -> int:
+def _marked_price(cost, factor: Decimal) -> int:
     amount = Decimal(str(cost)) * Decimal(str(factor))
     return int(amount.to_integral_value(rounding=ROUND_CEILING))
 
 
-def _extract_quote_cost(resp: dict[str, Any]) -> int | None:
-    if not isinstance(resp, dict):
+def _extract_quote_cost(resp: dict[str, Any], rent=False):
+    result = resp.get("result") if resp.get("ok") else None
+    if not isinstance(result, dict):
         return None
-    result = resp.get("result")
-    candidates: list[Any] = []
-    if isinstance(result, dict):
-        quote = result.get("quote")
-        if isinstance(quote, dict):
-            candidates.extend(
-                [quote.get("cost_uzs"), quote.get("total_uzs"), quote.get("rent_uzs")]
-            )
-        candidates.extend(
-            [result.get("cost_uzs"), result.get("total_uzs"), result.get("price_uzs")]
-        )
-    for value in candidates:
-        if isinstance(value, bool):
-            continue
-        if isinstance(value, (int, float)) and value > 0:
-            return int(value)
-        if isinstance(value, str) and value.replace(",", "").replace(" ", "").isdigit():
-            return int(value.replace(",", "").replace(" ", ""))
+    quote = result.get("quote", result)
+    if not isinstance(quote, dict):
+        return None
+    for key in (("rent_uzs",) if rent else ("cost_uzs", "total_uzs", "price_uzs")):
+        value = quote.get(key)
+        if isinstance(value, str) and value.replace(",", "").replace(" ", "").isdecimal():
+            value = int(value.replace(",", "").replace(" ", ""))
+        if type(value) in (int, float) and 0 < value < float("inf"):
+            return value
     return None
+
+
+def _priced_items(items, text_service):
+    factor = _markup_factor(text_service)
+    fields = {"price_per_day_uzs", "min_price_uzs", "price_uzs", "cost_uzs"}
+    return [{k: _marked_price(v, factor) if k in fields and
+             (type(v) in (int, float) or isinstance(v, str) and v.isdecimal()) else v
+             for k,v in item.items()} for item in items]
 
 
 def _extract_items(resp: dict[str, Any]) -> list[dict[str, Any]]:
@@ -172,6 +174,7 @@ async def _send_items_view(
     mode: str,
     collection_address: str,
     state: FSMContext,
+    text_service: TextService,
 ) -> None:
     items, cursor, error = await _fetch_items(apilarim, mode, collection_address, "")
     if error:
@@ -202,7 +205,7 @@ async def _send_items_view(
         if is_rent
         else f"{ce('gift')} <b>NFT sotib olish katalogi</b>\n\nKerakli NFT'ni tanlang:"
     )
-    kb = apilarim_items_keyboard(items, mode, cursor)
+    kb = apilarim_items_keyboard(_priced_items(items, text_service), mode, cursor)
     await _send_or_edit_rich(
         target,
         build_panel_rich_message(
@@ -322,11 +325,9 @@ async def open_apilarim_nft_menu(
             reply_markup=main_menu_keyboard(text_service),
         )
         return
-    tc_link = await user_repo.get_tc_account_link(message.from_user.id)
     text = (
         f"{ce('diamond')} <b>NFT bo‘limi</b>\n\n"
-        "NFT'larni ijaraga oling yoki sotib oling. Ijaraga olingan NFT'ni "
-        "<code>tc://</code> havola orqali profilingizga chiqarishingiz mumkin:"
+        "NFT sotib oling yoki uni ijara muddati davomida Telegram profilingizga ulang."
     )
     await send_rich_or_fallback(
         message,
@@ -334,17 +335,17 @@ async def open_apilarim_nft_menu(
             "NFT bo‘limi",
             "diamond",
             kv=[
-                ("Ijara", "tc:// ko‘rsatish bilan kunlik"),
+                ("Ijara", "Telegram profilida ko‘rsatish"),
                 ("Sotib olish", "TON yoki username orqali"),
             ],
             paragraphs=[
                 "NFT'larni ijaraga oling yoki sotib oling.",
-                "Ijaraga olingan NFT'ni tc:// havola orqali profilingizga chiqarishingiz mumkin.",
+                "Ijara uchun o‘z Telegram hisobingizni tasdiqlang.",
             ],
             footer=[rich_ce("sparkle"), " Kerakli rejimni tanlang"],
         ),
         fallback_html=text,
-        reply_markup=apilarim_nft_menu_keyboard(bool(tc_link)),
+        reply_markup=apilarim_nft_menu_keyboard(),
     )
 
 
@@ -356,7 +357,6 @@ async def apirm_back_cb(
     user_repo: UserRepository,
 ) -> None:
     await state.clear()
-    tc_link = await user_repo.get_tc_account_link(callback.from_user.id)
     if callback.message:
         fallback = (
             f"{ce('diamond')} <b>NFT bo‘limi</b>\n\nNFT'larni ijaraga oling yoki sotib oling:"
@@ -367,203 +367,63 @@ async def apirm_back_cb(
                 "NFT bo‘limi",
                 "diamond",
                 kv=[
-                    ("Ijara", "tc:// ko‘rsatish bilan kunlik"),
+                    ("Ijara", "Telegram profilida ko‘rsatish"),
                     ("Sotib olish", "TON yoki username orqali"),
                 ],
                 paragraphs=["Kerakli rejimni tanlang:"],
                 footer=[rich_ce("sparkle"), " NFT katalogi"],
             ),
             fallback_html=fallback,
-            reply_markup=apilarim_nft_menu_keyboard(bool(tc_link)),
+            reply_markup=apilarim_nft_menu_keyboard(),
         )
     await callback.answer()
 
 
-def _profile_menu_text(tc_link: str | None) -> str:
-    if tc_link:
-        return (
-            f"{ce('check')} <b>Profil ulangan</b>\n\n"
-            f"{ce('key')} tc:// havola:\n<code>{html.escape(tc_link)}</code>\n\n"
-            "Ijaraga olingan NFT'ni «Mening ijaralarim» bo‘limidan profilga chiqarishingiz mumkin."
-        )
-    return (
-        f"{ce('key')} <b>Profilni ulash (tc://)</b>\n\n"
-        "Ijaraga olingan NFT Gift'ni Telegram profilingizda ko‘rsatish uchun shaxsiy "
-        "<code>tc://</code> havolangizni ulang.\n\n"
-        "Namuna: <code>tc://account?id=123456789</code>"
-    )
-
-
-@router.callback_query(F.data == "apirm_tc_panel")
-async def apirm_tc_panel_cb(
-    callback: CallbackQuery,
-    state: FSMContext,
-    user_repo: UserRepository,
-) -> None:
-    await state.clear()
-    tc_link = await user_repo.get_tc_account_link(callback.from_user.id)
-    if callback.message:
-        if tc_link:
-            rich = build_panel_rich_message(
-                "Profil ulangan",
-                "check",
-                kv=[("tc:// havola", tc_link)],
-                paragraphs=["Ijaraga olingan NFT'ni «Mening ijaralarim» bo‘limidan profilga chiqarishingiz mumkin."],
-                footer=[rich_ce("key"), " Profil ulangan"],
-            )
-        else:
-            rich = build_panel_rich_message(
-                "Profilni ulash (tc://)",
-                "key",
-                paragraphs=[
-                    "Ijaraga olingan NFT Gift'ni Telegram profilingizda ko‘rsatish uchun shaxsiy tc:// havolangizni ulang.",
-                    "Namuna: tc://account?id=123456789",
-                ],
-                footer=[rich_ce("key"), " tc:// havola kutilmoqda"],
-            )
-        await safe_edit_rich_or_fallback(
-            callback.message,
-            rich,
-            fallback_html=_profile_menu_text(tc_link),
-            reply_markup=apilarim_profile_keyboard(bool(tc_link)),
-        )
-    await callback.answer()
-
-
-@router.callback_query(F.data == "apirm_tc_set")
-async def apirm_tc_set_cb(
-    callback: CallbackQuery,
-    state: FSMContext,
-    user_repo: UserRepository,
-) -> None:
-    current = await user_repo.get_tc_account_link(callback.from_user.id)
-    await state.set_state(ApilarimNftState.tg_link)
-    if callback.message:
-        fallback = (
-            f"{ce('key')} <b>tc:// havolani kiriting</b>\n\n"
-            "Telegram profilingizdagi NFT Gift'ni ulash uchun shaxsiy "
-            "<code>tc://</code> havolangizni yuboring.\n\n"
-            + (
-                f"Hozirgi havola:\n<code>{html.escape(current)}</code>\n\n"
-                if current
-                else ""
-            )
-            + "Namuna: <code>tc://account?id=123456789</code>"
-        )
-        kv = [("Hozirgi havola", current)] if current else None
-        await safe_edit_rich_or_fallback(
-            callback.message,
-            build_panel_rich_message(
-                "tc:// havolani kiriting",
-                "key",
-                kv=kv,
-                paragraphs=[
-                    "Telegram profilingizdagi NFT Gift'ni ulash uchun shaxsiy tc:// havolangizni yuboring.",
-                    "Namuna: tc://account?id=123456789",
-                ],
-                footer=[rich_ce("hourglass"), " tc:// havola kutilmoqda"],
-            ),
-            fallback_html=fallback,
-        )
-    await callback.answer()
-
-
-@router.callback_query(F.data == "apirm_tc_remove")
-async def apirm_tc_remove_cb(
-    callback: CallbackQuery,
-    state: FSMContext,
-    user_repo: UserRepository,
-) -> None:
-    await user_repo.get_or_create(
-        callback.from_user.id,
-        callback.from_user.username,
-        callback.from_user.full_name,
-    )
-    await user_repo.set_tc_account_link(callback.from_user.id, None)
-    await state.clear()
-    if callback.message:
-        await safe_edit_rich_or_fallback(
-            callback.message,
-            build_panel_rich_message(
-                "Profilni ulash (tc://)",
-                "key",
-                paragraphs=[
-                    "Ijaraga olingan NFT Gift'ni Telegram profilingizda ko‘rsatish uchun shaxsiy tc:// havolangizni ulang.",
-                    "Namuna: tc://account?id=123456789",
-                ],
-                footer=[rich_ce("key"), " tc:// havola kutilmoqda"],
-            ),
-            fallback_html=_profile_menu_text(None),
-            reply_markup=apilarim_profile_keyboard(False),
-        )
-    await callback.answer("Ulanish o‘chirildi.")
-
-
-@router.message(ApilarimNftState.tg_link, F.text, ~F.text.startswith("/"))
-async def process_tc_link(
-    message: Message,
-    state: FSMContext,
-    bot: Bot,
-    config: Config,
-    apilarim_service: ApilarimService,
-    user_repo: UserRepository,
-    admin_service: AdminService,
-) -> None:
-    link = message.text.strip()
-    if not is_valid_tc_link(link):
-        await safe_answer(
-            message,
-            f"{ce('warning')} tc:// havola noto‘g‘ri. "
-            "Namuna: <code>tc://account?id=123456789</code>",
-        )
+@router.callback_query(F.data.in_({"apirm_tc_panel", "apirm_tc_set", "apirm_tc_remove"}))
+async def telegram_profile(callback: CallbackQuery, apilarim_service: ApilarimService, user_repo: UserRepository):
+    if not callback.message or callback.message.chat.type != "private":
+        await callback.answer("Shaxsiy chatda oching.", show_alert=True)
         return
-    await user_repo.get_or_create(
-        message.from_user.id, message.from_user.username, message.from_user.full_name
-    )
-    await user_repo.set_tc_account_link(message.from_user.id, link)
-    data = await state.get_data()
-    pending_nft = str(data.get("pending_display_nft") or "").strip()
-    await state.clear()
-    if pending_nft:
-        resp = await apilarim_service.tg_display(
-            nft_address=pending_nft, customer_id=f"tg_{message.from_user.id}"
-        )
-        await _notify_admins_profile_display(
-            bot, admin_service, message.from_user, pending_nft, link
-        )
-        if isinstance(resp, dict) and resp.get("ok"):
-            notice = "So‘rov yuborildi. NFT profilingizga chiqarilmoqda!"
-        else:
-            notice = "So‘rov adminlarga yuborildi. Tez orada profilga chiqariladi."
-        await send_rich_or_fallback(
-            message,
-            build_panel_rich_message(
-                "tc:// havola saqlandi",
-                "check",
-                kv=[("tc://", link)],
-                paragraphs=[notice],
-                footer=[rich_ce("sparkle"), " Profil tayyor"],
-            ),
-            fallback_html=f"{ce('check')} <b>tc:// havola saqlandi.</b>\n\n{notice}",
-            reply_markup=apilarim_nft_menu_keyboard(True),
-        )
+    await callback.answer()
+    uid = callback.from_user.id
+    if callback.data == "apirm_tc_remove":
+        resp = await apilarim_service.tg_disconnect(f"tg_{uid}")
+        if not resp.get("ok"):
+            await safe_answer(callback.message, "Ulanishni o‘chirish tasdiqlanmadi.")
+            return
+        await user_repo.set_tc_account_link(uid, None)
+    linked = await rental_display.linked(apilarim_service, uid)
+    if not linked and callback.data == "apirm_tc_set":
+        await start_connection(callback.message, apilarim_service, uid)
         return
-    await send_rich_or_fallback(
-        message,
-        build_panel_rich_message(
-            "tc:// havola saqlandi",
-            "check",
-            kv=[("tc://", link)],
-            paragraphs=["Endi «Mening ijaralarim» bo‘limidan NFT'ni profilga chiqarishingiz mumkin."],
-            footer=[rich_ce("sparkle"), " Profil ulandi"],
-        ),
-        fallback_html=(
-            f"{ce('check')} <b>tc:// havola saqlandi.</b>\n\n"
-            f"<code>{html.escape(link)}</code>\n\n"
-            "Endi «Mening ijaralarim» bo‘limidan NFT'ni profilga chiqarishingiz mumkin."
-        ),
-        reply_markup=apilarim_nft_menu_keyboard(True),
-    )
+    await safe_answer(callback.message, "Telegram hisobingiz ulangan." if linked else
+                      "Faol ijara uchun Telegram profilingizni tasdiqlang.",
+                      reply_markup=apilarim_profile_keyboard(linked))
+
+
+async def start_connection(message, api, uid):
+    if message.chat.type != "private":
+        await safe_answer(message, "Shaxsiy chatda oching.")
+        return
+    response = await api.tg_connect(f"tg_{uid}")
+    data = response.get("result") if response.get("ok") else None
+    if not isinstance(data, dict):
+        await safe_answer(message, "Ulanishni boshlash imkoni bo‘lmadi. Keyinroq urinib ko‘ring.")
+        return
+    if rental_display.connected(data, uid):
+        await safe_answer(message, "Telegram hisobingiz ulangan.", reply_markup=apilarim_profile_keyboard(True))
+        return
+    link = next((data.get(k) for k in ("link","telegram_url","url","tg_deep_link")
+                 if re.fullmatch(r"(?:https://t\.me/[A-Za-z0-9_]+|tg://resolve\?domain=[A-Za-z0-9_]+)[^\s]*",
+                                 str(data.get(k) or ""))), "")
+    if not link:
+        await safe_answer(message, "Provayder Telegram ulanish havolasini bermadi.")
+        return
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="Telegram orqali tasdiqlash", url=link)],
+        [InlineKeyboardButton(text="Tekshirish", callback_data="apirm_tc_panel")]])
+    await safe_answer(message, "O‘z hisobingizni tasdiqlang va botga qaytib tekshiring. Kod yoki havolani hech kimga yubormang.",
+                      reply_markup=keyboard)
 
 
 @router.callback_query(F.data == "apirm_my_rentals")
@@ -574,13 +434,13 @@ async def apirm_my_rentals_cb(
     user_repo: UserRepository,
 ) -> None:
     user_id = callback.from_user.id
-    tc_link = await user_repo.get_tc_account_link(user_id)
+    linked = await rental_display.linked(apilarim_service, user_id)
     resp = await apilarim_service.get_my_rentals(customer_id=f"tg_{user_id}")
     items: list[dict[str, Any]] = []
     if isinstance(resp, dict) and resp.get("ok"):
         result = resp.get("result")
         if isinstance(result, dict) and isinstance(result.get("items"), list):
-            items = [it for it in result["items"] if isinstance(it, dict)]
+            items = [it for it in result["items"] if rental_display.eligible(it, user_id, time.time())]
     await state.update_data(my_rentals=items)
     if items:
         text = (
@@ -617,33 +477,9 @@ async def apirm_my_rentals_cb(
             callback.message,
             rich,
             fallback_html=text,
-            reply_markup=apilarim_rentals_keyboard(items, bool(tc_link)),
+            reply_markup=apilarim_rentals_keyboard(items, linked),
         )
     await callback.answer()
-
-
-async def _notify_admins_profile_display(
-    bot: Bot,
-    admin_service: AdminService,
-    user: Any,
-    nft_address: str,
-    tc_link: str,
-) -> None:
-    user_ref = f"<code>{getattr(user, 'id', '')}</code>"
-    username = getattr(user, "username", None)
-    if username:
-        user_ref += f" (@{html.escape(str(username))})"
-    text = (
-        f"{ce('gift')} <b>NFT profilga chiqarish so‘rovi</b>\n\n"
-        f"{ce('user')} Foydalanuvchi: {user_ref}\n"
-        f"{ce('card')} NFT manzil: <code>{html.escape(nft_address)}</code>\n"
-        f"tc havola: <code>{html.escape(tc_link)}</code>"
-    )
-    for admin_id in await admin_service.admin_ids():
-        try:
-            await safe_send_message(bot, admin_id, text)
-        except Exception:
-            pass
 
 
 @router.callback_query(F.data.startswith("apirm_display:"))
@@ -672,35 +508,20 @@ async def apirm_display_cb(
     if not nft_address:
         await callback.answer("NFT manzili mavjud emas.", show_alert=True)
         return
-    tc_link = await user_repo.get_tc_account_link(callback.from_user.id)
-    if not tc_link:
-        await callback.answer("Avval tc:// havolani kiriting.", show_alert=True)
-        await state.update_data(pending_display_nft=nft_address)
-        await state.set_state(ApilarimNftState.tg_link)
-        if callback.message:
-            await safe_edit_text(
-                callback.message,
-                f"{ce('key')} <b>tc:// havolani kiriting</b>\n\n"
-                "NFT'ni profilga chiqarish uchun shaxsiy <code>tc://</code> "
-                "havolangizni yuboring.\n\n"
-                "Namuna: <code>tc://account?id=123456789</code>",
-            )
+    uid = callback.from_user.id
+    rental = await rental_display.owned(apilarim_service, uid, nft_address, nft.get("order_id"))
+    if not rental:
+        await callback.answer("Faol ijara tasdiqlanmadi.", show_alert=True)
         return
-    resp = await apilarim_service.tg_display(
-        nft_address=nft_address, customer_id=f"tg_{callback.from_user.id}"
-    )
-    await _notify_admins_profile_display(
-        bot, admin_service, callback.from_user, nft_address, tc_link
-    )
-    if isinstance(resp, dict) and resp.get("ok"):
-        await callback.answer(
-            "So‘rov yuborildi. NFT profilingizga chiqarilmoqda!", show_alert=True
-        )
-    else:
-        await callback.answer(
-            "So‘rov adminlarga yuborildi. Tez orada profilga chiqariladi.",
-            show_alert=True,
-        )
+    await callback.answer()
+    state_name = await rental_display.display(user_repo.db, apilarim_service, uid, rental)
+    if callback.message and state_name == "connect":
+        await start_connection(callback.message, apilarim_service, uid)
+    elif callback.message:
+        await safe_answer(callback.message, {
+            "displayed":"NFT profilingizga ulandi.", "expired":"Ijara muddati tugagan.",
+            "failed":"Provayder profilga ulashni tasdiqlamadi."
+        }.get(state_name, "Provayder tasdig‘i kutilmoqda."))
 
 
 @router.callback_query(F.data.startswith("apirm_mode:"))
@@ -758,7 +579,7 @@ async def apirm_mode_cb(
             )
     else:
         await _send_items_view(
-            callback, apilarim_service, mode, "", state
+            callback, apilarim_service, mode, "", state, text_service
         )
         return
     await callback.answer()
@@ -801,6 +622,7 @@ async def apirm_col_cb(
     callback: CallbackQuery,
     state: FSMContext,
     apilarim_service: ApilarimService,
+    text_service: TextService,
 ) -> None:
     _, mode, raw_idx = callback.data.split(":", 2)
     data = await state.get_data()
@@ -815,7 +637,7 @@ async def apirm_col_cb(
         if 0 <= idx < len(collections):
             collection_address = str(collections[idx].get("address") or "")
     await _send_items_view(
-        callback, apilarim_service, mode, collection_address, state
+        callback, apilarim_service, mode, collection_address, state, text_service
     )
     await callback.answer()
 
@@ -825,6 +647,7 @@ async def apirm_more_cb(
     callback: CallbackQuery,
     state: FSMContext,
     apilarim_service: ApilarimService,
+    text_service: TextService,
 ) -> None:
     mode = callback.data.split(":", 1)[1]
     data = await state.get_data()
@@ -861,7 +684,7 @@ async def apirm_more_cb(
                 footer=[rich_ce("hourglass"), " Tanlov kutilmoqda"],
             ),
             fallback_html=fallback,
-            reply_markup=apilarim_items_keyboard(items, mode, new_cursor),
+            reply_markup=apilarim_items_keyboard(_priced_items(items, text_service), mode, new_cursor),
         )
     await callback.answer()
 
@@ -969,7 +792,7 @@ async def process_rent_days(
     quote_resp = await apilarim_service.get_rent_quote(
         nft_address=nft_address, days=days
     )
-    cost = _extract_quote_cost(quote_resp)
+    cost = _extract_quote_cost(quote_resp, rent=True)
     if cost is None:
         await safe_answer(
             message,
@@ -980,7 +803,7 @@ async def process_rent_days(
         return
     amount_uzs = _marked_price(cost, _markup_factor(text_service))
     name = str(item.get("nft_name") or item.get("title") or "NFT")[:60]
-    tc_link = await user_repo.get_tc_account_link(message.from_user.id)
+    linked = await rental_display.linked(apilarim_service, message.from_user.id)
     await state.update_data(
         rent_days=days,
         rent_amount_uzs=amount_uzs,
@@ -991,8 +814,7 @@ async def process_rent_days(
         f"{ce('diamond')} <b>{html.escape(name)}</b>\n\n"
         f"{ce('calendar')} Muddat: <b>{days}</b> kun\n"
         f"{ce('money')} Narx: <b>{amount_uzs:,} so‘m</b>\n\n"
-        "Ijaraga olingan NFT'ni <code>tc://</code> havola orqali profilingizga "
-        "chiqarishni xohlaysizmi?"
+        "NFT’ni ijara davomida Telegram profilingizga ulaysizmi?"
     )
     await send_rich_or_fallback(
         message,
@@ -1000,11 +822,11 @@ async def process_rent_days(
             name,
             "diamond",
             kv=[("Muddat", f"{days} kun"), ("Narx", f"{amount_uzs:,} so‘m")],
-            paragraphs=["Ijaraga olingan NFT'ni tc:// havola orqali profilingizga chiqarishni xohlaysizmi?"],
+            paragraphs=["NFT’ni ijara davomida Telegram profilingizga ulaysizmi?"],
             footer=[rich_ce("hourglass"), " Tanlov kutilmoqda"],
         ),
         fallback_html=fallback,
-        reply_markup=apilarim_rent_profile_keyboard(bool(tc_link)),
+        reply_markup=apilarim_rent_profile_keyboard(linked),
     )
 
 
@@ -1017,6 +839,7 @@ async def apirm_rent_profile_cb(
     order_repo: OrderRepository,
     user_repo: UserRepository,
     text_service: TextService,
+    apilarim_service: ApilarimService,
 ) -> None:
     choice = callback.data.split(":", 1)[1]
     data = await state.get_data()
@@ -1038,36 +861,20 @@ async def apirm_rent_profile_cb(
         "display_to_profile": False,
     }
     if choice == "yes":
-        tc_link = await user_repo.get_tc_account_link(callback.from_user.id)
-        if not tc_link:
-            await state.set_state(ApilarimNftState.rent_asking_profile_link)
-            fallback = (
-                f"{ce('key')} <b>tc:// havolani kiriting</b>\n\n"
-                "NFT profilingizga chiqarilishi uchun shaxsiy <code>tc://</code> "
-                "havolangizni yuboring.\n\n"
-                "Namuna: <code>tc://account?id=123456789</code>"
-            )
-            await safe_edit_rich_or_fallback(
-                callback.message,
-                build_panel_rich_message(
-                    "tc:// havolani kiriting",
-                    "key",
-                    paragraphs=[
-                        "NFT profilingizga chiqarilishi uchun shaxsiy tc:// havolangizni yuboring.",
-                        "Namuna: tc://account?id=123456789",
-                    ],
-                    footer=[rich_ce("hourglass"), " tc:// havola kutilmoqda"],
-                ),
-                fallback_html=fallback,
-            )
+        if not await rental_display.linked(apilarim_service, callback.from_user.id):
             await callback.answer()
+            await start_connection(callback.message, apilarim_service, callback.from_user.id)
             return
         params["display_to_profile"] = True
-        params["tc_account_link"] = tc_link
     elif choice != "no":
         await callback.answer("Noto‘g‘ri tanlov.", show_alert=True)
         return
 
+    quote = await apilarim_service.get_rent_quote(nft_address=nft_address, days=days)
+    cost = _extract_quote_cost(quote, rent=True)
+    if not cost or _marked_price(cost, _markup_factor(text_service)) != amount_uzs:
+        await callback.answer("Narx o‘zgardi. Ijarani qayta tanlang.", show_alert=True)
+        return
     await _send_payment(
         callback.message,
         state,
@@ -1086,68 +893,6 @@ async def apirm_rent_profile_cb(
         user_ref=callback.from_user,
     )
     await callback.answer()
-
-
-@router.message(
-    ApilarimNftState.rent_asking_profile_link, F.text, ~F.text.startswith("/")
-)
-async def process_rent_profile_link(
-    message: Message,
-    state: FSMContext,
-    bot: Bot,
-    config: Config,
-    order_repo: OrderRepository,
-    user_repo: UserRepository,
-    text_service: TextService,
-) -> None:
-    link = message.text.strip()
-    if not is_valid_tc_link(link):
-        await safe_answer(
-            message,
-            f"{ce('warning')} tc:// havola noto‘g‘ri. "
-            "Namuna: <code>tc://account?id=123456789</code>",
-        )
-        return
-    data = await state.get_data()
-    item = data.get("selected_item") or {}
-    nft_address = str(item.get("nft_address") or "")
-    days = int(data.get("rent_days") or 0)
-    amount_uzs = int(data.get("rent_amount_uzs") or 0)
-    name = str(data.get("rent_name") or item.get("nft_name") or "NFT")[:60]
-    if not nft_address or days <= 0 or amount_uzs <= 0:
-        await safe_answer(
-            message,
-            f"{ce('warning')} Ma’lumot eskirgan. Qaytadan urinib ko‘ring.",
-            reply_markup=main_menu_keyboard(text_service),
-        )
-        await state.clear()
-        return
-    await user_repo.get_or_create(
-        message.from_user.id, message.from_user.username, message.from_user.full_name
-    )
-    await user_repo.set_tc_account_link(message.from_user.id, link)
-    await _send_payment(
-        message,
-        state,
-        bot,
-        config,
-        order_repo,
-        user_repo,
-        text_service,
-        order_type="apilarim_rent",
-        target=nft_address,
-        quantity=days,
-        amount_uzs=amount_uzs,
-        item_title=f"NFT ijara: {name} ({days} kun)",
-        params={
-            "nft_address": nft_address,
-            "days": days,
-            "nft_name": name,
-            "kind": "rent",
-            "display_to_profile": True,
-            "tc_account_link": link,
-        },
-    )
 
 
 @router.message(
@@ -1182,13 +927,6 @@ async def process_buy_recipient(
     nft_address = str(item.get("nft_address") or "")
     quote_resp = await apilarim_service.get_nft_quote(nft_address)
     cost = _extract_quote_cost(quote_resp)
-    if cost is None:
-        # fallback: item narxidan foydalanamiz
-        for key in ("price_uzs", "cost_uzs", "min_price_uzs"):
-            val = item.get(key)
-            if isinstance(val, (int, float)) and val > 0:
-                cost = int(val)
-                break
     if cost is None:
         await safe_answer(
             message,
