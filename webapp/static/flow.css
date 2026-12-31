@@ -291,8 +291,12 @@ html[data-grid] .nft-grid .product-price-row { flex-wrap: wrap; min-width: 0; }
   }
   html[data-grid] .nft-grid .product-action-btn svg { display: none; }
 }
-html .liquid-glass-nav :is(.nav-segment,.dock-btn,.seg-btn).is-active {
+html[data-scheme] .liquid-glass-nav :is(.nav-segment,.dock-btn,.seg-btn).is-active {
   color: var(--ink-primary);
+}
+html[data-scheme="dark"] .liquid-glass-nav :is(.nav-glider,.dock-glider,.seg-glider),
+html[data-scheme="dark"] .top-bar .glass-icon-btn.is-active {
+  background: color-mix(in srgb, color-mix(in srgb, var(--accent-color) 48%, #141210) 65%, transparent);
 }
 #tg-account-link { display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
 #tg-account-link > span { flex:1 1 170px; }

@@ -234,7 +234,7 @@ class FakeApilarimService:
 
     async def buy_stars(self, **kwargs) -> dict:
         self.calls.append(("buy_stars", kwargs))
-        return {"ok": True, "result": {"order_id": "stars-ord-1"}}
+        return {"ok": True, "result": {"order_id": "stars-" + kwargs["idempotency_key"]}}
 
 
 class FakeTonService:
@@ -525,6 +525,12 @@ class WebAppApiTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(response.status, 200)
             buy_call = [call for name, call in fake_api.calls if name == "buy_stars"][-1]
             self.assertEqual(buy_call["sale_price_uzs"], expected)
+            from services.flow_checkout import reconcile
+            from unittest.mock import AsyncMock
+            external = (await response.json())["result"]["order_id"]
+            fake_api.get_order = AsyncMock(return_value={"ok":True,"result":{"order_id":external,"status":"completed"}})
+            await reconcile(self.db, fake_api)
+        self.assertEqual((await self.user_repo.get_by_id(1001))["total_spent"], 22500)
 
     async def test_nft_marketplace_returns_upstream_failure_status(self) -> None:
         self.app[APP_APILARIM_SERVICE] = FakeApilarimService(
@@ -580,7 +586,7 @@ class WebAppApiTests(unittest.IsolatedAsyncioTestCase):
 
             async def buy_premium(self, **kwargs) -> dict:
                 self.calls.append(("buy_premium", kwargs))
-                return {"ok": True, "result": {"status": "pending"}}
+                return {"ok": True, "result": {"status": "pending", "order_id": kwargs["idempotency_key"]}}
 
         service = PricedService({})
         self.app[APP_APILARIM_SERVICE] = service
@@ -601,6 +607,15 @@ class WebAppApiTests(unittest.IsolatedAsyncioTestCase):
         missing = await self.client.post(url, headers=headers, json={**body, "duration": 6})
         self.assertEqual(missing.status, 503)
         self.assertEqual(sum(key == "buy_premium" for key, _ in service.calls), 1)
+        # Changing the price must not bypass the duplicate guard for an unresolved order.
+        blocked = await self.client.post(url, headers=headers, json=payload)
+        self.assertEqual(blocked.status,409)
+        self.assertEqual((await blocked.json())["error"]["code"], "STILL_PENDING")
+        from services.flow_checkout import reconcile
+        from unittest.mock import AsyncMock
+        external = (await first.json())["result"]["order_id"]
+        service.get_order = AsyncMock(return_value={"ok":True,"result":{"order_id":external,"status":"completed"}})
+        await reconcile(self.db, service)
         legacy = await self.client.post(url, headers=headers, json={**payload, "sale_price_uzs": 132000})
         self.assertEqual(legacy.status, 200)
         self.assertEqual(service.calls[-1][1]["sale_price_uzs"], 132000)
@@ -991,6 +1006,18 @@ class WebAppApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await pay("nft4")).status,409)
         self.assertEqual(api.buy_nft.await_count,1)
         self.assertEqual((await self.user_repo.get_by_id(1001))["balance"],23000)
+        from services.flow_checkout import reconcile
+        key = api.buy_nft.await_args.kwargs["idempotency_key"]
+        await self.db.get_connection().execute("UPDATE flow_payments SET created_at=0 WHERE uid=?", (key,))
+        api.get_orders = AsyncMock(return_value={"ok":True,"result":{"items":[
+            {"idempotency_key":"other","order_id":"wrong"},{"idempotency_key":key,"order_id":"found"}
+        ]}})
+        api.get_order = AsyncMock(return_value={"ok":True,"result":{"order_id":"found","status":"rejected"}})
+        for _ in range(3):
+            await reconcile(self.db,api)
+        api.get_order.assert_awaited_once_with("found")
+        user = await self.user_repo.get_by_id(1001)
+        self.assertEqual((user["balance"],user["total_spent"]), (36500,13500))
 
     async def test_rent_auto_display_ownership_expiry_and_reconciliation(self):
         from services import rental_display
@@ -1053,6 +1080,21 @@ class WebAppApiTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(res.status,200)
             self.assertEqual((await res.json())["order"]["amount_uzs"],amount)
         self.assertEqual((await self.user_repo.get_by_id(1001))["balance"],3750)
+
+    async def test_ambiguous_display_is_checked_before_another_write(self):
+        from services import rental_display
+        from unittest.mock import AsyncMock
+        api = FakeApilarimService({})
+        await self.user_repo.get_or_create(1001,"uz_user","Ali")
+        api.tg_status_response = {"ok":True,"result":{"connected":True}}
+        row = {"order_id":"one","nft_address":"asset","customer_id":"tg_1001",
+               "status":"active","end_date":"2099-01-01T00:00:00Z"}
+        api.tg_display = AsyncMock(side_effect=TimeoutError)
+        for _ in range(2):
+            self.assertEqual(await rental_display.display(self.db,api,1001,row),"waiting")
+        row["displayed"] = True
+        self.assertEqual(await rental_display.display(self.db,api,1001,row),"displayed")
+        self.assertEqual(api.tg_display.await_count,1)
 
     async def test_provider_display_error_is_not_an_admin_queue(self):
         api = FakeApilarimService({})

@@ -361,7 +361,17 @@
     syncViewport();
   }
 
+  // Keep a purchase reference across lost replies and reopening the review sheet.
+  const unresolved = new Map();
   async function apiFetch(url, options = {}) {
+    let attempt;
+    if (options.method === "POST" && /\/(buy|extend)$/.test(url)) {
+      const {idempotency_key, ...order} = JSON.parse(options.body);
+      attempt = JSON.stringify([state.user?.user_id, url, order]);
+      const key = unresolved.get(attempt) || idempotency_key || makeIdempotencyKey("buy");
+      unresolved.set(attempt, key);
+      options = {...options, body: JSON.stringify({...order, idempotency_key:key})};
+    }
     const headers = { ...(options.headers || {}) };
     if (tg?.initData) {
       headers["X-Telegram-Init-Data"] = tg.initData;
@@ -394,6 +404,9 @@
         code: "INVALID_RESPONSE",
         message: `Server javobini o‘qib bo‘lmadi (HTTP ${resp.status}).`,
       };
+    }
+    if (attempt && resp.status < 500 && typeof data?.ok === "boolean" && data.code !== "INVALID_RESPONSE") {
+      unresolved.delete(attempt);
     }
     if (!resp.ok || !data?.ok) {
       const msg =
@@ -1810,7 +1823,7 @@
     const min = extend ? 1 : flow.amount(item.min_days);
     const max = Math.min(365, flow.amount(extend ? item.extend_max_days : item.max_days) || (extend ? 30 : 0));
     const canQuote = Boolean(address && min && min <= max && (extend || flow.availability(item) !== "unavailable"));
-    const preferred = extend ? 3 : state.rentFilters.days;
+    const preferred = item.resumeDays || (extend ? 3 : state.rentFilters.days);
     let days = preferred >= min && preferred <= max ? preferred : min;
     const extra = [item.model, item.backdrop, item.symbol].filter(Boolean).join(" · ");
     const title = extend ? "Ijarani uzaytirish" : "NFT ijarasi";
@@ -1949,7 +1962,7 @@
       } catch (err) {
         if (err.status >= 400 && err.status < 500) rentAttempts.delete(attempt);
         if (err.code === "TG_CONNECT_REQUIRED" && current()) {
-          showConnect(() => openRentSheet({ ...item, days }, extend));
+          showConnect(() => openRentSheet({ ...item, resumeDays: days }, extend));
           return;
         }
         showToast(err.message, true);
@@ -2047,13 +2060,9 @@
     }
   }
 
-  function formatShortAddr(addr) {
-    const s = String(addr || "").trim();
-    if (s.length <= 16) return s;
-    return `${s.slice(0, 8)}...${s.slice(-6)}`;
-  }
-
+  let rentalRefresh;
   async function loadMyRentals() {
+    clearTimeout(rentalRefresh);
     const sequence = ++state.rentalsSeq;
     if (!state.myRentals.length) $("#rent-my-list").innerHTML = '<div class="flow-state" role="status">Ijaralar yuklanmoqda…</div>';
     const [rentResult, tgRes] = await Promise.all([
@@ -2084,6 +2093,12 @@
     $("#rent-my-count").textContent = String(state.myRentals.length);
     $("#cabinet-active-rentals").textContent = String(state.myRentals.length);
     renderMyRentals();
+    if (state.myRentals.length && state.rentSubtab === "my" && state.view === "rent") {
+      const checking = state.myRentals.some(item=>["pending","waiting","connect"].includes(item.display_state));
+      rentalRefresh = setTimeout(() => {
+        if (state.rentSubtab === "my" && state.view === "rent" && !document.hidden) loadMyRentals();
+      }, checking ? 15000 : 60000);
+    }
     return state.myRentals;
   }
 
@@ -2116,7 +2131,7 @@
         const displayed = r.displayed === true || r.display_state === "displayed";
         const displayBadge = displayed
           ? `<span class="status-pill is-online">${ico("ico-check-circle", 12)} Profilda</span>`
-          : r.display_state === "pending" ? '<span class="status-pill">Ulanmoqda</span>' : "";
+          : ["pending", "waiting"].includes(r.display_state) ? '<span class="status-pill">Ulanmoqda</span>' : "";
         return `
           <div class="glass-card rental-row-card" style="--i:${idx}">
             <div class="rental-row-main">
@@ -2130,7 +2145,7 @@
               </div>
             </div>
             <div class="rental-row-actions">
-              ${displayed ? "" : `<button type="button" class="btn-glass btn-sm" data-display-nft="${esc(r.nft_address)}">
+              ${displayed || r.display_state === "waiting" ? "" : `<button type="button" class="btn-glass btn-sm" data-display-nft="${esc(r.nft_address)}">
                 ${ico("ico-link", 14)}<span>Profilga ulash</span>
               </button>`}
               <button type="button" class="btn-obsidian btn-sm" data-extend-nft="${esc(r.nft_address)}" data-extend-max="${Number(r.extend_max_days || 30)}">${ico("ico-plus", 14)}<span>Uzaytirish</span></button>
@@ -2724,7 +2739,7 @@
               <span class="product-meta-line">${esc(n.status || "Muvaffaqiyatli")}</span>
               <h3 class="product-title">${esc(n.nft_name || n.nft_address)}</h3>
               <div class="product-price-row">
-                <strong class="product-price tabular">${formatUzs(n.cost_uzs)}</strong>
+                <strong class="product-price tabular">${n.customer_sale_price_uzs ? formatUzs(n.customer_sale_price_uzs) : "—"}</strong>
               </div>
             </div>
           </article>
@@ -3077,6 +3092,7 @@
         smm: "SMM xizmati",
         topup: "Hisob to‘ldirish",
         nft_rent: "NFT Gift Ijara",
+        rent_extend: "Ijara uzaytirish",
         apilarim_rent: "NFT Gift Ijara",
         nft_buy: "NFT Gift Sotuv",
         nft: "NFT Gift Sotuv",
@@ -3091,6 +3107,7 @@
         smm: "ico-bolt",
         topup: "ico-wallet",
         nft_rent: "ico-clock",
+        rent_extend: "ico-clock",
         apilarim_rent: "ico-clock",
         nft_buy: "ico-nft",
         nft: "ico-nft",
@@ -3257,6 +3274,11 @@
   // ----- Event Listeners -----
   function bindEvents() {
     bindHomePromoDrag();
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) return;
+      if (state.view === "rent" && state.rentSubtab === "my") loadMyRentals();
+      if (state.user?.user_id) refreshBalance();
+    });
 
     $$("[data-nav]").forEach((el) => {
       el.addEventListener("click", (e) => {

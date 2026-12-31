@@ -4000,7 +4000,7 @@ html[data-scheme="dark"] {
   --lens-selection: color-mix(in srgb, var(--accent-color) 65%, transparent);
 }
 html[data-scheme="light"] {
-  --lens-fill: rgb(250 249 246 / 82%);
+  --lens-fill: rgb(250 249 246 / 70%);
   --lens-ink: #36332f;
   --lens-button: rgb(234 230 222 / 65%);
   --lens-selection: color-mix(in srgb, var(--accent-color) 65%, transparent);

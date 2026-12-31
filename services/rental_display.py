@@ -103,19 +103,31 @@ async def display(db, api, user_id, rental):
     elif time.time() >= end:
         status = "expired"
     else:
-        response = await api.tg_display(nft_address=key[1], customer_id=f"tg_{user_id}")
-        result = response.get("result") or {}
-        status = "failed"
-        if response.get("ok") and isinstance(result, dict):
-            if result.get("displayed") is True or result.get("status") == "displayed":
-                status = "displayed"
-            elif result.get("queued") is True or result.get("status") in {"pending", "processing"}:
-                status = "waiting"
+        # Commit the uncertain state before submitting a write. A timeout or restart
+        # must only trigger a read of this rental, never a second display request.
+        claim = await conn.execute("""UPDATE rental_display SET state='waiting' WHERE user_id=?
+            AND nft_address=? AND order_id=? AND state='pending' AND retry_at=? AND expires>?""",
+            (*key, now+90, int(time.time())))
+        if not claim.rowcount:
+            return "waiting"
+        status = "waiting"
+        try:
+            response = await api.tg_display(nft_address=key[1], customer_id=f"tg_{user_id}")
+            result = response.get("result") or {}
+            if response.get("ok") and isinstance(result, dict):
+                if result.get("displayed") is True or result.get("status") == "displayed":
+                    status = "displayed"
+                elif result.get("status") in {"rejected", "failed"}:
+                    status = "failed"
+            elif response.get("httpStatus") in {400,401,402,403,404,422,429}:
+                status = "failed"
+        except Exception:
+            log.warning("Display response unknown, checking rental status")
         if time.time() >= end:
             status = "expired"
     await conn.execute("""UPDATE rental_display SET state=?, retry_at=? WHERE user_id=? AND nft_address=?
-                         AND order_id=? AND state='pending'""",
-                       (status, now + (300 if status == "failed" else 0), *key))
+                         AND order_id=? AND state IN ('pending','waiting') AND retry_at=?""",
+                       (status, now + {"failed":300, "waiting":30}.get(status, 0), *key, now+90))
     return status
 
 

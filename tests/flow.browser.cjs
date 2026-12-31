@@ -531,3 +531,51 @@ test("Telegram display uses only the active NFT address and no TC link",async t=
   await pause(50);
   assert.deepEqual(requests.find(r=>r.path.endsWith("/tg/display")).body,{nft_address:listing.nft_address});
 });
+
+test("Telegram consent accepts only Telegram links and rechecks the account", async t=>{
+  let link="https://t.me.example.org/start", connected=false;
+  const opened=[];
+  const {w,$,click}=fixture(t,r=>{
+    if (r.path.endsWith("/tg/status")) return {result:{connected}};
+    if (r.path.endsWith("/tg/connect")) return {result:{link}};
+  });
+  w.Telegram.WebApp.openTelegramLink=url=>opened.push(url);
+  await pause(90);
+  click("#btn-tg-connect");
+  click("#tg-start");
+  await pause();
+  assert.equal(opened.length,0);
+  link="https://t.me/confirmation_bot?start=consent";
+  click("#tg-start");
+  await pause();
+  assert.deepEqual(opened,[link]);
+  click("#tg-check");
+  await pause();
+  assert.equal($("#action-sheet").open,true);
+  connected=true;
+  click("#tg-check");
+  await pause();
+  assert.equal($("#action-sheet").open,false);
+  assert.match($("#tg-account-link").textContent,/hisobi ulangan/);
+});
+
+test("Stars retries after a lost response reuse the payment reference", async t=>{
+  let submissions=0;
+  const {click,$,requests}=fixture(t,r=>{
+    if(r.path.endsWith("/stars/buy")) {
+      if (++submissions===1) throw Error("lost response");
+      return {result:{status:"completed"}};
+    }
+  },"stars");
+  await pause(90);
+  $("#stars-username").value="test_user";
+  for(let i=0;i<3;i++) {
+    click("#btn-buy-stars");
+    click("#confirm-purchase");
+    await pause(90);
+  }
+  const keys=requests.filter(r=>r.body).map(r=>r.body.idempotency_key);
+  assert.ok(keys[0]);
+  assert.equal(keys[0],keys[1]);
+  assert.notEqual(keys[1],keys[2]);
+});
