@@ -115,7 +115,7 @@
   const state = {
     view: "stars",
     user: null,
-    apiBalance: null,
+    walletBalance: null,
     pricing: { stars: null, premium: [], nft_rent: null, nft_buy: null },
     scrollPositions: new Map(),
     bootstrapLoading: false,
@@ -150,7 +150,7 @@
     rentReqSeq: 0,
     myRentals: [],
     rentalsError: "",
-    tgStatus: { account_link_set: false, account_link: "" },
+    tgStatus: { connected: false },
 
     nftSubtab: "market",
     nftCollections: [],
@@ -835,7 +835,8 @@
       state.user = data.user || null;
       initFavorites();
       initInbox();
-      state.apiBalance = data.api_balance || null;
+      state.walletBalance = data.user?.local_balance != null
+        ? {balance_uzs: data.user.local_balance} : null;
       const prices = data.pricing || {};
       state.pricing = {
         stars: flow.amount(prices.stars?.unit_uzs) ? prices.stars : null,
@@ -882,7 +883,7 @@
   async function refreshBalance() {
     try {
       const data = await apiFetch("/api/v2/balance");
-      state.apiBalance = data.result || null;
+      state.walletBalance = data.result || null;
       renderTopBalance();
       renderCabinetProfile();
     } catch {
@@ -893,8 +894,8 @@
   function renderTopBalance() {
     const el = $("#top-balance-value");
     if (!el) return;
-    if (state.apiBalance && typeof state.apiBalance.balance_uzs !== "undefined") {
-      el.textContent = formatUzs(state.apiBalance.balance_uzs);
+    if (state.walletBalance && typeof state.walletBalance.balance_uzs !== "undefined") {
+      el.textContent = formatUzs(state.walletBalance.balance_uzs);
     } else {
       el.textContent = "— so‘m";
     }
@@ -1037,7 +1038,7 @@
         if (button.isConnected) closeSheet();
         paymentMessage(resp, product + " @" + payload.username + " ga yuborildi.");
         if (typeof resp.result?.balance_uzs !== "undefined") {
-          state.apiBalance = { ...(state.apiBalance || {}), balance_uzs: resp.result.balance_uzs };
+          state.walletBalance = { ...(state.walletBalance || {}), balance_uzs: resp.result.balance_uzs };
           renderTopBalance();
         } else refreshBalance();
       } catch (err) {
@@ -1287,7 +1288,7 @@
         if (btn.isConnected) closeSheet();
         paymentMessage(resp, `"${gift.title}" @${username} ga yuborildi!`);
         if (typeof resp.result?.balance_uzs !== "undefined") {
-          state.apiBalance = { ...(state.apiBalance || {}), balance_uzs: resp.result.balance_uzs };
+          state.walletBalance = { ...(state.walletBalance || {}), balance_uzs: resp.result.balance_uzs };
           renderTopBalance();
         } else {
           refreshBalance();
@@ -1735,7 +1736,7 @@
     const value = flow.availability(item);
     if (value === "available") return "Mavjud";
     if (value === "unavailable") return "Band yoki yopiq";
-    return state.savedOnly ? "Qayta tekshiriladi" : "Ijara e’loni";
+    return state.savedOnly ? "Qayta tekshiriladi" : "";
   }
 
   function rentCard(item) {
@@ -1751,7 +1752,7 @@
         ${favoriteButton(item)}
       </div>
       <div class="product-body">
-        <span class="flow-availability" data-state="${flow.availability(item)}">${rentStatus(item)}</span>
+        ${rentStatus(item) ? `<span class="flow-availability" data-state="${flow.availability(item)}">${rentStatus(item)}</span>` : ""}
         <h3 class="product-title">${esc(name)}</h3>
         ${model ? `<span class="product-meta-line">${esc(model)}</span>` : ""}
         <div class="product-price-row">
@@ -1825,7 +1826,7 @@
           ${extra ? `<span>${esc(extra)}</span>` : ""}
           ${item.owner_verified === true && item.owner_name ? `<span>Egasi · ${esc(item.owner_name)}</span>` : ""}
           ${address ? `<details><summary>NFT manzili</summary><code>${esc(address)}</code></details>` : ""}
-          ${extend ? "" : `<span class="flow-availability">${rentStatus(item)}</span>`}
+          ${extend || !rentStatus(item) ? "" : `<span class="flow-availability">${rentStatus(item)}</span>`}
         </div>
       </div>
       ${canQuote ? `
@@ -1842,6 +1843,7 @@
           <input id="rent-days-slider" class="ios-slider" type="range" min="${min}" max="${max}" value="${days}" ${min === max ? "disabled" : ""}>
         </div>
         <div id="rent-quote-breakdown" aria-live="polite"></div>
+        <p class="field-meta">NFT tasdiqlangan Telegram profilingizga ijara muddati davomida ulanishi so‘raladi.</p>
         <div class="flow-terms" id="rent-review" hidden></div>
         <div class="flow-row">
           <button class="btn-glass" type="button" id="rent-edit" hidden>O‘zgartirish</button>
@@ -1937,26 +1939,19 @@
           : extend ? `${name} ijarasi ${days} kunga uzaytirildi.` : `${name} ${days} kunga ijaraga olindi.`);
         triggerHaptic("medium");
         if (typeof resp.result?.balance_uzs !== "undefined") {
-          state.apiBalance = { ...(state.apiBalance || {}), balance_uzs: resp.result.balance_uzs };
+          state.walletBalance = { ...(state.walletBalance || {}), balance_uzs: resp.result.balance_uzs };
           renderTopBalance();
         } else refreshBalance();
-        const refreshed = loadMyRentals();
-        const orderId = resp.result?.order_id || resp.result?.order?.order_id;
-        if (pending && !extend && orderId) {
-          // Some providers acknowledge only an order ID. Require an actual active rental.
-          const rentals = await refreshed;
-          const matched = rentals?.some(r => r.nft_address === address && String(r.order_id) === String(orderId));
-          if (matched) {
-            rentAttempts.delete(attempt);
-            if (present && next.isConnected && !$("#action-sheet").open && state.view === "rent")
-              openFragmentLinkSheet({nft_address:address, nft_name:name, preview_url:item.preview_url}, true);
-          }
-        }
-        if (present && !extend && !pending) openFragmentLinkSheet({
-          nft_address: address, nft_name: name, preview_url: item.preview_url,
-        }, true);
+        const rentals = await loadMyRentals();
+        if (pending && resp.result?.order_id && rentals?.some(r => r.nft_address === address &&
+            String(r.order_id) === String(resp.result.order_id))) rentAttempts.delete(attempt);
+        if (present && !extend && resp.result?.displayed === true) showToast("NFT Telegram profilingizga ulandi.");
       } catch (err) {
         if (err.status >= 400 && err.status < 500) rentAttempts.delete(attempt);
+        if (err.code === "TG_CONNECT_REQUIRED" && current()) {
+          showConnect(() => openRentSheet({ ...item, days }, extend));
+          return;
+        }
         showToast(err.message, true);
         if (current()) {
           busy = edit.disabled = false;
@@ -1974,25 +1969,59 @@
     };
   }
 
-  const FRAGMENT_GIFTS_URL = "https://fragment.com/my/gifts";
-
-  function openExternalUrl(url) {
-    const target = String(url || "").trim();
-    if (!target) return;
-    if (/^tc:\/\//i.test(target)) {
-      window.location.href = target;
-      return;
-    }
-    if (/^https:\/\/t\.me\//i.test(target) && tg?.openTelegramLink) {
-      tg.openTelegramLink(target);
-      return;
-    }
-    if (/^https?:\/\//i.test(target) && tg?.openLink) {
-      tg.openLink(target);
-      return;
-    }
-    window.open(target, "_blank", "noopener,noreferrer");
+  function showConnect(afterConnect) {
+    openSheet("Telegram hisobini ulash", `
+      <p class="flow-terms">Profilingizda NFT ko‘rsatish uchun Telegram orqali ulanishni tasdiqlang. Keyin shu oynaga qayting. Hech kimga kod yoki havola yubormang.</p>
+      <button type="button" id="tg-start" class="btn-obsidian btn-full">Telegram orqali tasdiqlash</button>
+      <button type="button" id="tg-check" class="btn-glass btn-full">Tasdiqladim, tekshirish</button>
+      <p id="tg-progress" role="status"></p>`);
+    const start = $("#tg-start"), check = $("#tg-check"), progress = $("#tg-progress");
+    const verify = async () => {
+      if (check.disabled || !check.isConnected) return;
+      check.disabled = true;
+      try {
+        const data = await apiFetch("/api/v2/rent/tg/status");
+        if (!check.isConnected || !$("#action-sheet").open) return;
+        if (!data.result?.connected) {
+          progress.textContent = "Tasdiq hali kelmadi. Telegram orqali ulanishni yakunlang.";
+          return;
+        }
+        state.tgStatus = data.result;
+        closeSheet();
+        showToast("Telegram hisobingiz ulandi.");
+        loadMyRentals();
+        afterConnect?.();
+      } catch (err) { progress.textContent = err.message; }
+      finally { check.disabled = false; }
+    };
+    check.onclick = verify;
+    start.onclick = async () => {
+      start.disabled = true;
+      try {
+        const { result } = await apiFetch("/api/v2/rent/tg/connect", {method:"POST", body:"{}"});
+        if (!start.isConnected || !$("#action-sheet").open) return;
+        if (result?.connected) return await verify();
+        const raw = [result?.link, result?.telegram_url, result?.url, result?.tg_deep_link]
+          .find(url => typeof url === "string" && /^https:\/\/t\.me\//i.test(url));
+        let url;
+        if (raw) url = new URL(raw);
+        else if (/^tg:\/\/resolve\?/i.test(result?.tg_deep_link || "")) {
+          const params = new URL(result.tg_deep_link).searchParams;
+          const bot = params.get("domain");
+          if (/^[a-zA-Z0-9_]{4,32}$/.test(bot || "")) {
+            url = new URL("https://t.me/" + bot);
+            for (const key of ["start", "startapp"]) if (params.has(key)) url.searchParams.set(key,params.get(key));
+          }
+        }
+        if (url?.origin !== "https://t.me") throw new Error("Provayder Telegram ulanish manzilini bermadi.");
+        progress.textContent = "Telegram’da tasdiqlab, tekshirish tugmasini bosing.";
+        if (tg?.openTelegramLink) tg.openTelegramLink(url.href);
+        else window.open(url.href, "_blank", "noopener,noreferrer");
+      } catch (err) { progress.textContent = err.message; }
+      finally { start.disabled = false; }
+    };
   }
+
 
   async function copyText(text, successMsg = "Nusxalandi") {
     const val = String(text || "").trim();
@@ -2024,137 +2053,6 @@
     return `${s.slice(0, 8)}...${s.slice(-6)}`;
   }
 
-  function openFragmentLinkSheet(rental = null, justRented = false, afterSave = null) {
-    const current = String(state.tgStatus?.account_link || "");
-    const title = justRented
-      ? "Ijara faol · Fragment’ga ulash"
-      : rental
-        ? "NFT’ni Fragment orqali ulash"
-        : "tc:// havolani sozlash";
-
-    const rentalHeaderHtml = rental
-      ? `
-        <div class="sheet-hero-preview">
-          <div class="sheet-emoji-box">${rental.preview_url ? `<img src="${esc(rental.preview_url)}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:12px;">` : ico("ico-nft", 26)}</div>
-          <div class="recipient-info">
-            <strong>${esc(rental.nft_name || "NFT Gift")}</strong>
-            <span>${justRented ? "Endi uni Fragment orqali Telegram profilingizga ulang" : "Fragment profilingizga biriktirish"}</span>
-          </div>
-        </div>
-        ${rental.nft_address ? `
-          <div class="sheet-addr-row">
-            <code>${esc(rental.nft_address)}</code>
-            <button type="button" class="btn-glass btn-sm" id="sheet-copy-nft-addr">
-              ${ico("ico-copy", 13)}
-              <span>Nusxa</span>
-            </button>
-          </div>
-        ` : ""}
-      `
-      : "";
-
-    openSheet(title, `
-      ${rentalHeaderHtml}
-      <div class="sheet-fragment-box">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-          <strong style="font-size:13px;">Fragment orqali qanday ulanadi?</strong>
-          <button type="button" class="btn-glass btn-sm" id="sheet-open-fragment">
-            ${ico("ico-external", 13)}
-            <span>Fragment.com/my/gifts</span>
-          </button>
-        </div>
-        <ol>
-          <li><strong>Fragment’ni oching:</strong> Yuqoridagi tugma orqali <code>fragment.com/my/gifts</code> sahifasiga kiring va Telegram akkauntingizni ulang.</li>
-          <li><strong><code>tc://</code> havolani oling:</strong> Ulash (TonConnect) oynasidan shaxsiy <code>tc://account?id=...</code> havolasini nusxalang.</li>
-          <li><strong>Profilga ulang:</strong> Havolani pastga joylashtiring va <strong>${rental ? "tc:// orqali ulash" : "Saqlash"}</strong> tugmasini bosing.</li>
-        </ol>
-      </div>
-
-      <div class="field-block">
-        <div class="field-top">
-          <label for="sheet-tc-link" class="field-label">Fragment / TonConnect havolasi</label>
-          <span class="field-meta mono">tc://...</span>
-        </div>
-        <input id="sheet-tc-link" class="glass-input mono" type="text" value="${esc(current)}" placeholder="tc://account?id=..." autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="done">
-      </div>
-
-      <div class="sheet-btn-row">
-        <button type="button" class="btn-glass btn-sm" id="sheet-launch-tc">
-          ${ico("ico-external", 14)}
-          <span>tc:// ni ochish</span>
-        </button>
-        <button type="button" class="btn-obsidian btn-sm" id="sheet-tc-submit">
-          ${ico("ico-link", 14)}
-          <span>${rental ? "tc:// orqali ulash" : "Havolani saqlash"}</span>
-        </button>
-      </div>
-    `);
-
-    $("#sheet-copy-nft-addr")?.addEventListener("click", () => {
-      if (rental?.nft_address) {
-        copyText(rental.nft_address, "NFT manzili nusxalandi.");
-      }
-    });
-
-    $("#sheet-open-fragment")?.addEventListener("click", () => {
-      openExternalUrl(FRAGMENT_GIFTS_URL);
-    });
-
-    $("#sheet-launch-tc")?.addEventListener("click", () => {
-      const link = String($("#sheet-tc-link")?.value || "").trim();
-      if (!link.startsWith("tc://")) {
-        showToast("Avval tc:// bilan boshlanuvchi havolani kiriting.", true);
-        return;
-      }
-      openExternalUrl(link);
-    });
-
-    $("#sheet-tc-submit")?.addEventListener("click", async () => {
-      const btn = $("#sheet-tc-submit");
-      const link = String($("#sheet-tc-link").value || "").trim();
-      if (!link.startsWith("tc://")) {
-        showToast("Havola tc:// bilan boshlanishi kerak.", true);
-        return;
-      }
-      setBtnLoading(btn, true, rental ? "Fragment’ga ulanmoqda..." : "Saqlanmoqda...");
-      try {
-        if (rental?.nft_address) {
-          const resp = await apiFetch("/api/v2/rent/tg/display", {
-            method: "POST",
-            body: JSON.stringify({
-              nft_address: rental.nft_address,
-              account_link: link,
-            }),
-          });
-          state.tgStatus = {
-            ...(state.tgStatus || {}),
-            account_link_set: true,
-            account_link: link,
-          };
-          closeSheet();
-          showToast(
-            resp.result?.notice || "NFT Fragment orqali profilingizga ulash uchun yuborildi!"
-          );
-          triggerHaptic("medium");
-          await loadMyRentals();
-        } else {
-          const resp = await apiFetch("/api/v2/rent/tg/account-link", {
-            method: "POST",
-            body: JSON.stringify({ account_link: link }),
-          });
-          state.tgStatus = { ...(state.tgStatus || {}), ...(resp.result || {}) };
-          closeSheet();
-          renderMyRentals();
-          showToast("tc:// havola saqlandi.");
-          if (typeof afterSave === "function") afterSave();
-        }
-      } catch (err) {
-        showToast(err.message, true);
-        setBtnLoading(btn, false);
-      }
-    });
-  }
-
   async function loadMyRentals() {
     const sequence = ++state.rentalsSeq;
     if (!state.myRentals.length) $("#rent-my-list").innerHTML = '<div class="flow-state" role="status">Ijaralar yuklanmoqda…</div>';
@@ -2163,7 +2061,7 @@
       apiFetch("/api/v2/rent/tg/status").catch(() => ({ ok: false })),
     ]);
     if (sequence !== state.rentalsSeq) return;
-    state.tgStatus = tgRes.ok && tgRes.result ? tgRes.result : { account_link_set: false, account_link: "" };
+    state.tgStatus = tgRes.ok && tgRes.result ? tgRes.result : { connected: false };
     if ("error" in rentResult) {
       state.myRentals = [];
       state.rentalsError = rentResult.error.message;
@@ -2192,36 +2090,12 @@
   function renderMyRentals() {
     const listEl = $("#rent-my-list");
     const linkEl = $("#tg-account-link");
-    const editTopBtn = $("#btn-fragment-tc-edit");
-    const st = state.tgStatus || {};
-    const savedLink = String(st.account_link || "").trim();
-    const hasLink = Boolean(st.account_link_set || savedLink);
-
-    if (editTopBtn) {
-      editTopBtn.innerHTML = `${ico("ico-link", 14)}<span>${hasLink ? "tc:// yangilash" : "tc:// havola ulash"}</span>`;
-    }
-
     if (linkEl) {
-      linkEl.innerHTML = `
-        <div class="tc-link-cluster">
-          <span class="status-pill ${hasLink ? "is-online" : ""}">
-            ${ico(hasLink ? "ico-check-circle" : "ico-link", 13)}
-            <span>${hasLink ? `tc:// ulangan · ${esc(formatShortAddr(savedLink))}` : "tc:// havola kiritilmagan"}</span>
-          </span>
-        </div>
-        <div class="tc-action-group">
-          ${hasLink ? `
-            <button type="button" class="btn-glass btn-sm" id="btn-tc-copy">${ico("ico-copy", 13)}<span>Nusxa</span></button>
-            <button type="button" class="btn-glass btn-sm" id="btn-tc-launch">${ico("ico-external", 13)}<span>tc:// ochish</span></button>
-          ` : ""}
-          <button type="button" class="btn-glass btn-sm" id="btn-tg-account-link">
-            ${hasLink ? "O‘zgartirish" : "tc:// kiritish"}
-          </button>
-        </div>
-      `;
-      $("#btn-tc-copy")?.addEventListener("click", () => copyText(savedLink, "tc:// havolasi nusxalandi."));
-      $("#btn-tc-launch")?.addEventListener("click", () => openExternalUrl(savedLink));
-      $("#btn-tg-account-link")?.addEventListener("click", () => openFragmentLinkSheet(null, false));
+      const connected = state.tgStatus?.connected === true;
+      linkEl.innerHTML = connected
+        ? '<span class="status-pill is-online">Telegram hisobi ulangan</span>'
+        : '<button type="button" class="btn-obsidian btn-sm" id="btn-tg-connect">Telegram hisobini ulash</button>';
+      $("#btn-tg-connect")?.addEventListener("click", () => showConnect());
     }
 
     if (!listEl) return;
@@ -2239,10 +2113,10 @@
         const remHours = Math.max(0, Math.round(Number(r.remaining_hours || 0)));
         const remDays = Math.floor(remHours / 24);
         const remRestHours = remHours % 24;
-        const displayedCount = Number(r.displayed_count || 0);
-        const displayBadge = displayedCount > 0
-          ? `<span class="status-pill is-online">${ico("ico-check-circle", 12)} Fragment profilda (${displayedCount}x)</span>`
-          : "";
+        const displayed = r.displayed === true || r.display_state === "displayed";
+        const displayBadge = displayed
+          ? `<span class="status-pill is-online">${ico("ico-check-circle", 12)} Profilda</span>`
+          : r.display_state === "pending" ? '<span class="status-pill">Ulanmoqda</span>' : "";
         return `
           <div class="glass-card rental-row-card" style="--i:${idx}">
             <div class="rental-row-main">
@@ -2251,19 +2125,14 @@
                 <strong>${esc(r.nft_name)} ${displayBadge}</strong>
                 <span class="tabular">${[r.remaining_hours != null && `Qolgan vaqt · ${remDays} kun ${remRestHours} soat`,
                   r.end_date && "Tugashi · " + esc(r.end_date)].filter(Boolean).join(" · ")}</span>
-                <span class="field-meta tabular">${[flow.amount(r.cost_uzs) && "Xarajat · " + formatUzs(r.cost_uzs),
+                <span class="field-meta tabular">${[flow.amount(r.customer_sale_price_uzs) && "Xarajat · " + formatUzs(r.customer_sale_price_uzs),
                   flow.amount(r.extend_daily_uzs) && "+1 kun · " + formatUzs(r.extend_daily_uzs)].filter(Boolean).join(" · ")}</span>
               </div>
             </div>
             <div class="rental-row-actions">
-              <button type="button" class="btn-glass btn-sm" data-guide-nft="${esc(r.nft_address)}">
-                ${ico("ico-shield", 14)}
-                <span>Yo‘riqnoma</span>
-              </button>
-              <button type="button" class="btn-glass btn-sm" data-display-nft="${esc(r.nft_address)}">
-                ${ico("ico-link", 14)}
-                <span>Fragment orqali ulash</span>
-              </button>
+              ${displayed ? "" : `<button type="button" class="btn-glass btn-sm" data-display-nft="${esc(r.nft_address)}">
+                ${ico("ico-link", 14)}<span>Profilga ulash</span>
+              </button>`}
               <button type="button" class="btn-obsidian btn-sm" data-extend-nft="${esc(r.nft_address)}" data-extend-max="${Number(r.extend_max_days || 30)}">${ico("ico-plus", 14)}<span>Uzaytirish</span></button>
             </div>
           </div>
@@ -2271,42 +2140,19 @@
       })
       .join("");
 
-    listEl.querySelectorAll("[data-guide-nft]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const item = state.myRentals.find((x) => x.nft_address === btn.dataset.guideNft);
-        if (item) openFragmentLinkSheet(item, false);
-      });
-    });
-
-    listEl.querySelectorAll("[data-display-nft]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const item = state.myRentals.find((x) => x.nft_address === btn.dataset.displayNft);
-        const tcLink = String(state.tgStatus?.account_link || "").trim();
-        if (!tcLink) {
-          showToast("Avval Fragment’dan olingan tc:// havolasini kiriting.");
-          openFragmentLinkSheet(item || { nft_address: btn.dataset.displayNft }, false);
-          return;
-        }
-        setBtnLoading(btn, true, "Ulanmoqda...");
+    listEl.querySelectorAll("[data-display-nft]").forEach(btn => {
+      btn.onclick = async () => {
+        if (!state.tgStatus.connected) return showConnect(() => btn.click());
+        setBtnLoading(btn, true, "Ulanmoqda…");
         try {
-          const resp = await apiFetch("/api/v2/rent/tg/display", {
-            method: "POST",
-            body: JSON.stringify({
-              nft_address: btn.dataset.displayNft,
-              account_link: tcLink,
-            }),
+          const data = await apiFetch("/api/v2/rent/tg/display", {
+            method:"POST", body:JSON.stringify({nft_address:btn.dataset.displayNft})
           });
-          showToast(
-            resp.result?.notice || "NFT Fragment orqali profilingizga ulash uchun yuborildi!"
-          );
-          triggerHaptic("medium");
-          loadMyRentals();
-        } catch (err) {
-          showToast(err.message, true);
-        } finally {
-          setBtnLoading(btn, false);
-        }
-      });
+          showToast(data.result?.displayed === true ? "Profilga ulandi." : "Tasdiq kutilmoqda.");
+          await loadMyRentals();
+        } catch (err) { showToast(err.message, true); }
+        finally { setBtnLoading(btn,false); }
+      };
     });
 
     listEl.querySelectorAll("[data-extend-nft]").forEach((btn) => {
@@ -2907,9 +2753,9 @@
       }
     }
 
-    const bal = state.apiBalance;
+    const bal = state.walletBalance;
     $("#cabinet-api-balance").textContent = bal ? formatUzs(bal.balance_uzs) : "— so‘m";
-    $("#cabinet-stars-afford").textContent = bal ? formatNum(bal.stars_afforded) : "—";
+    $("#cabinet-stars-afford").textContent = bal && state.pricing.stars?.unit_uzs ? formatNum(Math.floor(bal.balance_uzs / state.pricing.stars.unit_uzs)) : "—";
   }
 
   function renderBotStatusCard() {
@@ -3163,7 +3009,7 @@
       ]);
       if (reqSeq !== state.ordersReqSeq) return;
       if (balData.ok && balData.result) {
-        state.apiBalance = balData.result;
+        state.walletBalance = balData.result;
         renderTopBalance();
         renderCabinetProfile();
       }
@@ -3411,9 +3257,6 @@
   // ----- Event Listeners -----
   function bindEvents() {
     bindHomePromoDrag();
-    $("#btn-fragment-tc-edit")?.addEventListener("click", () =>
-      openFragmentLinkSheet(null, false)
-    );
 
     $$("[data-nav]").forEach((el) => {
       el.addEventListener("click", (e) => {

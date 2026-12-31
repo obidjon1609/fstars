@@ -393,7 +393,7 @@ test("a double-click cannot skip review and an order ID alone cannot confirm del
   assert.doesNotMatch($("#toast-stack").textContent,/ijaraga olindi/);
 });
 
-test("an acknowledged rental opens Fragment only after a matching active order", async t=>{
+test("an acknowledged rental refreshes the active list without collecting a Fragment link", async t=>{
   let posted=false;
   const {$,click}=fixture(t,r=>{
     if (r.body) { posted=true;return {result:{order_id:"r-new"}}; }
@@ -405,8 +405,9 @@ test("an acknowledged rental opens Fragment only after a matching active order",
   click("#sheet-rent-buy");
   click("#sheet-rent-buy");
   await pause(80);
-  assert.ok($("#action-sheet").open);
-  assert.match($("#sheet-title").textContent,/Fragment/);
+  assert.equal($("#action-sheet").open,false);
+  assert.equal($("#sheet-tc-link"),null);
+  assert.equal($("#rent-my-count").textContent,"1");
 });
 
 test("only actual active rentals offer display and extension", async t=>{

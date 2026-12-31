@@ -1,9 +1,10 @@
 name: FStars Flow glass checks
 on:
   push:
-    branches: [feature/fstars-flow-ux-6ed3908]
+    branches: [feature/fstars-flow-ux-6ed3908, feature/flow-pricing-and-rental]
     paths:
       - 'webapp/static/**'
+      - '**/*.py'
       - 'webapp/live_frontend.py'
       - 'webapp/check_release.py'
       - 'Dockerfile.web'

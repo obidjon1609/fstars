@@ -41,8 +41,8 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=Manrope:wght@500;600;700;800&family=Onest:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="stylesheet" href="/static/styles.css?v=glass-20261231-2">
-  <link rel="stylesheet" href="/static/flow.css?v=glass-20261231-2">
+  <link rel="stylesheet" href="/static/styles.css?v=flow-wallet-1">
+  <link rel="stylesheet" href="/static/flow.css?v=flow-wallet-1">
 </head>
 <body>
   <!-- Crisp Vector Icon Sprite (Real Lucide-grade & Telegram Emblem SVGs) -->
@@ -330,7 +330,7 @@
             <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><use href="#ico-palette"/></svg>
           </button>
 
-          <button type="button" class="glass-balance-btn" id="btn-top-balance" aria-label="API balans va buyurtmalar">
+          <button type="button" class="glass-balance-btn" id="btn-top-balance" aria-label="Shaxsiy balans va buyurtmalar">
             <svg class="balance-ico" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><use href="#ico-wallet"/></svg>
             <span class="balance-label">Balans</span>
             <strong class="balance-value tabular" id="top-balance-value">— so‘m</strong>
@@ -615,7 +615,7 @@
 
             <p class="checkout-footnote">
               <svg class="svg-ico" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><use href="#ico-shield"/></svg>
-              <span>To‘lov API balansidan avtomatik yechiladi va darhol tushadi.</span>
+              <span>To‘lov shaxsiy FStars balansingizdan yechiladi.</span>
             </p>
           </aside>
         </div>
@@ -778,54 +778,11 @@
         </div>
 
         <div id="rent-my-pane" hidden>
-          <div class="glass-card fragment-hub-card" id="fragment-guide-panel">
-            <div class="fragment-hub-top">
-              <div class="tg-connect-copy">
-                <span class="kicker fragment-kicker">
-                  <svg class="svg-ico" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><use href="#ico-shield"/></svg>
-                  <span>Fragment &amp; tc:// Yo‘riqnoma</span>
-                </span>
-                <h2 class="card-heading">Ijaraga olingan NFT’ni Fragment orqali profilga ulash</h2>
-                <p class="card-sub">NFT’ni ijaraga olgandan so‘ng uni Fragment’da ko‘rinishi va Telegram profilingizga ulanishi uchun shaxsiy <code>tc://</code> havolangizni bog‘lang.</p>
-              </div>
-              <div class="fragment-hub-actions" id="fragment-hub-actions">
-                <a class="btn-glass btn-sm" href="https://fragment.com/my/gifts" target="_blank" rel="noopener noreferrer">
-                  <svg class="svg-ico" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><use href="#ico-external"/></svg>
-                  <span>Fragment.com</span>
-                </a>
-                <button type="button" class="btn-obsidian btn-sm" id="btn-fragment-tc-edit">
-                  <svg class="svg-ico" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><use href="#ico-link"/></svg>
-                  <span>tc:// havola ulash</span>
-                </button>
-              </div>
-            </div>
-
-            <div class="fragment-steps-grid" aria-label="Fragment ulash bosqichlari">
-              <div class="fragment-step-item">
-                <span class="fragment-step-num tabular">01</span>
-                <div class="fragment-step-copy">
-                  <strong>Fragment’ga kiring</strong>
-                  <span><code>fragment.com/my/gifts</code> sahifasida Telegram profilingiz va TON hamyonni oching.</span>
-                </div>
-              </div>
-              <div class="fragment-step-item">
-                <span class="fragment-step-num tabular">02</span>
-                <div class="fragment-step-copy">
-                  <strong><code>tc://</code> havolasini oling</strong>
-                  <span>TonConnect ulash oynasidan <code>tc://account?id=...</code> ko‘rinishidagi havolani nusxalang.</span>
-                </div>
-              </div>
-              <div class="fragment-step-item">
-                <span class="fragment-step-num tabular">03</span>
-                <div class="fragment-step-copy">
-                  <strong>NFT’ni profilga ulang</strong>
-                  <span>Havolani shu yerga saqlang va pastdagi NFT kartasida «Fragment orqali ulash»ni bosing.</span>
-                </div>
-              </div>
-            </div>
-
-            <div class="tg-account-link" id="tg-account-link"></div>
-          </div>
+          <section class="glass-card fragment-hub-card" aria-labelledby="display-heading">
+            <h2 class="card-heading" id="display-heading">Telegram profilida ko‘rsatish</h2>
+            <p class="card-sub">O‘z hisobingizni bir marta tasdiqlang. Faol ijara tasdiqlanganda NFT shu profilga ulanishi so‘raladi. Ijara muddati tugagach, qayta ulash yopiladi.</p>
+            <div class="tg-account-link" id="tg-account-link" aria-live="polite"></div>
+          </section>
 
           <div class="my-rentals-list" id="rent-my-list"></div>
         </div>
@@ -914,7 +871,7 @@
           <div class="section-intro-copy">
             <p class="kicker">
               <svg class="svg-ico" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><use href="#ico-user"/></svg>
-              <span>Hisob · API balans &amp; buyurtmalar</span>
+              <span>Hisob · Shaxsiy balans &amp; buyurtmalar</span>
             </p>
             <h1 id="heading-orders" class="section-title">Kabinet va Buyurtmalar</h1>
             <p class="section-desc">Barcha Stars, Premium, Gift va NFT xaridlaringiz tarixi bir joyda.</p>
@@ -938,7 +895,7 @@
               <div class="hairline-sep"></div>
               <div class="wallet-metrics">
                 <div class="wallet-metric">
-                  <span>API Balansi</span>
+                  <span>FStars balansi</span>
                   <strong class="tabular" id="cabinet-api-balance">— so‘m</strong>
                 </div>
                 <div class="wallet-metric">
@@ -1451,8 +1408,8 @@
 
   <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
 
-  <script src="/static/flow.js?v=glass-20261231-2"></script>
-  <script src="/static/liquid-glass.js?v=glass-20261231-2"></script>
-  <script src="/static/app.js?v=glass-20261231-2"></script>
+  <script src="/static/flow.js?v=flow-wallet-1"></script>
+  <script src="/static/liquid-glass.js?v=flow-wallet-1"></script>
+  <script src="/static/app.js?v=flow-wallet-1"></script>
 </body>
 </html>

@@ -97,6 +97,8 @@ async function run(){
       }
     }
     check(!!card,"missing card");
+    check(w.getComputedStyle($("#rent-gifts-grid")).gridTemplateColumns.split(" ").length===3,"three NFT columns");
+    check(!$("#rent-gifts-grid").textContent.includes("Ijara e’loni"),"generic listing badge");
     check(d.documentElement.scrollWidth<=width+1,"horizontal overflow");
     if(card) {
       card.scrollIntoView({block:"center",behavior:"instant"});

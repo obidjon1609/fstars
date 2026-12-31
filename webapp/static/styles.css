@@ -3994,16 +3994,16 @@ dialog.glass-sheet::backdrop {
   pointer-events: none;
 }
 html[data-scheme="dark"] {
-  --lens-fill: rgb(39 36 32 / 66%);
+  --lens-fill: rgb(24 23 22 / 70%);
   --lens-ink: #dbd7d2;
-  --lens-button: rgb(255 255 255 / 7.5%);
-  --lens-selection: color-mix(in srgb, var(--accent-color) 20%, transparent);
+  --lens-button: rgb(54 51 46 / 65%);
+  --lens-selection: color-mix(in srgb, var(--accent-color) 65%, transparent);
 }
 html[data-scheme="light"] {
-  --lens-fill: rgb(250 249 246 / 78%);
+  --lens-fill: rgb(250 249 246 / 82%);
   --lens-ink: #36332f;
-  --lens-button: rgb(25 21 16 / 6%);
-  --lens-selection: color-mix(in srgb, var(--accent-color) 17%, #fff9);
+  --lens-button: rgb(234 230 222 / 65%);
+  --lens-selection: color-mix(in srgb, var(--accent-color) 65%, transparent);
 }
 html .liquid-glass-nav {
   border: 0;
