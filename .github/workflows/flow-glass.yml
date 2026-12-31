@@ -4,6 +4,9 @@ on:
     branches: [feature/fstars-flow-ux-6ed3908]
     paths:
       - 'webapp/static/**'
+      - 'webapp/live_frontend.py'
+      - 'webapp/check_release.py'
+      - 'Dockerfile.web'
       - 'tests/**'
       - '.github/workflows/flow-glass.yml'
 permissions:
