@@ -64,12 +64,21 @@ try {
       .lg-art>span:first-child {background:repeating-linear-gradient(128deg,#fff 0 4px,#151515 4px 9px)!important}
       .lg-art svg {visibility:hidden}
     `});
-    await page.evaluate(()=>{
+    page.on("console",msg=>{ if (msg.type()==="warning") console.log(msg.text()); });
+    const capabilities=await page.evaluate(async()=>{
       document.body.classList.remove("is-loading");
       window.lens=window.FStarsGlass.mount();
       window.lens.configure("liquid",72);
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      return {
+        renderer:document.documentElement.dataset.lg,
+        maps:document.querySelectorAll(".lg-map").length,
+        reduced:matchMedia("(prefers-reduced-transparency: reduce)").matches,
+        svg:typeof SVGFEDisplacementMapElement, filter:CSS.supports("filter","url(#lg-probe)"),
+      };
     });
-    await page.waitForSelector("#lg-filter-0 feImage",{state:"attached",timeout:4000});
+    console.log("Renderer",JSON.stringify(capabilities));
+    await page.waitForSelector("#lg-filter-0 .lg-map",{state:"attached",timeout:4000});
     assert.equal(await page.locator("html").getAttribute("data-lg"),mode);
     const bars=[".top-bar",".mobile-dock"].map(selector=>page.locator(selector));
     const shots=[];
@@ -85,11 +94,11 @@ try {
     }
     await disable.evaluate(el=>el.remove());
     const changed=await page.evaluate(async()=>{
-      const old=document.querySelector("#lg-filter-0 feImage");
+      const old=document.querySelector("#lg-filter-0 .lg-map");
       window.lens.configure("liquid",30);
       await new Promise(requestAnimationFrame);
-      const same=old===document.querySelector("#lg-filter-0 feImage");
-      const scale=+document.querySelector("#lg-filter-0 feDisplacementMap").getAttribute("scale");
+      const same=old===document.querySelector("#lg-filter-0 .lg-map");
+      const scale=+document.querySelector("#lg-filter-0 .lg-lens").getAttribute("scale");
       window.lens.configure("solid",30);
       return {same,scale,remaining:document.querySelectorAll("#liquid-glass-defs filter,.lg-art").length};
     });
@@ -118,7 +127,7 @@ try {
       slider.dispatchEvent(new Event("input",{bubbles:true}));
       slider.dispatchEvent(new Event("change",{bubbles:true}));
       await wait();
-      const scale=+$("#lg-filter-0 feDisplacementMap").getAttribute("scale");
+      const scale=+$("#lg-filter-0 .lg-lens").getAttribute("scale");
       const saved=JSON.parse(localStorage.getItem("fstars_custom_v1"));
       press("#studio-glass-effect-tabs [data-glass-effect=solid]");
       await wait();

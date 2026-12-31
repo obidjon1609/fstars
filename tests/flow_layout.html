@@ -92,7 +92,7 @@ async function run(){
       if (mode==="refract" || mode==="art") {
         const id=style.getPropertyValue("--lg-filter").match(/lg-filter-\d+/)?.[0];
         const filter=id && d.getElementById(id);
-        check(filter?.querySelectorAll("feDisplacementMap").length===1,"missing lens "+panel.id);
+        check(filter?.querySelectorAll(".lg-lens").length===1,"missing lens "+panel.id);
         if (mode==="refract") check(style.backdropFilter.includes(id),"backdrop "+panel.id);
       }
     }

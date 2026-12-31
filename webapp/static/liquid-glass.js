@@ -175,8 +175,8 @@
     const supports = prop => window.CSS?.supports?.(prop, "url(#lg-probe)");
     // Some engines parse a URL backdrop filter but never composite it.
     const native = /Chrome\/|Chromium\//.test(navigator.userAgent) && supports("backdrop-filter");
-    const art = supports("filter") && window.IntersectionObserver;
-    let capable = defs && window.ResizeObserver && window.SVGFEDisplacementMapElement;
+    const art = (supports("filter") || supports("-webkit-filter")) && window.IntersectionObserver;
+    let capable = defs && window.ResizeObserver && "scale" in svg("feDisplacementMap", {});
     let mode, preference, strength, frame, renderer;
     const schedule = () => {
       if (!frame) frame = requestAnimationFrame(update);
@@ -206,9 +206,9 @@
           id, x: 0, y: 0, width: w, height: h, filterUnits: "userSpaceOnUse",
           primitiveUnits: "userSpaceOnUse", "color-interpolation-filters": "sRGB"
         });
-        const map = svg("feImage", {href: url, x: 0, y: 0, width: w, height: h,
+        const map = svg("feImage", {class: "lg-map", href: url, x: 0, y: 0, width: w, height: h,
           preserveAspectRatio: "none", result: "map"});
-        const lens = svg("feDisplacementMap", {in: "SourceGraphic", in2: "map",
+        const lens = svg("feDisplacementMap", {class: "lg-lens", in: "SourceGraphic", in2: "map",
           xChannelSelector: "R", yChannelSelector: "G", result: "bent"});
         const mask = svg("feColorMatrix", {in: "map", type: "matrix", result: "rim",
           values: "0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 1 0 0"});
@@ -238,7 +238,8 @@
           const layer = active.get(panel)?.layer;
           if (layer && rects[index].bottom > 0 && rects[index].top < innerHeight) paint(layer, rects[index]);
         });
-      } catch {
+      } catch (error) {
+        console.warn("Glass renderer disabled:", error.name);
         capable = false;
         configure(preference, strength);
       }
