@@ -58,3 +58,24 @@ test("every optical surface uses the same sharp, displacement map", () => {
   assert.ok(html.indexOf('src="/static/liquid-glass.js') < html.indexOf('src="/static/app.js'));
   for (const id of ["lg-shape-0","lg-shape-1","lg-shape-2"]) assert.equal(html.split('id="'+id+'"').length,2);
 });
+
+test("a nested control bends only its lip, preserving the panel and text core", () => {
+  const w=366, h=56, x=169, y=6;
+  const data=new Uint8ClampedArray(w*h*4);
+  fillMap(data,w,h,[28,28,28,28],18);
+  const before=data.slice();
+  fillMap(data,44,44,[22,22,22,22],10,{stride:w,offset:y*w+x,parentDepth:18});
+  const pixel=(col,row)=>(row*w+col)*4;
+  assert.equal(data[pixel(x,y+22)+2],255);
+  assert.ok(data[pixel(x,y+22)]>128);
+  assert.ok(data[pixel(x+43,y+22)]<128);
+  for(const [col,row] of [[x,y],[x-1,y+22],[x+44,y+22],[x+22,y+22],[x,1],[x+10,h-1]]) {
+    const i=pixel(col,row);
+    assert.deepEqual(data.slice(i,i+4),before.slice(i,i+4));
+  }
+  const overlay=new Uint8ClampedArray(88*48*4);
+  fillMap(overlay,88,48,[24,24,24,24],10,{parentDepth:18});
+  assert.equal(overlay[3],0);
+  assert.equal(overlay[(24*88+44)*4+3],0);
+  assert.equal(overlay[24*88*4+3],255);
+});

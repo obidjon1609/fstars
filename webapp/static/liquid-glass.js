@@ -21,11 +21,18 @@
     return travel * (.6 + .4 * Math.cos(angle));
   });
 
-  function fillMap(data, w, h, radii, depth) {
+  // Nested controls use the parent's optical scale, with a shallower 10px lip.
+  // Stamp fixed controls into the existing map. A moving selection gets its
+  // own transparent map so translating it never re-encodes the entire panel.
+  const innerDepth = 10;
+  function fillMap(data, w, h, radii, depth, inset) {
+    const stride = inset?.stride ?? w;
+    const start = inset?.offset ?? 0;
+    const gain = inset ? depth / inset.parentDepth : 1;
     const hw = w / 2, hh = h / 2;
-    for (let y = 0, i = 0; y < h; y++) {
+    for (let y = 0; y < h; y++) {
       const py = y + .5 - hh;
-      for (let x = 0; x < w; x++, i += 4) {
+      for (let x = 0, i = (start + y * stride) * 4; x < w; x++, i += 4) {
         const px = x + .5 - hw;
         const r = radii[py < 0 ? (px < 0 ? 0 : 1) : (px < 0 ? 3 : 2)];
         const dx = Math.abs(px) - hw + r;
@@ -45,8 +52,9 @@
         }
         const bend = distance >= 0 && distance < depth
           ? profile[Math.round(256 * distance / depth)] : 0;
-        data[i] = Math.round(127.5 * (1 - nx * bend));
-        data[i + 1] = Math.round(127.5 * (1 - ny * bend));
+        if (inset && !bend) continue;
+        data[i] = Math.round(127.5 * (1 - nx * bend * gain));
+        data[i + 1] = Math.round(127.5 * (1 - ny * bend * gain));
         // An 8-bit channel cannot encode exactly 0.5. Carry the rim mask in
         // blue so the core uses the original pixels even at maximum strength.
         data[i + 2] = Math.min(255, Math.round(bend * 4096));
@@ -66,7 +74,19 @@
       return Math.min(limit, value.includes("%") ? n * limit / 50 : n);
     });
     const depth = Math.min(limit, parseFloat(css.getPropertyValue("--lens-depth")) || 18);
-    return { w, h, radii, depth, key: [w, h, ...radii, depth].join("/") };
+    const controls = [];
+    if (panel.classList.contains("top-bar")) {
+      const bar = panel.getBoundingClientRect();
+      for (const btn of panel.querySelectorAll(".top-utilities > button:not([hidden])")) {
+        const b = btn.getBoundingClientRect();
+        const x = Math.round(b.left - bar.left), y = Math.round(b.top - bar.top);
+        const cw = btn.offsetWidth, ch = btn.offsetHeight;
+        if (cw && ch && x >= 0 && y >= 0 && x + cw <= w && y + ch <= h) {
+          controls.push([x, y, cw, ch]);
+        }
+      }
+    }
+    return { w, h, radii, depth, controls, key: [w, h, ...radii, depth, ...controls].join("/") };
   }
 
   function createMap(shape) {
@@ -77,9 +97,49 @@
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("No canvas");
     const map = ctx.createImageData(w, h);
-    fillMap(map.data, w, h, radii, depth);
+    fillMap(map.data, w, h, radii, depth, shape.inset);
+    for (const [x, y, cw, ch] of shape.controls || []) {
+      const r = Math.min(cw, ch) / 2;
+      fillMap(map.data, cw, ch, [r,r,r,r], Math.min(r, innerDepth),
+        {parentDepth: depth, stride: w, offset: y * w + x});
+    }
     ctx.putImageData(map, 0, 0);
     return canvas.toDataURL("image/png");
+  }
+
+  // Combine the moving capsule with the outer lens before sampling the
+  // scene. The labels and icons above it never enter the filter graph.
+  function trackSelection(panel, item) {
+    const pill = item.pill;
+    if (!pill) return;
+    const box = pill.getBoundingClientRect();
+    const w = Math.round(parseFloat(pill.style.width) || pill.offsetWidth);
+    const h = pill.offsetHeight;
+    if (!box.width || !w || !h || !pill.classList.contains("is-ready")) {
+      if (item.overlay) item.overlay.setAttribute("width", "0");
+      return;
+    }
+    const bar = panel.getBoundingClientRect();
+    const size = w + "/" + h;
+    if (item.size !== size) {
+      const r = Math.min(w, h) / 2;
+      const url = createMap({ w, h, radii: [r,r,r,r], depth: Math.min(innerDepth,r),
+        inset: {parentDepth: item.depth} });
+      if (!item.overlay) {
+        item.map.setAttribute("result", "outer");
+        item.overlay = svg("feImage", {class:"lg-selection", result:"focus", preserveAspectRatio:"none"});
+        const merge = svg("feComposite", {in:"focus", in2:"outer", operator:"over", result:"map",
+          x:0, y:0, width:panel.offsetWidth, height:panel.offsetHeight});
+        item.lens.before(item.overlay, merge);
+      }
+      item.overlay.setAttribute("href", url);
+      item.size = size;
+    }
+    const rect = {x:box.left-bar.left, y:box.top-bar.top, width:box.width, height:box.height};
+    for (const [k, v] of Object.entries(rect)) {
+      const px = String(Math.round(v * 4) / 4);
+      if (item.overlay.getAttribute(k) !== px) item.overlay.setAttribute(k,px);
+    }
   }
 
   // Only the live background vectors and already decoded product artwork are
@@ -186,6 +246,7 @@
     function drop(panel) {
       const old = active.get(panel);
       if (!old) return;
+      if (old.followFrame) cancelAnimationFrame(old.followFrame);
       old.filter.remove();
       old.layer?.slot.remove();
       panel.style.removeProperty("--lg-filter");
@@ -218,14 +279,29 @@
         const layer = item?.layer || renderer?.attach(panel);
         item?.filter.remove();
         defs.append(filter);
-        item = { filter, lens, layer, key };
+        const pill = panel.querySelector(".nav-glider, .dock-glider, .seg-glider");
+        item = { filter, lens, layer, key, depth, map, pill };
         active.set(panel, item);
         panel.style.setProperty("--lg-filter", "url(#" + id + ")");
       }
+      trackSelection(panel, item);
       const scale = String(2 * depth * strength / 100);
       if (item.lens.getAttribute("scale") !== scale) item.lens.setAttribute("scale", scale);
     }
 
+    // Run only while CSS actually moves the glider. Resize, reduced motion,
+    // tab focus and the end of the spring also get a final alignment pass.
+    function follow(pill) {
+      const panel = pill.closest(".liquid-glass-nav");
+      const item = active.get(panel);
+      if (!item || item.followFrame) return;
+      item.followFrame = requestAnimationFrame(() => {
+        item.followFrame = 0;
+        if (active.get(panel) !== item) return;
+        trackSelection(panel, item);
+        if (pill.getAnimations?.().some(a => a.playState === "running")) follow(pill);
+      });
+    }
     function update() {
       frame = 0;
       if (mode !== "refract" && mode !== "art") return;
@@ -258,14 +334,22 @@
         renderer = mode === "art" ? artRenderer(schedule) : null;
         root.dataset.lg = mode;
         onModeChange?.();
-        if (mode === "refract" || mode === "art") panels.forEach(panel => observer.observe(panel));
+        if (mode === "refract" || mode === "art") {
+          panels.forEach(panel => observer.observe(panel));
+          document.querySelectorAll(".top-utilities > button").forEach(btn => observer.observe(btn));
+        }
       }
       if (mode === "refract" || mode === "art") schedule();
     }
     const changed = () => configure(preference, strength);
     reduced?.addEventListener?.("change", changed);
     window.addEventListener("resize", schedule, {passive: true});
-    return {configure};
+    for (const event of ["transitionrun","transitionend","transitioncancel"]) {
+      document.addEventListener(event, e => {
+        if (e.target.matches?.(".dock-glider,.nav-glider,.seg-glider")) follow(e.target);
+      });
+    }
+    return {configure,follow};
   }
 
   if (typeof module !== "undefined" && module.exports) module.exports = {fillMap, geometry, profile};

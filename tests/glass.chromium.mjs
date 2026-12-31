@@ -26,24 +26,37 @@ async function pageFor(options={}) {
   return page;
 }
 const errors=[];
-function compare(on, off) {
+function compare(on, off, inner) {
   const a=png.PNG.sync.read(on), b=png.PNG.sync.read(off);
   assert.equal(a.width,b.width);
   assert.equal(a.height,b.height);
   let center=0, edges=0, peak=0;
   const columns=new Set();
+  const rimPixels = inner.map(()=>0);
   for(let y=0;y<a.height;y++) for(let x=0;x<a.width;x++) {
     const i=4*(y*a.width+x);
     const diff=Math.abs(a.data[i]-b.data[i])+Math.abs(a.data[i+1]-b.data[i+1])+Math.abs(a.data[i+2]-b.data[i+2]);
     if(diff<30) continue;
     if(Math.min(y,a.height-1-y)<10) edges++;
     if(x>34 && x<a.width-34 && y>20 && y<a.height-21) {
-      center++;
-      columns.add(x);
-      peak=Math.max(peak,diff);
+      const edge=inner.findIndex(rect=>{
+        const r=Math.min(rect.w,rect.h)/2;
+        const dx=Math.max(0,Math.abs(x+.5-rect.x-rect.w/2)-rect.w/2+r);
+        const dy=Math.max(0,Math.abs(y+.5-rect.y-rect.h/2)-rect.h/2+r);
+        const inset=r-Math.hypot(dx,dy);
+        return inset>=-1 && inset<=11;
+      });
+      if(edge>=0) rimPixels[edge]++;
+      else {
+        center++;
+        columns.add(x);
+        peak=Math.max(peak,diff);
+      }
     }
   }
   console.log("Pixels differing by at least 30 RGB levels", {edges,center,peak,columns:columns.size});
+  console.log("Inner lens pixels",JSON.stringify(rimPixels));
+  if(!rimPixels.length || rimPixels.some(n=>n<8)) errors.push({rimPixels,reason:"Missing inner refraction"});
   if (edges<=100 || center>=12) errors.push({edges,center,reason:"Expected displaced edges and a sharp core"});
 }
 try {
@@ -81,16 +94,40 @@ try {
     await page.waitForSelector("#lg-filter-0 .lg-map",{state:"attached",timeout:4000});
     assert.equal(await page.locator("html").getAttribute("data-lg"),mode);
     const bars=[".top-bar",".mobile-dock"].map(selector=>page.locator(selector));
-    const shots=[];
+    // Position the selection using the actual button geometry, without app startup.
+    for(const index of [0,2,1]) {
+      const position=await page.evaluate(async index=>{
+        const pill=document.querySelector(".dock-glider");
+        const btn=document.querySelectorAll(".dock-btn")[index];
+        pill.style.transform="translate3d("+btn.offsetLeft+"px,0,0)";
+        pill.style.width=btn.offsetWidth+"px";
+        pill.classList.add("is-ready");
+        window.lens.follow(pill);
+        await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+        const item=document.querySelector(".lg-selection");
+        const box=pill.getBoundingClientRect(),host=pill.closest(".mobile-dock").getBoundingClientRect();
+        return {position:box.left-host.left,lens:Number(item?.getAttribute("x")),count:document.querySelectorAll(".lg-selection").length};
+      },index);
+      assert.equal(position.count,1);
+      assert.ok(Math.abs(position.position-position.lens)<.5);
+    }
+    const shots=[], controls=[];
     for (const bar of bars) {
       assert.equal(await bar.evaluate(el=>getComputedStyle(el).boxShadow),"none");
+      controls.push(await bar.evaluate(el=>{
+        const a=el.getBoundingClientRect();
+        return Array.from(el.querySelectorAll(".top-utilities > button:not([hidden]), .dock-glider.is-ready")).map(btn=>{
+          const b=btn.getBoundingClientRect();
+          return {x:b.left-a.left,y:b.top-a.top,w:b.width,h:b.height};
+        });
+      }));
       const shot=await bar.screenshot();
       shots.push(shot);
     }
     const disable=await page.addStyleTag({content:".liquid-glass-nav{backdrop-filter:none!important}.lg-art>span{filter:none!important}"});
     for(let i=0;i<bars.length;i++) {
       console.log(mode,i===0?"header":"navbar");
-      compare(shots[i],await bars[i].screenshot());
+      compare(shots[i],await bars[i].screenshot(),controls[i]);
     }
     await disable.evaluate(el=>el.remove());
     const changed=await page.evaluate(async()=>{
@@ -141,7 +178,10 @@ try {
         const dock=$("#mobile-dock");
         const id=dock.style.getPropertyValue("--lg-filter").match(/lg-filter-\d+/)?.[0];
         const lens=id && document.getElementById(id);
-        const valid=lens && +lens.getAttribute("width")===dock.offsetWidth && +lens.getAttribute("height")===dock.offsetHeight;
+        const selection=lens?.querySelector(".lg-selection");
+        const pos=dock.querySelector(".dock-glider").getBoundingClientRect().left-dock.getBoundingClientRect().left;
+        const valid=lens && +lens.getAttribute("width")===dock.offsetWidth && +lens.getAttribute("height")===dock.offsetHeight
+          && selection && Math.abs(+selection.getAttribute("x")-pos)<=1;
         modes.push([key, !!valid, getComputedStyle(dock).borderBottomLeftRadius]);
       }
       return {sizes,scale,saved:saved.refraction,off,modes,errs:window.testErrors};

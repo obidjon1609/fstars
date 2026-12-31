@@ -443,6 +443,7 @@
     glider.style.width = `${width}px`;
     glider.style.transform = `translate3d(${left}px, 0, 0)`;
     glider.classList.add("is-ready");
+    glass?.follow(glider);
 
     const noMotion =
       state.custom?.reducedMotion ||
