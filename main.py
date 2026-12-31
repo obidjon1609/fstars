@@ -12,6 +12,7 @@ from aiogram.types import BotCommand, FSInputFile, MenuButtonWebApp, WebAppInfo
 from bot.handlers import get_main_router
 from bot.ui.custom_emojis import ce
 from config import Config, load_config
+from database.volume_start import protect_volume
 from database import (
     AdminRepository,
     AuditRepository,
@@ -98,6 +99,7 @@ async def main() -> None:
     if not config.bot_token:
         raise RuntimeError("BOT_TOKEN is missing in environment")
 
+    await protect_volume(config)
     db = DatabaseManager(config.db_path)
     await db.connect()
 
