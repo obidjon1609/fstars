@@ -988,7 +988,7 @@ class WebAppApiTests(unittest.IsolatedAsyncioTestCase):
         api.buy_nft = AsyncMock(return_value={"ok":False, "httpStatus":504,"code":"PROVIDER_TIMEOUT"})
         response = await pay("nft3")
         self.assertEqual((await response.json())["result"]["status"],"processing")
-        await pay("nft4")
+        self.assertEqual((await pay("nft4")).status,409)
         self.assertEqual(api.buy_nft.await_count,1)
         self.assertEqual((await self.user_repo.get_by_id(1001))["balance"],23000)
 
@@ -1033,6 +1033,26 @@ class WebAppApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(check.status,403)
         state = await (await self.db.get_connection().execute("SELECT state FROM rental_display")).fetchone()
         self.assertEqual(state[0],"expired")
+
+    async def test_package_and_legacy_gift_sync_at_retail_rate(self):
+        from services.pricing_service import sync_star_prices
+        api = FakeApilarimService({})
+        self.app[APP_APILARIM_SERVICE] = api
+        await self.text_service.set_setting("stars_price", "210")
+        await sync_star_prices(self.text_service, self.product_repo, api)
+        items = await self.product_repo.get_all()
+        prices = {x["api_code"]:x["price_uzs"] for x in items}
+        self.assertEqual(prices["rose"], 5250)
+        self.assertEqual(prices["stars_100"], 21000)
+        await self.user_repo.get_or_create(1001, "user", "Ali")
+        await self.user_repo.credit_balance(1001, 30000)
+        for code, kind, amount in [("rose", "gift", 5250), ("stars_100","stars",21000)]:
+            row = next(p for p in items if p["api_code"]==code)
+            res = await self.client.post("/api/orders", headers=self._headers(),
+                json={"order_type":kind,"product_id":row["id"],"target":"self","payment_method":"balance"})
+            self.assertEqual(res.status,200)
+            self.assertEqual((await res.json())["order"]["amount_uzs"],amount)
+        self.assertEqual((await self.user_repo.get_by_id(1001))["balance"],3750)
 
     async def test_provider_display_error_is_not_an_admin_queue(self):
         api = FakeApilarimService({})

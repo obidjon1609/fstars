@@ -38,21 +38,22 @@ async def reserve(db, user, key, kind, amount, params):
         raise ApiError("INVALID_PRICE", "Narx tasdiqlanmadi.", status=409)
     if not isinstance(key, str) or not 1 <= len(key) <= 128:
         raise ApiError("INVALID_KEY", "Buyurtma kaliti noto‘g‘ri.")
-    signature = json.dumps([kind, amount, params], sort_keys=True, ensure_ascii=False)
+    signature = json.dumps([kind, params], sort_keys=True, ensure_ascii=False)
     uid = "FW" + uuid4().hex
     async with db.transaction() as conn:
         existing = await (await conn.execute(
-            "SELECT * FROM flow_payments WHERE user_id=? AND request_key=?", (user, key)
+            """SELECT p.*,o.amount_uzs FROM flow_payments p JOIN orders o ON p.uid=o.order_uid
+               WHERE p.user_id=? AND request_key=?""", (user, key)
         )).fetchone()
         if existing:
-            if existing["signature"] != signature:
+            if existing["signature"] != signature or existing["amount_uzs"] != amount:
                 raise ApiError("KEY_REUSED", "Bu kalit boshqa buyurtmaga tegishli.", status=409)
             return existing["uid"], False
         duplicate = await (await conn.execute(
             "SELECT uid FROM flow_payments WHERE user_id=? AND state='processing' AND signature=?",
             (user, signature))).fetchone()
         if duplicate:
-            return duplicate["uid"], False
+            raise ApiError("STILL_PENDING", "Oldingi buyurtma tekshirilmoqda. Kabinetni oching.", status=409)
         changed = await conn.execute(
             "UPDATE users SET balance=balance-? WHERE user_id=? AND balance>=?", (amount, user, amount))
         if changed.rowcount != 1:
@@ -133,13 +134,28 @@ async def checkout(db, user, key, kind, price, method, **params):
 
 
 async def reconcile(db, api):
+    # A disconnected write can be matched only by its unique server-side request key.
     rows = await (await db.get_connection().execute(
-        "SELECT * FROM flow_payments WHERE state='processing' AND provider_id IS NOT NULL"
+        "SELECT * FROM flow_payments WHERE state='processing' ORDER BY created_at"
     )).fetchall()
+    missing = {row["uid"] for row in rows if not row["provider_id"] and row["created_at"] < time.time()-200}
+    if missing:
+        response = await api.get_orders(100)
+        orders = response.get("result") if response.get("ok") else None
+        if isinstance(orders, dict):
+            orders = orders.get("items")
+        for order in orders if isinstance(orders, list) else []:
+            if not isinstance(order, dict):
+                continue
+            uid = str(order.get("idempotency_key") or "")
+            if uid in missing and order.get("order_id"):
+                await settle(db, uid, "processing", str(order["order_id"]))
     for row in rows:
+        if not row["provider_id"]:
+            continue
         result = await api.get_order(row["provider_id"])
         if not result.get("ok"):
-            continue  # A failed status lookup is not a failed order.
+            continue
         state, external = outcome(result)
         if external == row["provider_id"] and state != "processing":
             await settle(db, row["uid"], state, external)

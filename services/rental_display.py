@@ -11,7 +11,7 @@ def connected(result, user_id):
     if not isinstance(result, dict):
         return False
     telegram = result.get("telegram") or {}
-    owner = telegram.get("id") or telegram.get("user_id") if isinstance(telegram, dict) else None
+    owner = (telegram.get("id") or telegram.get("user_id")) if isinstance(telegram, dict) else None
     owner = owner or result.get("telegram_id") or result.get("telegram_user_id")
     if owner is not None and str(owner) != str(user_id):
         return False
@@ -47,6 +47,8 @@ def eligible(item, user_id, now):
     if not isinstance(item, dict) or item.get("customer_id") != f"tg_{user_id}":
         return False
     status = str(item.get("rental_status") or item.get("status") or "").lower()
+    if str(item.get("status") or "").lower() in {"failed","cancelled","canceled","refunded","expired","returned","ended"}:
+        return False
     return (status in {"", "active", "rented", "extended", "success"}
             and item.get("active") is not False and expiry(item) > now
             and bool(item.get("nft_address")) and bool(item.get("order_id")))
@@ -142,10 +144,13 @@ async def refresh(db, api):
 
 async def run(db, api):
     from services.flow_checkout import reconcile
-    while True:
-        try:
-            await reconcile(db, api)
-            await refresh(db, api)
-        except Exception:
-            log.exception("Unable to refresh order and rental states")
-        await asyncio.sleep(30)
+
+    async def loop(operation, seconds):
+        while True:
+            try:
+                await operation(db, api)
+            except Exception:
+                log.exception("Unable to refresh %s", operation.__name__)
+            await asyncio.sleep(seconds)
+
+    await asyncio.gather(loop(reconcile, 45), loop(refresh, 15))

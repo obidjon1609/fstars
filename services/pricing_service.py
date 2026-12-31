@@ -62,7 +62,7 @@ def stars_product_count(product: dict[str, Any]) -> int | None:
     return None
 
 
-async def sync_star_prices(text_service: TextService, product_repo: Any) -> int:
+async def sync_star_prices(text_service: TextService, product_repo: Any, gift_api=None) -> int:
     """Refresh stored prices for Stars packages from the shared unit price."""
     unit_price = getStarsPrice(text_service)
     updated = 0
@@ -74,6 +74,15 @@ async def sync_star_prices(text_service: TextService, product_repo: Any) -> int:
         if new_price != int(product["price_uzs"]):
             await product_repo.update_price(int(product["id"]), new_price)
             updated += 1
+    if gift_api is not None:
+        catalog = await gift_api.get_gifts()
+        if catalog.get("ok"):
+            for product in await product_repo.get_by_category("gift", active_only=False):
+                count = await catalog_gift_stars(gift_api, product, catalog)
+                new_price = count * getStarsPrice(text_service)
+                if count and new_price != int(product["price_uzs"]):
+                    await product_repo.update_price(int(product["id"]), new_price)
+                    updated += 1
     return updated
 
 
@@ -83,10 +92,12 @@ class PricingService:
         gifter_service: GifterService,
         text_service: TextService,
         product_repo: Any | None = None,
+        gift_api: Any | None = None,
     ) -> None:
         self.gifter_service = gifter_service
         self.text_service = text_service
         self.product_repo = product_repo
+        self.gift_api = gift_api
 
     async def sync_stars_price(self) -> bool:
         if self.text_service.get_setting("auto_price_enabled", "1") != "1":
@@ -139,7 +150,7 @@ class PricingService:
             return False
         await self.text_service.set_setting("stars_price", str(sell_price))
         if self.product_repo is not None:
-            await sync_star_prices(self.text_service, self.product_repo)
+            await sync_star_prices(self.text_service, self.product_repo, self.gift_api)
         logger.info(
             "Updated Stars price from provider: cost=%s, markup=%s%%, "
             "surcharge=%s UZS, sell=%s UZS",
@@ -179,7 +190,9 @@ async def catalog_gift_stars(api, product, catalog=None):
     if not isinstance(result, list):
         return 0
     code = str(product.get("api_code") or "").strip().casefold()
-    title = str(product.get("title") or "").split(" ", 1)[-1].casefold()
+    title = str(product.get("title") or "").strip().casefold()
+    if title and not title[0].isalnum():
+        title = title.partition(" ")[-1]
     def matches(gift):
         ids = {str(gift.get(k) or "").casefold() for k in ("id", "slug", "gift_id", "code", "name")}
         return (code and code in ids) or (title and title == str(gift.get("title") or "").casefold())

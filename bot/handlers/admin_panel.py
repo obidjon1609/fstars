@@ -84,6 +84,7 @@ from services.pricing_service import (
     getStarsPrice,
     stars_product_count,
     sync_star_prices,
+    catalog_gift_stars,
 )
 from services.rent_utils import is_valid_ton_address
 from services.text_service import TextService
@@ -1240,9 +1241,9 @@ async def prod_edit_price_cb(
     if not product:
         await callback.answer("Mahsulot topilmadi.", show_alert=True)
         return
-    if product["category"] == "stars":
+    if product["category"] in {"stars", "gift"}:
         await callback.answer(
-            "Stars paketlari narxi yagona Stars narxidan hisoblanadi.",
+            "Stars va Gift narxlari yagona Stars narxidan hisoblanadi.",
             show_alert=True,
         )
         return
@@ -1327,6 +1328,7 @@ async def prod_add_title(
     product_repo: ProductRepository,
     text_service: TextService,
     audit_repo: AuditRepository,
+    apilarim_service: ApilarimService,
 ) -> None:
     title = message.text.strip()
     if not title or len(title) > 64:
@@ -1336,12 +1338,14 @@ async def prod_add_title(
         return
     data = await state.get_data()
     category = str(data.get("add_category") or "")
-    if category == "stars":
-        count = stars_product_count({"title": title})
+    if category in {"stars", "gift"}:
+        count = (stars_product_count({"title": title}) if category == "stars"
+                 else await catalog_gift_stars(apilarim_service, {"title": title}))
         if not count:
             await _show_admin_input_feedback(
                 message,
                 bot,
+                "Gift nomini katalogdagidek kiriting." if category == "gift" else
                 f"{ce('warning')} Paket nomida Stars miqdori bo‘lishi kerak "
                 "(masalan: 100 Stars). Qayta yuboring.",
             )
@@ -1672,6 +1676,7 @@ async def set_save_value(
     text_service: TextService,
     audit_repo: AuditRepository,
     product_repo: ProductRepository,
+    apilarim_service: ApilarimService | None = None,
 ) -> None:
     data = await state.get_data()
     key = data["setting_key"]
@@ -1812,7 +1817,7 @@ async def set_save_value(
         await text_service.set_setting(title_key, channel_title)
     synced_products = 0
     if key == "stars_price":
-        synced_products = await sync_star_prices(text_service, product_repo)
+        synced_products = await sync_star_prices(text_service, product_repo, apilarim_service)
     audit_details = (
         f"count={len(required_channels)}"
         if key == "required_channel_link" and required_channels

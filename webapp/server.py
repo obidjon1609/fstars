@@ -1350,10 +1350,16 @@ async def handle_admin_product_create(request: web.Request) -> web.Response:
     title = str(body.get("title") or "").strip()
     if not (3 <= len(title) <= 80):
         raise ApiError("invalid_title", "Nomi 3–80 belgi bo‘lishi kerak.")
-    price_uzs = parse_positive_int(
-        body.get("price_uzs"), "Narx", minimum=100, maximum=MAX_ORDER_UZS
-    )
     api_code = str(body.get("api_code") or "").strip()[:64] or None
+    if category in {"stars", "gift"}:
+        count = await _product_stars(request, {"title": title, "api_code": api_code, "category": category})
+        if not count:
+            raise ApiError("PRICE_UNAVAILABLE", "Stars miqdori tasdiqlanmadi.")
+        price_uzs = count * getStarsPrice(request.app[APP_TEXT_SERVICE])
+    else:
+        price_uzs = parse_positive_int(
+            body.get("price_uzs"), "Narx", minimum=100, maximum=MAX_ORDER_UZS
+        )
 
     product_repo: ProductRepository = request.app[APP_PRODUCT_REPO]
     audit_repo: AuditRepository = request.app[APP_AUDIT_REPO]
@@ -1539,7 +1545,7 @@ async def handle_admin_settings_set(request: web.Request) -> web.Response:
     if "stars_price" in updated:
         if "auto_price_enabled" not in updated:
             await text_service.set_setting("auto_price_enabled", "0")
-        await sync_star_prices(text_service, product_repo)
+        await sync_star_prices(text_service, product_repo, _apilarim(request))
     await audit_repo.log(
         admin_user.user_id,
         "webapp_update_settings",

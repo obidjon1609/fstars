@@ -462,7 +462,7 @@ def admin_product_item_keyboard(
 ) -> InlineKeyboardMarkup:
     toggle_label = "O‘chirish" if is_active == 1 else "Yoqish"
     actions = []
-    if category != "stars":
+    if category not in {"stars", "gift"}:
         actions.append(
             _build_inline_button(
                 text="Narxni o‘zgartirish",

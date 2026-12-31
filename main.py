@@ -141,7 +141,7 @@ async def main() -> None:
         apilarim_service=apilarim_service,
         admin_service=admin_service,
     )
-    pricing_service = PricingService(gifter_service, text_service, product_repo)
+    pricing_service = PricingService(gifter_service, text_service, product_repo, apilarim_service)
     ton_service = TonService(
         ton_api_url=config.ton_api_url,
         ton_api_key=config.ton_api_key,
