@@ -67,14 +67,6 @@ async def owned(api, user_id, address, order_id=""):
     return matches[0] if len(matches) == 1 else None
 
 
-async def schedule(db, user_id, address, order_id, days):
-    if not address or not order_id:
-        return
-    await db.get_connection().execute(
-        """INSERT OR IGNORE INTO rental_display VALUES(?,?,?,'pending',?,0)""",
-        (user_id, address, str(order_id), int(time.time()) + int(days) * 86400))
-
-
 async def display(db, api, user_id, rental):
     """Take a short database lease so a button and the worker cannot both send display."""
     now = int(time.time())

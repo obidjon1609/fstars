@@ -133,23 +133,33 @@ async def checkout(db, user, key, kind, price, method, **params):
         "balance_uzs": row["balance"]}}
 
 
+async def find_orders(api, keys):
+    """Resolve only unique request keys. Do not infer matches from a recipient or a price."""
+    if not keys:
+        return {}
+    response = await api.get_orders(100)
+    orders = response.get("result") if response.get("ok") else None
+    if isinstance(orders, dict):
+        orders = orders.get("items")
+    found = {}
+    for order in orders if isinstance(orders, list) else []:
+        if not isinstance(order, dict):
+            continue
+        key = str(order.get("idempotency_key") or "")
+        if key in keys and order.get("order_id"):
+            found.setdefault(key, set()).add(str(order["order_id"]))
+    return {key: next(iter(ids)) for key, ids in found.items() if len(ids) == 1}
+
+
 async def reconcile(db, api):
     # A disconnected write can be matched only by its unique server-side request key.
     rows = await (await db.get_connection().execute(
         "SELECT * FROM flow_payments WHERE state='processing' ORDER BY created_at"
     )).fetchall()
     missing = {row["uid"] for row in rows if not row["provider_id"] and row["created_at"] < time.time()-200}
-    if missing:
-        response = await api.get_orders(100)
-        orders = response.get("result") if response.get("ok") else None
-        if isinstance(orders, dict):
-            orders = orders.get("items")
-        for order in orders if isinstance(orders, list) else []:
-            if not isinstance(order, dict):
-                continue
-            uid = str(order.get("idempotency_key") or "")
-            if uid in missing and order.get("order_id"):
-                await settle(db, uid, "processing", str(order["order_id"]))
+    discovered = await find_orders(api, missing)
+    for uid, external in discovered.items():
+        await settle(db, uid, "processing", external)
     for row in rows:
         if not row["provider_id"]:
             continue

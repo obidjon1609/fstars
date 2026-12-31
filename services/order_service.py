@@ -4,6 +4,8 @@ import html
 import json
 import logging
 import secrets
+import time
+from services.flow_checkout import find_orders, outcome
 from typing import Any
 from aiogram import Bot
 from bot.ui.custom_emojis import EFFECT_CELEBRATION, ce
@@ -67,6 +69,10 @@ class OrderService:
         task.add_done_callback(self._background_tasks.discard)
 
     async def resume_pending_polls(self, bot: Bot) -> None:
+        if self.apilarim_service is not None:
+            task = asyncio.create_task(self._watch_apilarim(bot))
+            self._background_tasks.add(task)
+            task.add_done_callback(self._background_tasks.discard)
         pending = await self.order_repo.get_processing_post_stars_orders()
         for order in pending:
             ext_id = str(order.get("external_order_id") or "")
@@ -140,27 +146,43 @@ class OrderService:
     async def execute_apilarim_order(
         self, bot: Bot, order: dict[str, Any]
     ) -> tuple[bool, str]:
+        # The existing payment handlers already charged this order at the retail price.
+        # Claim submission once and keep a durable record until a definitive response.
+        uid = str(order["order_uid"])
+        current = await self.order_repo.get_by_uid(uid)
+        if not current or current["order_type"] not in APILARIM_ORDER_TYPES:
+            return False, "invalid_order"
+        conn = self.order_repo.db.get_connection()
+        claimed = await conn.execute("""INSERT OR IGNORE INTO bot_provider_pending(uid,submitted_at)
+            SELECT order_uid,unixepoch() FROM orders WHERE order_uid=? AND status='processing'
+            AND external_order_id IS NULL""", (uid,))
+        if not claimed.rowcount:
+            return False, "already_submitted"
+        try:
+            resp = await self._submit_apilarim(current)
+        except Exception:
+            logger.warning("Provider response missing for %s", uid)
+            return True, "processing"
+        return await self._settle_apilarim(bot, current, resp)
+
+    async def _submit_apilarim(self, order):
         order_uid = str(order["order_uid"])
-        order_type = str(order["order_type"])
+        order_type = order["order_type"]
         params = order_params(order)
         if self.apilarim_service is None:
-            await self.order_repo.update_status(order_uid, "api_failed")
-            await self._refund_order(order)
-            return False, "not_configured"
-
+            return {"ok": False, "code":"API_NOT_CONFIGURED"}
         nft_address = str(params.get("nft_address") or "")
         sale_price = int(order.get("amount_uzs") or 0) or None
         if order_type == "apilarim_rent":
-            resp = await self.apilarim_service.buy_rent(
+            return await self.apilarim_service.buy_rent(
                 nft_address=nft_address or str(order.get("target") or ""),
                 days=int(order.get("quantity") or params.get("days") or 1),
                 customer_id=f"tg_{int(order['user_id'])}",
                 sale_price_uzs=sale_price,
                 idempotency_key=f"bot-{order_uid}",
             )
-            action_label = "ijaraga olindi"
         elif order_type == "apilarim_gift":
-            resp = await self.apilarim_service.buy_gift(
+            return await self.apilarim_service.buy_gift(
                 username=str(order.get("target") or "").lstrip("@"),
                 gift_id=str(params.get("gift_id") or ""),
                 comment=str(params.get("comment") or ""),
@@ -169,9 +191,8 @@ class OrderService:
                 sale_price_uzs=sale_price,
                 idempotency_key=f"bot-{order_uid}",
             )
-            action_label = "hadya qilindi"
         else:
-            resp = await self.apilarim_service.buy_nft(
+            return await self.apilarim_service.buy_nft(
                 nft_address=nft_address or str(order.get("target") or ""),
                 wallet_address=str(params.get("wallet_address") or ""),
                 username=str(params.get("username") or ""),
@@ -179,22 +200,66 @@ class OrderService:
                 sale_price_uzs=sale_price,
                 idempotency_key=f"bot-{order_uid}",
             )
-            action_label = "sotib olindi"
 
-        if not resp.get("ok"):
-            error_code = extract_error_code(
-                resp.get("error") or resp.get("code"), default="api_error"
-            )
-            await self.order_repo.update_status(order_uid, "api_failed")
-            await self._refund_order(order)
+
+    async def reconcile_apilarim(self, bot):
+        api = self.apilarim_service
+        if api is None:
+            return
+        rows = await (await self.order_repo.db.get_connection().execute(
+            """SELECT o.*,p.submitted_at FROM bot_provider_pending p JOIN orders o ON o.order_uid=p.uid
+               WHERE o.status='processing' ORDER BY p.submitted_at""")).fetchall()
+        missing = {"bot-" + row["order_uid"] for row in rows
+                   if not row["external_order_id"] and row["submitted_at"] < time.time()-200}
+        discovered = await find_orders(api, missing)
+        for row in rows:
+            external = row["external_order_id"] or discovered.get("bot-" + row["order_uid"])
+            if not external:
+                continue
+            response = await api.get_order(external)
+            if response.get("ok") and outcome(response)[1] == external:
+                await self._settle_apilarim(bot, dict(row), response)
+
+    async def _watch_apilarim(self, bot):
+        while True:
+            try:
+                await self.reconcile_apilarim(bot)
+            except Exception:
+                logger.exception("Failed to check bot orders")
+            await asyncio.sleep(45)
+
+    async def _settle_apilarim(self, bot, order, resp):
+        order_uid = order["order_uid"]
+        order_type = order["order_type"]
+        params = order_params(order)
+        nft_address = str(params.get("nft_address") or order.get("target") or "")
+        state, external_id = outcome(resp)
+        if state == "completed" and order_type == "apilarim_rent" and not external_id:
+            state = "processing"
+        status = "api_failed" if state == "refunded" else state
+        async with self.order_repo.db.transaction() as tx:
+            changed = await tx.execute("""UPDATE orders SET status=?, external_order_id=coalesce(external_order_id,?)
+                WHERE order_uid=? AND status='processing' AND (external_order_id IS NULL OR external_order_id=?)
+                AND EXISTS (SELECT 1 FROM bot_provider_pending WHERE uid=?)""",
+                (status, external_id or None, order_uid, external_id, order_uid))
+            if not changed.rowcount:
+                return False, "already_settled"
+            if state == "processing":
+                await tx.commit()
+                return True, state
+            await tx.execute("DELETE FROM bot_provider_pending WHERE uid=?", (order_uid,))
+            if state == "refunded":
+                await tx.execute("""UPDATE users SET balance=balance+?,total_spent=MAX(0,total_spent-?)
+                    WHERE user_id=?""", (order["amount_uzs"],order["amount_uzs"],order["user_id"]))
+            elif order_type == "apilarim_rent" and params.get("display_to_profile"):
+                await tx.execute("INSERT OR IGNORE INTO rental_display VALUES(?,?,?,'pending',?,0)",
+                    (order["user_id"],nft_address,external_id,int(time.time())+order["quantity"]*86400))
+            await tx.commit()
+        if state == "refunded":
+            error_code = extract_error_code(resp.get("error") or resp.get("code"), default="api_error")
             await self._notify_apilarim_error(bot, order, error_code)
             return False, error_code
-
-        result = resp.get("result") or {}
-        external_id = str(result.get("id") or result.get("order_id") or "")
-        await self.order_repo.update_status(
-            order_uid, "completed", external_order_id=external_id or None
-        )
+        action_label = "ijaraga olindi" if order_type == "apilarim_rent" else "sotib olindi"
         await self.referral_service.award_bonus_for_order(
             bot, int(order["user_id"]), int(order["amount_uzs"])
         )
@@ -215,9 +280,6 @@ class OrderService:
         else:
             detail = f"{ce('diamond')} {name} {action_label}."
         if order_type == "apilarim_rent" and params.get("display_to_profile") and external_id:
-            from services.rental_display import schedule
-            await schedule(self.user_repo.db, int(order["user_id"]), nft_address,
-                           external_id, int(order.get("quantity") or params.get("days") or 1))
             detail += "\nProfilga ulanish holatini Mening ijaralarim bo‘limida tekshiring."
         try:
             await bot.send_message(
@@ -230,14 +292,6 @@ class OrderService:
         except Exception as exc:
             logger.warning("Failed to notify user on apilarim order %s: %s", order_uid, exc)
         return True, "completed"
-
-    async def _refund_order(self, order: dict[str, Any]) -> None:
-        await self.user_repo.credit_balance(
-            int(order["user_id"]), float(order["amount_uzs"])
-        )
-        await self.user_repo.add_total_spent(
-            int(order["user_id"]), -float(order["amount_uzs"])
-        )
 
     async def _notify_apilarim_error(
         self, bot: Bot, order: dict[str, Any], error_code: str

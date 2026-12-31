@@ -384,6 +384,11 @@ class DatabaseManager:
             );
             CREATE INDEX IF NOT EXISTS flow_in_flight ON flow_payments(user_id, state, signature);
 
+            CREATE TABLE IF NOT EXISTS bot_provider_pending (
+                uid TEXT PRIMARY KEY REFERENCES orders(order_uid) ON DELETE CASCADE,
+                submitted_at INTEGER NOT NULL
+            );
+
             CREATE TABLE IF NOT EXISTS rental_display (
                 user_id INTEGER NOT NULL,
                 nft_address TEXT NOT NULL,

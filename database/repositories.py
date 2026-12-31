@@ -429,6 +429,7 @@ class OrderRepository:
             UPDATE orders SET status = 'completed', processed_by = ?
             WHERE order_uid = ? AND status = 'processing'
               AND NOT EXISTS (SELECT 1 FROM flow_payments WHERE uid=orders.order_uid)
+              AND NOT EXISTS (SELECT 1 FROM bot_provider_pending WHERE uid=orders.order_uid)
             """,
             (admin_id, order_uid),
         )

@@ -875,6 +875,54 @@ class WebAppApiTests(unittest.IsolatedAsyncioTestCase):
         disp_call = [c for name, c in fake_api.calls if name == "tg_display"][-1]
         self.assertEqual(disp_call["customer_id"], "tg_1001")
 
+    async def test_bot_rental_waits_for_confirmation_then_schedules_once(self):
+        from unittest.mock import AsyncMock
+        api = FakeApilarimService({})
+        service = self.order_service
+        service.apilarim_service = api
+        await self.user_repo.get_or_create(1001,"uz_user","Ali")
+        await self.user_repo.credit_balance(1001,20000)
+        order = await self.order_repo.create_order("bot-r",1001,"apilarim_rent","asset",3,3900,
+            "balance","pending",params={"nft_address":"asset","display_to_profile":True})
+        self.assertTrue(await self.user_repo.pay_order_from_balance("bot-r",1001,3900))
+        self.assertEqual(await service.execute_apilarim_order(self.bot,order), (True,"processing"))
+        await service.execute_apilarim_order(self.bot,order)
+        self.assertEqual(len(api.calls),1)
+        self.assertEqual(api.calls[0][1]["sale_price_uzs"],3900)
+        self.assertFalse(await self.order_repo.complete_processing_order("bot-r",9001))
+        self.assertFalse(self.bot.sent_messages)
+        api.get_order = AsyncMock(return_value={"ok":True,"result":{"order_id":"rent-1","status":"active"}})
+        for _ in range(2):
+            await service.reconcile_apilarim(self.bot)
+        self.assertEqual((await self.order_repo.get_by_uid("bot-r"))["status"],"completed")
+        rows = await (await self.db.get_connection().execute("SELECT * FROM rental_display")).fetchall()
+        self.assertEqual([(x["order_id"],x["user_id"],x["state"]) for x in rows],[("rent-1",1001,"pending")])
+        self.assertEqual((await self.user_repo.get_by_id(1001))["balance"],16100)
+
+    async def test_bot_gift_timeout_reconciles_only_its_own_refund(self):
+        from unittest.mock import AsyncMock
+        api = FakeApilarimService({})
+        service = self.order_service
+        service.apilarim_service = api
+        await self.user_repo.get_or_create(1001,"uz_user","Ali")
+        await self.user_repo.credit_balance(1001,10000)
+        order = await self.order_repo.create_order("bot-g",1001,"apilarim_gift","uz_user",1,5250,
+            "balance","pending",params={"gift_id":"gift-rose-1"})
+        self.assertTrue(await self.user_repo.pay_order_from_balance("bot-g",1001,5250))
+        api.buy_gift = AsyncMock(return_value={"ok":False,"httpStatus":504})
+        await service.execute_apilarim_order(self.bot,order)
+        self.assertEqual(api.buy_gift.await_args.kwargs["sale_price_uzs"],5250)
+        self.assertEqual((await self.user_repo.get_by_id(1001))["balance"],4750)
+        await self.db.get_connection().execute("UPDATE bot_provider_pending SET submitted_at=0")
+        api.get_orders = AsyncMock(return_value={"ok":True,"result":[{"order_id":"gift-2","idempotency_key":"bot-bot-g"}]})
+        api.get_order = AsyncMock(return_value={"ok":True,"result":{"order_id":"gift-2","status":"failed"}})
+        for _ in range(2):
+            await service.reconcile_apilarim(self.bot)
+        self.assertEqual((await self.order_repo.get_by_uid("bot-g"))["status"],"api_failed")
+        user = await self.user_repo.get_by_id(1001)
+        self.assertEqual((user["balance"],user["total_spent"]),(10000,0))
+        api.get_order.assert_awaited_once_with("gift-2")
+
     async def test_order_params_json_roundtrip(self) -> None:
         await self.user_repo.get_or_create(1001, "uz_user", "Azizbek")
         order = await self.order_repo.create_order(
