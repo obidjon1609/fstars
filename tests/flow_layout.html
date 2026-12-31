@@ -82,6 +82,20 @@ async function run(){
     const rect=el=>el.getBoundingClientRect();
     const dock=$("#mobile-dock");
     const card=$(".flow-rent-card");
+    const mode = d.documentElement.dataset.lg;
+    check(["refract","clear","art","solid"].includes(mode), "missing lens renderer");
+    for (const panel of d.querySelectorAll(".liquid-glass-nav")) {
+      if (!panel.offsetWidth) continue;
+      const style=w.getComputedStyle(panel);
+      check(style.boxShadow==="none" && !parseFloat(style.borderTopWidth),"rim "+panel.id);
+      check(!/blur/.test(style.backdropFilter+style.filter),"frost "+panel.id);
+      if (mode==="refract" || mode==="art") {
+        const id=style.getPropertyValue("--lg-filter").match(/lg-filter-\d+/)?.[0];
+        const filter=id && d.getElementById(id);
+        check(filter?.querySelectorAll("feDisplacementMap").length===1,"missing lens "+panel.id);
+        if (mode==="refract") check(style.backdropFilter.includes(id),"backdrop "+panel.id);
+      }
+    }
     check(!!card,"missing card");
     check(d.documentElement.scrollWidth<=width+1,"horizontal overflow");
     if(card) {

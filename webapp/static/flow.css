@@ -42,12 +42,21 @@ html[data-scheme="dark"][data-theme="creamy"]:not([data-accent]) {
   --accent-soft: rgb(217 164 65 / 15%);
 }
 html[data-scheme="dark"] .dock-btn.is-active { color: var(--accent-color); }
+html[data-scheme="dark"][data-theme="creamy"]:not([data-accent]) :is(.dock-btn.is-active, .dock-btn.is-active svg, .balance-ico) { color: #eabd62; }
+html[data-scheme="dark"][data-theme="creamy"] {
+  --fg-obj-a: #e1d1af;
+  --fg-obj-b: #d3933d;
+  --fg-obj-c: #498da7;
+  --fg-obj-rim: #f4d2a5;
+}
+html[data-scheme="dark"][data-theme="creamy"] .glass-obj-ring { opacity: .52; }
+html[data-scheme="dark"][data-theme="creamy"] .glass-obj-sphere { opacity: .37; }
+html[data-scheme="dark"][data-theme="creamy"] .glass-obj-pill { opacity: .46; }
 html[data-scheme="dark"] .status-pill.is-online { background: var(--flow-success); color: #a7e7bf; }
 /* A transformed ancestor changes the containing block of the fixed dock.
    Keep it attached to the viewport throughout the splash transition. */
 body.is-loading .app-shell { transform: none; }
 .app-shell { min-height: var(--flow-height); transition-property: opacity; }
-html .mobile-dock.liquid-glass-nav { transition-property: width, border-radius; }
 html .top-bar.liquid-glass-nav {
   top: max(12px, var(--safe-top));
   margin-top: max(12px, var(--safe-top));
@@ -236,11 +245,10 @@ html dialog.glass-sheet[open] .sheet-shell { animation-duration: 220ms; }
   @starting-style { html dialog.glass-sheet[open] { opacity: 0; } }
 }
 /* Keep actual heights during fast scrolling. Image aspect ratios reserve media space. */
-html[data-lite] :is(.product-card,.flow-art,.glass-card,.skeleton-card,.sheet-shell,.flow-rent-card,.mobile-dock,.liquid-glass-nav,.top-bar) {
+html[data-lite] :is(.product-card,.flow-art,.glass-card,.skeleton-card,.sheet-shell,.flow-rent-card) {
   backdrop-filter: none !important; -webkit-backdrop-filter: none !important; box-shadow: none !important;
 }
 html[data-lite] :is(.product-card,.home-promo-track,.skeleton-card,.view-section) { animation: none !important; }
-html[data-lite] dialog::backdrop { backdrop-filter: none; -webkit-backdrop-filter: none; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; animation: none !important; }
   html body [data-aos].aos-init { opacity: 1; transform: none; }

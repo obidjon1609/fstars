@@ -12,7 +12,7 @@ const listing = {
   min_days: 2, max_days: 9, price_per_day_uzs: 4500, available: true,
 };
 const bootstrap = { user:{user_id:77}, pricing:{ stars:{unit_uzs:100}, premium:[{months:3,price_uzs:125000}] } };
-function fixture(t, respond=()=>null, view="rent") {
+function fixture(t, respond=()=>null, view="rent", prepare=()=>{}) {
   const errors = [], requests = [], handlers = {};
   const vc = new VirtualConsole();
   vc.on("jsdomError", e => errors.push(String(e.cause?.stack || e.stack)));
@@ -46,7 +46,9 @@ function fixture(t, respond=()=>null, view="rent") {
     const data = (await respond(req)) ?? defaults[req.path] ?? {ok:false, status:404};
     return { ok:data.ok !== false, status:data.status || 200, text:async()=>JSON.stringify({ok:true,...data}) };
   };
+  prepare(w);
   w.eval(read("flow.js"));
+  w.eval(read("liquid-glass.js"));
   w.eval(read("app.js"));
   return { w, $, d, requests, handlers, click:s=>{ assert.ok($(s),s); $(s).click(); } };
 }
@@ -454,4 +456,54 @@ test("saved cards reflect a newer unavailability from the provider", async t=>{
   await pause(50);
   assert.ok(!$("#sheet-rent-buy"));
   assert.ok(!requests.some(r=>r.path.endsWith("/rent/quote")));
+});
+
+test("old frost settings retire without losing theme, dock, modules or user preferences", async t => {
+  const {w, $, d, click} = fixture(t, undefined, "design", w => {
+    w.localStorage.setItem("fstars_custom_v1", JSON.stringify({
+      configVersion:4, glassEffect:"blur", blurPx:39, theme:"emerald_jade",
+      showBalance:false, dockStyle:"icons", modules:{premium:false}, refraction:500,
+    }));
+  });
+  await pause();
+  assert.equal(d.documentElement.dataset.glassEffect,"liquid");
+  assert.equal(d.documentElement.dataset.lg,"clear"); // no SVG filter implementation in JSDOM
+  assert.equal($("#studio-refraction").value,"100");
+  assert.equal($("#studio-refraction").disabled,true);
+  assert.equal($("#btn-top-balance").hidden,true);
+  assert.equal($("#studio-glass-effect-tabs [data-glass-effect=liquid]").getAttribute("aria-pressed"),"true");
+  click("#studio-glass-effect-tabs [data-glass-effect=solid]");
+  assert.equal(d.documentElement.dataset.lg,"solid");
+  const saved = JSON.parse(w.localStorage.getItem("fstars_custom_v1"));
+  assert.equal(saved.glassEffect,"solid");
+  assert.equal(saved.theme,"emerald_jade");
+  assert.equal(saved.modules.premium,false);
+  assert.equal(saved.showBalance,false);
+  assert.equal(saved.dockStyle,"icons");
+  assert.equal("blurPx" in saved,false);
+  click("#studio-glass-effect-tabs [data-glass-effect=liquid]");
+  assert.equal(d.documentElement.dataset.lg,"clear");
+  assert.equal(d.querySelectorAll(".lg-art").length,0);
+});
+
+test("reduced transparency can switch live without overriding a solid choice", async t => {
+  const pref = {matches:true};
+  let changed;
+  const {d,click} = fixture(t,undefined,"design", w=>{
+    const original=w.matchMedia;
+    pref.addEventListener=(_,cb)=>{changed=cb;};
+    w.matchMedia=query=>query.includes("reduced-transparency") ? pref : original(query);
+  });
+  await pause();
+  assert.equal(d.documentElement.dataset.lg,"solid");
+  pref.matches=false;
+  changed();
+  assert.equal(d.documentElement.dataset.lg,"clear");
+  click("#studio-glass-effect-tabs [data-glass-effect=solid]");
+  pref.matches=true;
+  changed();
+  pref.matches=false;
+  changed();
+  assert.equal(d.documentElement.dataset.lg,"solid");
+  assert.equal(d.querySelectorAll("#liquid-glass-defs filter").length,0);
 });

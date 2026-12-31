@@ -23,12 +23,12 @@
   };
   const GLASS_LABELS = {
     solid: "Tactile Card",
-    matte: "Frost Card",
+    matte: "Matte Card",
     liquid: "Translucent Glass",
   };
   const GLASS_EFFECT_LABELS = {
     liquid: "Liquid Glass",
-    blur: "Klassik blur",
+    solid: "Yaxlit",
   };
   const DOCK_LABELS = {
     floating: "Suzuvchi navbar",
@@ -62,7 +62,7 @@
       accent: "auto",
       glassStyle: "liquid",
       glassEffect: "liquid",
-      blurPx: 24,
+      refraction: 72,
       radius: "standard",
       font: "onest",
       density: "comfortable",
@@ -101,6 +101,11 @@
         if (merged.font === "jakarta" || !merged.font) merged.font = "onest";
         merged.configVersion = 4;
       }
+      // Retire the frost control without resetting unrelated preferences.
+      delete merged.blurPx;
+      merged.glassEffect = parsed.glassEffect === "solid" ? "solid" : "liquid";
+      merged.refraction = Number.isFinite(parsed.refraction)
+        ? Math.min(100, Math.max(10, Math.round(parsed.refraction))) : def.refraction;
       return merged;
     } catch {
       return def;
@@ -177,224 +182,6 @@
 
   const $ = (sel) => document.querySelector(sel);
   const $$ = (sel) => Array.from(document.querySelectorAll(sel));
-
-  /*
-   * Liquid Glass (real refraction).
-   * Every .liquid-glass-nav gets its OWN SVG filter + displacement map, generated at the
-   * element's exact pixel size (and per-corner radii) so the rim refracts correctly on
-   * both the wide top bar and the narrow dock. The map follows a convex-squircle bezel
-   * profile and Snell's law (n = 1.5), which is what makes the edge look like thick glass.
-   * SVG filters inside backdrop-filter only work in Chromium; everywhere else
-   * (iOS/macOS Safari, Firefox) CSS falls back to blur + saturation + rim light.
-   */
-  class LiquidGlassNav {
-    constructor() {
-      this.defs = $("#liquid-glass-defs");
-      this.surfaces = $$(".liquid-glass-nav");
-      const lite = (navigator.deviceMemory && navigator.deviceMemory <= 4)
-        || (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4)
-        || navigator.connection?.saveData;
-      document.documentElement.toggleAttribute("data-lite", Boolean(lite));
-      this.refract = !lite && !window.matchMedia("(prefers-reduced-motion: reduce)").matches && this.supportsRefraction();
-      document.documentElement.setAttribute("data-lg", this.refract ? "refract" : "blur");
-      this.bindInteractionState();
-      if (!this.refract || !this.defs || typeof ResizeObserver === "undefined") return;
-
-      this.profile = this.buildProfile();
-      this.pending = new Set();
-      this.raf = 0;
-      this.observer = new ResizeObserver((entries) => {
-        entries.forEach((entry) => this.pending.add(entry.target));
-        if (!this.raf) {
-          this.raf = requestAnimationFrame(() => {
-            this.raf = 0;
-            this.pending.forEach((layer) => this.build(layer));
-            this.pending.clear();
-          });
-        }
-      });
-      this.surfaces.forEach((surface, i) => {
-        const layer = surface.querySelector(".glass-distortion");
-        if (!layer) return;
-        surface.dataset.lgId = `lg-filter-${i}`;
-        this.observer.observe(layer);
-      });
-    }
-
-    supportsRefraction() {
-      const ua = navigator.userAgent || "";
-      const chromium = /Chrome\/|Chromium\//.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS/.test(ua);
-      return chromium && Boolean(window.CSS?.supports?.("backdrop-filter", 'url("#x")'));
-    }
-
-    // Lateral ray displacement across the bezel, normalised to 0..1 (index 0 = outer edge).
-    buildProfile() {
-      const steps = 128;
-      const n = 1.5;
-      const slopeGain = 1.1;
-      const raw = new Float32Array(steps);
-      let max = 0;
-      for (let i = 0; i < steps; i += 1) {
-        const x = Math.min(1, Math.max(0.002, i / (steps - 1)));
-        const slope = Math.pow(1 - x, 3) * Math.pow(1 - Math.pow(1 - x, 4), -0.75);
-        const theta = Math.atan(slope * slopeGain);
-        const refracted = Math.asin(Math.sin(theta) / n);
-        raw[i] = Math.tan(theta - refracted);
-        max = Math.max(max, raw[i]);
-      }
-      return raw.map((v) => v / max);
-    }
-
-    readRadii(layer, w, h) {
-      const cs = getComputedStyle(layer);
-      const limit = Math.min(w, h) / 2;
-      const px = (value) => {
-        const num = Number.parseFloat(value) || 0;
-        return Math.min(limit, value.includes("%") ? (num / 100) * Math.min(w, h) : num);
-      };
-      return {
-        tl: px(cs.borderTopLeftRadius),
-        tr: px(cs.borderTopRightRadius),
-        br: px(cs.borderBottomRightRadius),
-        bl: px(cs.borderBottomLeftRadius),
-      };
-    }
-
-    build(layer) {
-      const surface = layer.parentElement;
-      const id = surface?.dataset.lgId;
-      const w = layer.offsetWidth;
-      const h = layer.offsetHeight;
-      if (!id || w < 8 || h < 8) return;
-      const key = `${w}x${h}`;
-      if (surface.dataset.lgKey === key) return;
-      surface.dataset.lgKey = key;
-
-      const radii = this.readRadii(layer, w, h);
-      const rootStyle = getComputedStyle(document.documentElement);
-      // --glass-distortion (default 56) scales how hard the rim bends the backdrop.
-      const strength = Math.min(1.6, Math.max(0.5, (parseFloat(rootStyle.getPropertyValue("--glass-distortion")) || 56) / 56));
-      // The whole pill height is lens bezel, so the content bends across the full rim.
-      const bezel = Math.min(h * 0.5, 36);
-      // Never sample further than the element is tall (stays inside the backdrop image).
-      const shift = Math.min(h * 0.5, bezel * 1.05 * strength) * 2;
-      const mapUrl = this.renderMap(w, h, radii, bezel);
-      if (!mapUrl) return;
-
-      const NS = "http://www.w3.org/2000/svg";
-      let filter = this.defs.querySelector(`#${id}`);
-      if (!filter) {
-        filter = document.createElementNS(NS, "filter");
-        filter.setAttribute("id", id);
-        filter.setAttribute("color-interpolation-filters", "sRGB");
-        filter.setAttribute("filterUnits", "userSpaceOnUse");
-        filter.setAttribute("primitiveUnits", "userSpaceOnUse");
-        // Chromatic aberration: R, G and B are refracted with slightly different strength,
-        // isolated per channel, then screen-blended back together (colour fringes on the rim).
-        filter.innerHTML = `
-          <feImage class="lg-map" result="map" preserveAspectRatio="none"/>
-          <feDisplacementMap class="lg-r" in="SourceGraphic" in2="map" xChannelSelector="R" yChannelSelector="G" result="dr"/>
-          <feColorMatrix in="dr" type="matrix" values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0" result="r"/>
-          <feDisplacementMap class="lg-g" in="SourceGraphic" in2="map" xChannelSelector="R" yChannelSelector="G" result="dg"/>
-          <feColorMatrix in="dg" type="matrix" values="0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0" result="g"/>
-          <feDisplacementMap class="lg-b" in="SourceGraphic" in2="map" xChannelSelector="R" yChannelSelector="G" result="db"/>
-          <feColorMatrix in="db" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0" result="b"/>
-          <feBlend in="r" in2="g" mode="screen" result="rg"/>
-          <feBlend in="rg" in2="b" mode="screen"/>`;
-        this.defs.appendChild(filter);
-      }
-      filter.setAttribute("x", "0");
-      filter.setAttribute("y", "0");
-      filter.setAttribute("width", String(w));
-      filter.setAttribute("height", String(h));
-      const image = filter.querySelector(".lg-map");
-      image.setAttribute("x", "0");
-      image.setAttribute("y", "0");
-      image.setAttribute("width", String(w));
-      image.setAttribute("height", String(h));
-      image.setAttribute("href", mapUrl);
-      filter.querySelector(".lg-r").setAttribute("scale", String(shift));
-      filter.querySelector(".lg-g").setAttribute("scale", String(shift * 0.95));
-      filter.querySelector(".lg-b").setAttribute("scale", String(shift * 0.9));
-      surface.style.setProperty("--lg-filter", `url(#${id})`);
-    }
-
-    renderMap(w, h, radii, bezel) {
-      const canvas = document.createElement("canvas");
-      canvas.width = w;
-      canvas.height = h;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return "";
-      const img = ctx.createImageData(w, h);
-      const data = img.data;
-      const hw = w / 2;
-      const hh = h / 2;
-      const last = this.profile.length - 1;
-
-      for (let y = 0; y < h; y += 1) {
-        const py = y + 0.5 - hh;
-        for (let x = 0; x < w; x += 1) {
-          const px = x + 0.5 - hw;
-          const r = px < 0 ? (py < 0 ? radii.tl : radii.bl) : (py < 0 ? radii.tr : radii.br);
-          const qx = Math.abs(px) - (hw - r);
-          const qy = Math.abs(py) - (hh - r);
-          let depth;
-          let nx = 0;
-          let ny = 0;
-          if (qx > 0 && qy > 0) {
-            const len = Math.hypot(qx, qy) || 1;
-            depth = r - len;
-            nx = (Math.sign(px) * qx) / len;
-            ny = (Math.sign(py) * qy) / len;
-          } else if (qx > qy) {
-            depth = hw - Math.abs(px);
-            nx = Math.sign(px);
-          } else {
-            depth = hh - Math.abs(py);
-            ny = Math.sign(py);
-          }
-          let vx = 0;
-          let vy = 0;
-          if (depth >= 0 && depth < bezel) {
-            const mag = this.profile[Math.min(last, Math.round((depth / bezel) * last))];
-            vx = -nx * mag;   // sample from further inside: rim magnifies/bends content inward
-            vy = -ny * mag;
-          }
-          const i = (y * w + x) * 4;
-          data[i] = Math.round(127.5 + 127.5 * vx);
-          data[i + 1] = Math.round(127.5 + 127.5 * vy);
-          data[i + 2] = 128;
-          data[i + 3] = 255;
-        }
-      }
-      ctx.putImageData(img, 0, 0);
-      return canvas.toDataURL("image/png");
-    }
-
-    bindInteractionState() {
-      this.surfaces.forEach((surface) => {
-        const release = () => surface.classList.remove("is-pressed");
-        let frame = 0;
-        surface.addEventListener("pointerdown", () => surface.classList.add("is-pressed"), { passive: true });
-        surface.addEventListener("pointermove", (event) => {
-          if (event.pointerType === "touch" || frame || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-          frame = requestAnimationFrame(() => {
-            frame = 0;
-            const box = surface.getBoundingClientRect();
-            surface.style.setProperty("--mx", `${event.clientX - box.left}px`);
-            surface.style.setProperty("--my", `${event.clientY - box.top}px`);
-          });
-        }, { passive: true });
-        window.addEventListener("pointerup", release, { passive: true });
-        window.addEventListener("pointercancel", release, { passive: true });
-        surface.addEventListener("pointerleave", () => {
-          release();
-          surface.style.removeProperty("--mx");
-          surface.style.removeProperty("--my");
-        }, { passive: true });
-      });
-    }
-  }
 
   function esc(val) {
     return String(val ?? "")
@@ -729,6 +516,23 @@
     return order.find((v) => isViewEnabled(v)) || "orders";
   }
 
+  function syncRefractionControl() {
+    const slider = $("#studio-refraction");
+    if (!slider) return;
+    const mode = document.documentElement.dataset.lg;
+    const disabled = mode !== "refract" && mode !== "art";
+    slider.disabled = disabled;
+    slider.value = String(state.custom.refraction);
+    slider.setAttribute("aria-valuetext", state.custom.refraction + "%");
+    $("#studio-refraction-value").textContent = disabled ? "O‘chiq" : state.custom.refraction + "%";
+    $("#studio-glass-hint").textContent = state.custom.glassEffect === "solid"
+      ? "Panellar orqasidagi kontent ko‘rinmaydi."
+      : mode === "solid" ? "Qurilmada shaffoflik cheklangan."
+      : mode === "art" ? "Linza fon rasmlarini chetlarda egib ko‘rsatadi."
+      : disabled ? "Bu brauzerda oddiy shaffof panel ko‘rsatiladi."
+      : "Sahifani aylantirganda fon panel chetlarida egilib ko‘rinadi.";
+  }
+
   function applyCustomization(save = true) {
     const cfg = state.custom;
     const root = document.documentElement;
@@ -758,10 +562,7 @@
     } else {
       root.removeAttribute("data-motion");
     }
-    const blurPx = Number(cfg.blurPx ?? 18);
-    const navBlurPx = Math.min(24, Math.max(8, blurPx * (2 / 3)));
-    root.style.setProperty("--glass-card-blur", `${blurPx}px`);
-    root.style.setProperty("--glass-blur", `${navBlurPx}px`);
+    glass?.configure(cfg.glassEffect, cfg.refraction);
 
     const bgHex = THEME_BG_MAP[resolvedScheme]?.[cfg.theme] || (resolvedScheme === "dark" ? "#0B0D13" : "#FAF6F0");
     $("#meta-theme-color")?.setAttribute("content", bgHex);
@@ -836,13 +637,12 @@
     $$("#studio-glass-tabs [data-glass-style]").forEach((b) =>
       b.classList.toggle("is-active", b.dataset.glassStyle === cfg.glassStyle)
     );
-    $$("#studio-glass-effect-tabs [data-glass-effect]").forEach((b) =>
-      b.classList.toggle("is-active", b.dataset.glassEffect === (cfg.glassEffect || "liquid"))
-    );
-    const blurSlider = $("#studio-blur-slider");
-    if (blurSlider) blurSlider.value = String(cfg.blurPx ?? 18);
-    const blurVal = $("#studio-blur-val");
-    if (blurVal) blurVal.textContent = `${cfg.blurPx ?? 18} px`;
+    $$("#studio-glass-effect-tabs [data-glass-effect]").forEach((b) => {
+      const selected = b.dataset.glassEffect === cfg.glassEffect;
+      b.classList.toggle("is-active", selected);
+      b.setAttribute("aria-pressed", String(selected));
+    });
+    syncRefractionControl();
 
     $$("#studio-radius-tabs [data-radius-style]").forEach((b) =>
       b.classList.toggle("is-active", b.dataset.radiusStyle === cfg.radius)
@@ -3928,10 +3728,12 @@
       });
     });
 
-    $("#studio-blur-slider")?.addEventListener("input", (e) => {
-      state.custom.blurPx = Number(e.target.value);
-      applyCustomization(true);
+    $("#studio-refraction")?.addEventListener("input", (e) => {
+      state.custom.refraction = Number(e.target.value);
+      glass?.configure(state.custom.glassEffect, state.custom.refraction);
+      syncRefractionControl();
     });
+    $("#studio-refraction")?.addEventListener("change", () => applyCustomization(true));
 
     $$("#studio-radius-tabs [data-radius-style]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -4082,7 +3884,11 @@
 
   document.body.classList.add("is-loading");
   setupViewport();
-  new LiquidGlassNav();
+  const lite = (navigator.deviceMemory && navigator.deviceMemory <= 4)
+    || (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4)
+    || navigator.connection?.saveData;
+  document.documentElement.toggleAttribute("data-lite", Boolean(lite));
+  const glass = window.FStarsGlass?.mount(syncRefractionControl);
   bindEvents();
   setupInfiniteScroll();
   applyCustomization(false);
