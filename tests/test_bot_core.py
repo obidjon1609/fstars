@@ -209,6 +209,17 @@ class PricingServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(updated)
         self.assertEqual(texts.settings["stars_price"], "306")
 
+    async def test_two_som_surcharge_and_manual_override(self):
+        api = FakeGifterService({"ok":True, "result":{"price_per_star":"208","currency":"UZS"}})
+        texts = FakeTextService({"auto_price_enabled":"1","price_markup_percent":"0",
+                                 "stars_api_surcharge_uzs":"2","stars_price":"100"})
+        prices = PricingService(api,texts)
+        self.assertTrue(await prices.sync_stars_price())
+        self.assertEqual(texts.settings["stars_price"],"210")
+        texts.settings.update(auto_price_enabled="0",stars_price="215")
+        self.assertFalse(await prices.sync_stars_price())
+        self.assertEqual(texts.settings["stars_price"],"215")
+
     def test_nft_markup_modes(self) -> None:
         percent_settings = FakeTextService(
             {"nft_markup_mode": "percent", "nft_markup_percent": "35"}
@@ -698,6 +709,9 @@ class BugfixAndUiTests(unittest.IsolatedAsyncioTestCase):
 
                 self.assertTrue(build_welcome_rich_message("Ali", "Hi", 250, 1).blocks)
                 self.assertTrue(build_help_rich_message().blocks)
+                for panel in (build_help_rich_message(), build_welcome_rich_message("Ali", "Hi", 250, 1),
+                              build_support_ticket_rich_message(1, 2, "Yordam")):
+                    self.assertFalse(any(block.type == "buttons" for block in panel.blocks))
                 self.assertTrue(
                     build_loyalty_rich_message(
                         250_000,

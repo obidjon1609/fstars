@@ -3,7 +3,6 @@ from typing import Any
 from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError
 from aiogram.types import (
-    InputRichBlockButtons,
     InputRichBlockDetails,
     InputRichBlockDivider,
     InputRichBlockFooter,
@@ -13,7 +12,6 @@ from aiogram.types import (
     InputRichMessage,
     Message,
     RichBlockTableCell,
-    RichMessageButton,
     RichTextBold,
     RichTextCode,
     RichTextItalic,
@@ -45,15 +43,6 @@ def _as_rich_list(value: RichTextUnion | list[Any]) -> list[Any]:
     return value if isinstance(value, list) else [value]
 
 
-def _button_rows(
-    buttons: list[RichMessageButton], per_row: int = 2
-) -> list[InputRichBlockButtons]:
-    return [
-        InputRichBlockButtons(align="center", buttons=buttons[i : i + per_row])
-        for i in range(0, len(buttons), per_row)
-    ]
-
-
 def _kv_table(
     pairs: list[tuple[str, str]],
     *,
@@ -80,7 +69,6 @@ def build_panel_rich_message(
     kv: list[tuple[str, str]] | None = None,
     paragraphs: list[RichTextUnion | list[Any]] | None = None,
     details: tuple[RichTextUnion | list[Any], RichTextUnion | list[Any]] | None = None,
-    buttons: list[RichMessageButton] | None = None,
     footer: RichTextUnion | list[Any] | None = None,
 ) -> InputRichMessage:
     blocks: list[Any] = [
@@ -102,8 +90,6 @@ def build_panel_rich_message(
                 blocks=[InputRichBlockParagraph(text=_as_rich_list(body))],
             )
         )
-    if buttons:
-        blocks.append(InputRichBlockButtons(align="center", buttons=buttons))
     if footer is not None:
         blocks.append(InputRichBlockFooter(text=_as_rich_list(footer)))
     return InputRichMessage(blocks=blocks)
@@ -140,11 +126,6 @@ def _strip_rich_custom_emojis(rich_message: InputRichMessage) -> InputRichMessag
             ]
         if hasattr(block, "blocks") and block.blocks is not None:
             updates["blocks"] = [_clean_block(b) for b in block.blocks]
-        if hasattr(block, "buttons") and block.buttons is not None:
-            updates["buttons"] = [
-                btn.model_copy(update={"text": _clean_rt(btn.text)})
-                for btn in block.buttons
-            ]
         return block.model_copy(update=updates) if updates else block
 
     return rich_message.model_copy(
@@ -314,25 +295,6 @@ def build_welcome_rich_message(
                 )
             ],
         ),
-        InputRichBlockButtons(
-            align="center",
-            buttons=[
-                RichMessageButton(
-                    text=[rich_ce("chart"), " Jonli kabinet"],
-                    callback_data="open_widget:cabinet",
-                    style="primary",
-                ),
-                RichMessageButton(
-                    text=[rich_ce("bag"), " Buyurtmalar"],
-                    callback_data="open_widget:orders",
-                ),
-                RichMessageButton(
-                    text=[rich_ce("star"), " Stars kalkulyator"],
-                    callback_data="open_widget:stars_calc",
-                    style="success",
-                ),
-            ],
-        ),
         InputRichBlockFooter(
             text=[rich_ce("fire"), " Quyidagi menyudan bo‘limni tanlang"]
         ),
@@ -381,34 +343,7 @@ def build_help_rich_message() -> InputRichMessage:
                     ],
                 ],
             ),
-            InputRichBlockButtons(
-                align="center",
-                buttons=[
-                    RichMessageButton(
-                        text=[rich_ce("chart"), " Jonli kabinet"],
-                        callback_data="open_widget:cabinet",
-                        style="primary",
-                    ),
-                    RichMessageButton(
-                        text=[rich_ce("bag"), " Buyurtmalarim"],
-                        callback_data="open_widget:orders",
-                    ),
-                    RichMessageButton(
-                        text=[rich_ce("star"), " Stars kalkulyator"],
-                        callback_data="open_widget:stars_calc",
-                        style="success",
-                    ),
-                    RichMessageButton(
-                        text=[rich_ce("speech"), " Operatorga yozish"],
-                        callback_data="support:new",
-                    ),
-                    RichMessageButton(
-                        text=[rich_ce("gift"), " Promokod"],
-                        callback_data="promo:enter",
-                    ),
-                ],
-            ),
-            InputRichBlockFooter(text=[rich_ce("sparkle"), " Yordam kerak bo‘lsa, tugmani bosing"]),
+            InputRichBlockFooter(text=[rich_ce("sparkle"), " Yordam uchun /support buyrug‘ini yuboring"]),
         ]
     )
 
@@ -464,16 +399,6 @@ def build_loyalty_rich_message(
             InputRichBlockParagraph(
                 text=["Darajangiz xaridlaringiz jami qiymatiga qarab yangilanadi."]
             ),
-            InputRichBlockButtons(
-                align="center",
-                buttons=[
-                    RichMessageButton(
-                        text=[rich_ce("chart"), " Jonli kabinet"],
-                        callback_data="open_widget:cabinet",
-                        style="primary",
-                    ),
-                ],
-            ),
             InputRichBlockFooter(text=[rich_ce("trophy"), " Xaridlar bilan keyingi darajaga chiqing"]),
         ]
     )
@@ -498,21 +423,6 @@ def build_support_ticket_rich_message(
                 ],
             ),
             InputRichBlockParagraph(text=[body]),
-            InputRichBlockButtons(
-                align="center",
-                buttons=[
-                    RichMessageButton(
-                        text=[rich_ce("write"), " Javob yozish"],
-                        callback_data=f"support_reply:{ticket_id}",
-                        style="primary",
-                    ),
-                    RichMessageButton(
-                        text=[rich_ce("check"), " Yopish"],
-                        callback_data=f"support_close:{ticket_id}",
-                        style="success",
-                    ),
-                ],
-            ),
         ]
     )
 
@@ -585,27 +495,6 @@ def build_cabinet_rich_message(
                 ],
             ],
         ),
-        *_button_rows(
-            [
-                RichMessageButton(
-                    text=[rich_ce("chart"), " Jonli Vidjet"],
-                    callback_data="open_widget:cabinet",
-                    style="primary",
-                ),
-                RichMessageButton(
-                    text=[rich_ce("bag"), " Buyurtmalar vidjeti"],
-                    callback_data="open_widget:orders",
-                ),
-                RichMessageButton(
-                    text=[rich_ce("trophy"), " Sodiqlik darajasi"],
-                    callback_data="open_loyalty",
-                ),
-                RichMessageButton(
-                    text=[rich_ce("gift"), " Promokod"],
-                    callback_data="promo:enter",
-                ),
-            ]
-        ),
         InputRichBlockFooter(
             text=[rich_ce("sparkle"), " Balansingiz barcha xizmatlar uchun avtomatik qo‘llanadi"]
         ),
@@ -676,16 +565,6 @@ def build_orders_rich_message(orders: list[dict[str, Any]]) -> InputRichMessage:
             InputRichBlockFooter(
                 text=[rich_ce("memo"), f" Jami ko‘rsatildi: {len(orders)} ta buyurtma"]
             ),
-            InputRichBlockButtons(
-                align="center",
-                buttons=[
-                    RichMessageButton(
-                        text=[rich_ce("refresh"), " Jonli kuzatish"],
-                        callback_data="open_widget:orders",
-                        style="primary",
-                    )
-                ],
-            ),
         ]
     )
     return InputRichMessage(blocks=blocks)
@@ -720,16 +599,6 @@ def build_top_rich_message(top_users: list[dict[str, Any]]) -> InputRichMessage:
                 text=[rich_ce("trophy"), " ", RichTextBold(text="Eng faol xaridorlar (Top 10)")],
             ),
             InputRichBlockTable(is_bordered=True, is_striped=True, is_compact=True, cells=rows),
-            InputRichBlockButtons(
-                align="center",
-                buttons=[
-                    RichMessageButton(
-                        text=[rich_ce("chart"), " Jonli kabinet"],
-                        callback_data="open_widget:cabinet",
-                        style="primary",
-                    ),
-                ],
-            ),
             InputRichBlockFooter(
                 text=[rich_ce("crown"), " Ko‘proq xarid qiling va Top reytingdan joy oling!"]
             ),
@@ -827,16 +696,6 @@ def build_admin_stats_rich_message(
                         _cell([rich_ce("star"), " Post Star narxi"], is_header=True),
                         _cell(RichTextBold(text=f"{stars_price:,} so‘m")),
                     ],
-                ],
-            ),
-            InputRichBlockButtons(
-                align="center",
-                buttons=[
-                    RichMessageButton(
-                        text=[rich_ce("chart"), " Admin Jonli Vidjet"],
-                        callback_data="open_widget:admin_stats",
-                        style="primary",
-                    ),
                 ],
             ),
             InputRichBlockFooter(

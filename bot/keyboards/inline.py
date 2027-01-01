@@ -462,7 +462,7 @@ def admin_product_item_keyboard(
 ) -> InlineKeyboardMarkup:
     toggle_label = "O‘chirish" if is_active == 1 else "Yoqish"
     actions = []
-    if category != "stars":
+    if category not in {"stars", "gift"}:
         actions.append(
             _build_inline_button(
                 text="Narxni o‘zgartirish",
@@ -804,8 +804,8 @@ APILARIM_SERVICES: tuple[tuple[str, str], ...] = (
 )
 
 
-def apilarim_nft_menu_keyboard(has_tc_link: bool = False) -> InlineKeyboardMarkup:
-    link_label = "Profil: tc:// ulangan" if has_tc_link else "Profilni ulash (tc://)"
+def apilarim_nft_menu_keyboard(connected: bool = False) -> InlineKeyboardMarkup:
+    link_label = "Telegram profili ulangan" if connected else "Telegram profilini ulash"
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
@@ -841,18 +841,18 @@ def apilarim_nft_menu_keyboard(has_tc_link: bool = False) -> InlineKeyboardMarku
     )
 
 
-def apilarim_profile_keyboard(has_tc_link: bool) -> InlineKeyboardMarkup:
+def apilarim_profile_keyboard(connected: bool) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = [
         [
             _build_inline_button(
-                text="tc:// havolani o‘zgartirish" if has_tc_link else "tc:// havola kiritish",
-                callback_data="apirm_tc_set",
+                text="Ulanishni tekshirish" if connected else "Telegram orqali tasdiqlash",
+                callback_data="apirm_tc_panel" if connected else "apirm_tc_set",
                 style="primary",
                 icon_custom_emoji_id=ce_id("key"),
             )
         ]
     ]
-    if has_tc_link:
+    if connected:
         rows.append(
             [
                 _build_inline_button(
@@ -874,12 +874,8 @@ def apilarim_profile_keyboard(has_tc_link: bool) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def apilarim_rent_profile_keyboard(has_tc_link: bool) -> InlineKeyboardMarkup:
-    display_label = (
-        "Profilga chiqarish bilan"
-        if has_tc_link
-        else "tc:// havola kiritib chiqarish"
-    )
+def apilarim_rent_profile_keyboard(connected: bool) -> InlineKeyboardMarkup:
+    display_label = "Profilga ulash va davom etish" if connected else "Telegram profilini ulash"
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
@@ -902,13 +898,12 @@ def apilarim_rent_profile_keyboard(has_tc_link: bool) -> InlineKeyboardMarkup:
 
 
 def apilarim_rentals_keyboard(
-    items: list[dict[str, Any]], has_tc_link: bool
+    items: list[dict[str, Any]], connected: bool
 ) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = []
     for idx, item in enumerate(items[:10]):
         name = str(item.get("nft_name") or item.get("title") or f"NFT #{idx + 1}")[:32]
-        displayed = int(item.get("displayed_count") or 0)
-        suffix = " ✓" if displayed > 0 else ""
+        suffix = " ✓" if item.get("displayed") is True else ""
         rows.append(
             [
                 _build_inline_button(
@@ -919,11 +914,11 @@ def apilarim_rentals_keyboard(
                 )
             ]
         )
-    if not has_tc_link:
+    if not connected:
         rows.append(
             [
                 _build_inline_button(
-                    text="tc:// havola kiritish",
+                    text="Telegram profilini ulash",
                     callback_data="apirm_tc_set",
                     icon_custom_emoji_id=ce_id("key"),
                 )

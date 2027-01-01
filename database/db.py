@@ -372,6 +372,33 @@ class DatabaseManager:
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
 
+            CREATE TABLE IF NOT EXISTS flow_payments (
+                uid TEXT PRIMARY KEY,
+                user_id INTEGER NOT NULL,
+                request_key TEXT NOT NULL,
+                signature TEXT NOT NULL,
+                state TEXT NOT NULL,
+                provider_id TEXT,
+                created_at INTEGER NOT NULL,
+                UNIQUE(user_id, request_key)
+            );
+            CREATE INDEX IF NOT EXISTS flow_in_flight ON flow_payments(user_id, state, signature);
+
+            CREATE TABLE IF NOT EXISTS bot_provider_pending (
+                uid TEXT PRIMARY KEY REFERENCES orders(order_uid) ON DELETE CASCADE,
+                submitted_at INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS rental_display (
+                user_id INTEGER NOT NULL,
+                nft_address TEXT NOT NULL,
+                order_id TEXT NOT NULL,
+                state TEXT NOT NULL,
+                expires INTEGER NOT NULL,
+                retry_at INTEGER NOT NULL,
+                PRIMARY KEY(user_id, nft_address, order_id)
+            );
+
             CREATE TABLE IF NOT EXISTS bot_texts (
                 key TEXT PRIMARY KEY,
                 category TEXT NOT NULL,

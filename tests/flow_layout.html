@@ -1,0 +1,154 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' data:; connect-src 'self'; base-uri 'self'">
+<title>FStars Flow layout tests</title>
+<style>
+body {margin:12px;color:#fafafa;background:#131313;font:15px/1.5 system-ui}
+iframe {display:block;border:0;margin-top:12px}
+pre {white-space:pre-wrap;color:#98ddb6}
+</style>
+<h1>FStars Flow</h1>
+<pre id="status" role="status">Checking viewports…</pre>
+<div id="preview"></div>
+<script>
+// Use a local server rooted at the repository. Test data never enters the app build.
+function offline() {
+  window.testErrors = [];
+  window.addEventListener("error",e=>window.testErrors.push(e.message));
+  window.addEventListener("unhandledrejection",e=>window.testErrors.push(String(e.reason)));
+  window.Telegram = {WebApp:{ready(){}, expand(){}, initDataUnsafe:{start_param:"rent"},
+    safeAreaInset:{top:20,bottom:22},contentSafeAreaInset:{top:18}, colorScheme:"dark"}};
+  window.fetch = async url=>{
+    const messages = {
+      "/api/v2/bootstrap":{user:{user_id:77},api_balance:{balance_uzs:12345678},pricing:{stars:{unit_uzs:100},premium:[{months:3,price_uzs:150000}]}},
+      "/api/v2/rent/gifts":{result:{items:Array.from({length:24},(_,index)=>({
+        nft_name:"Long collection name #123456789", nft_address:"test-" + index,
+        price_per_day_uzs:12345678,min_days:3,max_days:90,available:true,
+        collection_name:"Collection", model:"Long model for wrapping"
+      }))}},
+      "/api/v2/rent/collections":{result:{collections:[]}},
+      "/api/v2/rent/my":{result:{items:[]}},
+      "/api/v2/rent/tg/status":{result:{}},
+      "/api/v2/rent/quote":{result:{quote:{daily_uzs:12345678,days:3,rent_uzs:37037034}}},
+    };
+    const data=messages[url.split("?")[0]];
+    if(!data) throw new Error("Unexpected request " + url);
+    return {ok:true,status:200,text:async()=>JSON.stringify({ok:true,...data})};
+  };
+}
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const display=document.querySelector("#status");
+let scrollSample = "";
+async function measureScroll(w, d) {
+  const start=w.scrollY;
+  const distance=Math.min(1200,d.documentElement.scrollHeight-w.innerHeight-start);
+  if (distance < 1) return "No scroll range";
+  const frames=[];
+  const begin=performance.now();
+  while(frames.length<32 && performance.now()-begin<4000){
+    const stamp = await Promise.race([new Promise(resolve => w.requestAnimationFrame(resolve)), sleep(500)]);
+    if (stamp == null) break;
+    frames.push(stamp);
+    w.scrollTo({top:start+distance*frames.length/32, behavior:"instant"});
+  }
+  w.scrollTo({top:start,behavior:"instant"});
+  if (frames.length<32) return "Browser throttled, FPS unavailable";
+  const gaps=frames.slice(1).map((t,i)=>t-frames[i]);
+  const rate=Math.round(1000*gaps.length/(frames.at(-1)-frames[0]));
+  return "32 frames · "+rate+" fps · longest gap "+Math.round(Math.max(...gaps))+" ms";
+}
+async function run(){
+  const root=location.pathname.startsWith("/static/")?"/static/":"/webapp/static/";
+  const index=await (await fetch(root+"index.html")).text();
+  const html=index.replace(/<link[^>]*https:[^>]*>/g,"")
+    .replace(/<script src="https:[^>]*><\/script>/,()=>"<script>("+offline.toString()+")()<\/script>")
+    .replaceAll('="/static/', '="'+root);
+  const sizes=[[320,568],[360,740],[375,812],[430,932],[768,1024],[1024,768],[1280,800],[390,844]];
+  let passed=0;
+  display.textContent="";
+  const box=document.querySelector("#preview");
+  for(const [width,height] of sizes) {
+    const frame=document.createElement("iframe");
+    frame.width=width;frame.height=height;
+    const loaded=new Promise(resolve=>frame.onload=resolve);
+    frame.srcdoc=html;
+    box.replaceChildren(frame);
+    await loaded;
+    await sleep(680);
+    const w=frame.contentWindow, d=w.document, $=s=>d.querySelector(s);
+    const failures = w.testErrors || ["bootstrap"];
+    const check=(condition,msg)=>{if(!condition) failures.push(msg);};
+    const fits=(el)=>el && el.scrollWidth<=el.clientWidth+1 && el.scrollHeight<=el.clientHeight+1;
+    const rect=el=>el.getBoundingClientRect();
+    const dock=$("#mobile-dock");
+    const card=$(".flow-rent-card");
+    const mode = d.documentElement.dataset.lg;
+    check(["refract","clear","art","solid"].includes(mode), "missing lens renderer");
+    for (const panel of d.querySelectorAll(".liquid-glass-nav")) {
+      if (!panel.offsetWidth) continue;
+      const style=w.getComputedStyle(panel);
+      check(style.boxShadow==="none" && !parseFloat(style.borderTopWidth),"rim "+panel.id);
+      check(!/blur/.test(style.backdropFilter+style.filter),"frost "+panel.id);
+      if (mode==="refract" || mode==="art") {
+        const id=style.getPropertyValue("--lg-filter").match(/lg-filter-\d+/)?.[0];
+        const filter=id && d.getElementById(id);
+        check(filter?.querySelectorAll(".lg-lens").length===1,"missing lens "+panel.id);
+        if (mode==="refract") check(style.backdropFilter.includes(id),"backdrop "+panel.id);
+      }
+    }
+    check(!!card,"missing card");
+    check(w.getComputedStyle($("#rent-gifts-grid")).gridTemplateColumns.split(" ").length===3,"three NFT columns");
+    check(!$("#rent-gifts-grid").textContent.includes("Ijara e’loni"),"generic listing badge");
+    check(d.documentElement.scrollWidth<=width+1,"horizontal overflow");
+    if(card) {
+      card.scrollIntoView({block:"center",behavior:"instant"});
+      await sleep(180);
+      for(const selector of [".product-title",".product-price",".product-action-btn"]) {
+        const el=card.querySelector(selector);
+        check(fits(el),selector+" overflow");
+        check(rect(el).right<=rect(card).right+1,selector+" clipping");
+      }
+      check(rect(card.querySelector("button.product-action-btn")).height>=44,"CTA height");
+      const header=$(".top-bar"), balance=$("#top-balance-value");
+      check(rect(header).top>=37,"top safe area");
+      check(rect(balance).right <= rect(header).right + 1 && fits(balance),"balance fit");
+      check([...d.querySelectorAll(".top-utilities button")].every(el=>rect(el).height>=44 && rect(el).width>=44),"top targets");
+      if (width<1024) {
+        check(rect(dock).bottom<=height-22,"bottom safe area "+Math.round(height-rect(dock).bottom)+"px");
+        check(w.getComputedStyle(dock.parentElement).transform==="none","dock has transformed parent");
+        check(rect(dock).width<=width+1,"dock width");
+        check([...d.querySelectorAll(".dock-btn")].every(el=>rect(el).width>=44 && rect(el).height>=44),"dock targets");
+      }
+      if(width===390) scrollSample = await measureScroll(w,d);
+      w.scrollTo({top:d.documentElement.scrollHeight,behavior:"instant"});
+      await sleep(140);
+      const last=d.querySelector(".flow-rent-card:last-child .product-action-btn");
+      if(width<1024 && last) check(rect(last).bottom<=rect(dock).top+1,"last CTA behind dock "+Math.round(rect(last).bottom-rect(dock).top)+"px");
+      card.querySelector(".product-action-btn").click();
+      await sleep(420);
+      const dlg=$("#action-sheet"), body=$("#sheet-body");
+      check(dlg.open && rect(dlg).top>=37 && rect(dlg).bottom<=height+1,"sheet bounds "+Math.round(rect(dlg).top)+"…"+Math.round(rect(dlg).bottom));
+      check(body.scrollWidth<=body.clientWidth+1,"sheet width");
+      body.scrollTop=body.scrollHeight;
+      check(!!$("#sheet-rent-buy") && rect($("#sheet-rent-buy")).bottom<=rect(dlg).bottom+1,"sheet action");
+      const reviewButton=$("#sheet-rent-buy");
+      if (reviewButton && !reviewButton.disabled) {
+        reviewButton.click();
+        await sleep(100);
+        const review=$("#rent-review");
+        check(!review.hidden && review.textContent.replace(/\s/g,"").includes("37037034"),"review total");
+        check(body.scrollWidth<=body.clientWidth+1 && fits(reviewButton),"review fit");
+      } else failures.push("no verified quote");
+      dlg.close();
+      await sleep(260);
+      card.scrollIntoView({block:"center",behavior:"instant"});
+    }
+    if (!failures.length) passed++;
+    display.textContent+=width+" × "+height+"  "+(failures.length?failures.join(", "):"PASS")+"\n";
+  }
+  display.textContent+="Completed "+passed+"/"+sizes.length+"\n390 px scroll · "+scrollSample;
+  document.title="FStars Flow "+passed+"/"+sizes.length;
+  window.scrollTo({top:0,behavior:"instant"});
+}
+run().catch(err=>{display.textContent+="\n"+err.stack;});
+</script>

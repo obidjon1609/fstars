@@ -1,0 +1,58 @@
+name: FStars Flow glass checks
+on:
+  push:
+    branches: [main, feature/fstars-flow-ux-6ed3908, feature/flow-pricing-and-rental]
+    paths:
+      - 'webapp/static/**'
+      - '**/*.py'
+      - 'webapp/live_frontend.py'
+      - 'webapp/check_release.py'
+      - 'Dockerfile.web'
+      - 'tests/**'
+      - '.github/workflows/flow-glass.yml'
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test web controls and navigation
+        run: |
+          npm install --no-save --no-package-lock --ignore-scripts jsdom@29 playwright-core@1 pngjs@7
+          for src in webapp/static/*.js; do node --check "$src"; done
+          node --test --test-reporter=spec tests/*.cjs
+      - name: Compare refraction pixels and test eight layouts
+        if: ${{ !cancelled() }}
+        run: CHROME_BIN="$(command -v google-chrome)" node tests/glass.chromium.mjs
+      - name: Test bot and WebApp with temporary databases
+        if: ${{ !cancelled() }}
+        run: |
+          python -m pip install -q -r requirements.txt
+          python -m compileall -q main.py bot database services webapp
+          python -c "import main"
+          python -m unittest discover -s tests
+  webkit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check the artwork lens in WebKit
+        run: |
+          npm install --no-save --no-package-lock --ignore-scripts playwright-core@1 pngjs@7
+          npx playwright-core install --with-deps webkit
+          node tests/glass.chromium.mjs --webkit

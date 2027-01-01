@@ -26,7 +26,7 @@ from config import Config
 from database.db import LEGACY_DEFAULT_BOT_TEXTS
 from database.repositories import OrderRepository, UserRepository
 from services.apilarim_service import ApilarimService
-from services.pricing_service import getStarsPrice
+from services.pricing_service import getStarsPrice, gift_units
 from services.text_service import TextService
 
 
@@ -64,12 +64,7 @@ def _gift_emoji(gift: dict[str, Any]) -> str:
 
 
 def _gift_stars(gift: dict[str, Any]) -> int:
-    value = gift.get("stars")
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return 0
-    if value <= 0 or int(value) != value:
-        return 0
-    return int(value)
+    return gift_units(gift)
 
 
 def _sell_price(gift: dict[str, Any], text_service: TextService) -> int:
@@ -434,12 +429,21 @@ async def process_gift_recipient(
     order_repo: OrderRepository,
     user_repo: UserRepository,
     text_service: TextService,
+    apilarim_service: ApilarimService,
 ) -> None:
     data = await state.get_data()
     selected = data.get("selected_gift") or {}
     gift_id = str(selected.get("gift_id") or "")
-    stars = int(selected.get("stars") or 0)
+    latest = await apilarim_service.get_gifts(force=True)
+    matches = [g for g in _extract_gifts(latest) if _gift_id(g) == gift_id
+               and g.get("purchasable") is not False and g.get("is_available") is not False]
+    stars = gift_units(matches[0]) if latest.get("ok") and len(matches) == 1 else 0
     price_uzs = stars * getStarsPrice(text_service)
+    if price_uzs != selected.get("price_uzs"):
+        await state.clear()
+        await safe_answer(message, "Gift narxi o‘zgardi yoki tasdiqlanmadi. Sovg‘ani qayta tanlang.",
+                          reply_markup=main_menu_keyboard(text_service))
+        return
     if not gift_id or price_uzs <= 0:
         await state.clear()
         await safe_answer(

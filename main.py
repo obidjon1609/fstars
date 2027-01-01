@@ -12,6 +12,7 @@ from aiogram.types import BotCommand, FSInputFile, MenuButtonWebApp, WebAppInfo
 from bot.handlers import get_main_router
 from bot.ui.custom_emojis import ce
 from config import Config, load_config
+from database.volume_start import protect_volume
 from database import (
     AdminRepository,
     AuditRepository,
@@ -36,6 +37,7 @@ from services import (
     TonService,
 )
 from services.pricing_service import sync_star_prices
+from services import rental_display
 from webapp.server import create_app, start_server, stop_server
 
 
@@ -97,6 +99,7 @@ async def main() -> None:
     if not config.bot_token:
         raise RuntimeError("BOT_TOKEN is missing in environment")
 
+    await protect_volume(config)
     db = DatabaseManager(config.db_path)
     await db.connect()
 
@@ -140,7 +143,7 @@ async def main() -> None:
         apilarim_service=apilarim_service,
         admin_service=admin_service,
     )
-    pricing_service = PricingService(gifter_service, text_service, product_repo)
+    pricing_service = PricingService(gifter_service, text_service, product_repo, apilarim_service)
     ton_service = TonService(
         ton_api_url=config.ton_api_url,
         ton_api_key=config.ton_api_key,
@@ -237,15 +240,17 @@ async def main() -> None:
     )
 
     await order_service.resume_pending_polls(bot)
+    rental_task = asyncio.create_task(rental_display.run(db, apilarim_service))
     backup_task = asyncio.create_task(daily_backup_loop(bot, db, config))
     pricing_task = asyncio.create_task(pricing_service.run())
     try:
         await bot.delete_webhook()
         await dp.start_polling(bot)
     finally:
+        rental_task.cancel()
         backup_task.cancel()
         pricing_task.cancel()
-        await asyncio.gather(backup_task, pricing_task, return_exceptions=True)
+        await asyncio.gather(backup_task, pricing_task, rental_task, return_exceptions=True)
         await order_service.close()
         await apilarim_service.close()
         await ton_service.close()
