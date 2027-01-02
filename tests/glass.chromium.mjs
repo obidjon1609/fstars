@@ -94,6 +94,15 @@ try {
     await page.waitForSelector("#lg-filter-0 .lg-map",{state:"attached",timeout:4000});
     assert.equal(await page.locator("html").getAttribute("data-lg"),mode);
     const bars=[".top-bar",".mobile-dock"].map(selector=>page.locator(selector));
+    // A display:none sprite can leave the header with just the star's faint outline.
+    const logo = png.PNG.sync.read(await page.locator(".brand-squircle svg").screenshot());
+    let gold = 0;
+    for (let i = 0; i < logo.data.length; i += 4) {
+      const [r,g,b] = logo.data.subarray(i,i+3);
+      if (r > 200 && g > 100 && g < 210 && b < 80) gold++;
+    }
+    console.log("Gold star pixels", gold);
+    assert.ok(gold >= 60, "Missing filled FStars emblem");
     // Position the selection using the actual button geometry, without app startup.
     for(const index of [0,2,1]) {
       const position=await page.evaluate(async index=>{
