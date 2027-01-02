@@ -1,6 +1,6 @@
 import os
 from pathlib import Path
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from types import SimpleNamespace as NS
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import patch, AsyncMock
@@ -30,6 +30,32 @@ class CutoverTests(IsolatedAsyncioTestCase):
         chat.type="private"
         reply.text="/start"
         self.assertIsNone(approved_snapshot(reply,901,202,now))
+
+    def test_previous_daily_and_manual_snapshots_require_fresh_direct_approval(self):
+        date = datetime.now(timezone.utc)
+        chat = NS(type="private", id=901)
+        doc = NS(file_name="bot_daily_backup.db", file_size=120000)
+        original = NS(chat=chat, from_user=NS(id=202), date=date-timedelta(days=1), document=doc)
+        message = NS(chat=chat, from_user=NS(id=901), date=date,
+                     text="/restore_fstars", reply_to_message=original)
+        def check():
+            return approved_snapshot(message, 901, 202, date.timestamp()+1)
+        self.assertIs(check(), doc)
+        doc.file_name = "bot_backup.db"
+        self.assertIs(check(), doc)
+        original.forward_origin = NS()
+        self.assertIsNone(check())
+        original.forward_origin = None
+        message.date = date - timedelta(minutes=11)
+        self.assertIsNone(check())
+        message.date = date
+        doc.file_name = "other.db"
+        self.assertIsNone(check())
+        doc.file_name = "bot_daily_backup.db"
+        original.from_user = NS(id=901)
+        self.assertIsNone(check())
+        message.reply_to_message = None
+        self.assertIsNone(check())
 
     async def test_closed_when_missing_volume_empty_or_corrupt(self):
         with TemporaryDirectory() as tmp, patch.dict(os.environ, FSTARS_PROTECT_DB="1",RAILWAY_VOLUME_MOUNT_PATH=tmp):

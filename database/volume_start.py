@@ -48,10 +48,14 @@ def approved_snapshot(message, admin, bot_id, now):
     original = message.reply_to_message
     if not original or original.chat.id != admin or not original.from_user or original.from_user.id != bot_id:
         return None
-    if not 0 <= now - message.date.timestamp() <= 600 or not 0 <= now - original.date.timestamp() <= 3600:
+    # An outage can outlast the backup interval. Require fresh approval, not a new
+    # snapshot from the stopped service. Only accept the bot's original document.
+    if not 0 <= now - message.date.timestamp() <= 600 or original.date > message.date:
+        return None
+    if getattr(original, "forward_origin", None) or getattr(message, "forward_origin", None):
         return None
     doc = original.document
-    if doc and doc.file_name == "bot_backup.db" and 0 < (doc.file_size or 0) <= 20*1024*1024:
+    if doc and doc.file_name in {"bot_backup.db", "bot_daily_backup.db"} and 0 < (doc.file_size or 0) <= 20*1024*1024:
         return doc
     return None
 
@@ -95,6 +99,7 @@ async def protect_volume(config):
                     doc = approved_snapshot(event.message, admin, bot.id, time.time())
                     if doc:
                         await install_snapshot(bot, doc, path)
+                        log.info("Restored bot-issued snapshot dated %s", event.message.reply_to_message.date.isoformat())
                         return
             except Exception as exc:
                 log.warning("FStars snapshot not ready (%s)", type(exc).__name__)
