@@ -193,8 +193,8 @@ try {
     assert.equal(summary.modes.every(m=>m[1]),true);
     assert.equal(summary.modes[0][2],"0px");
     assert.deepEqual(summary.errs,[]);
-    for (const [i,h] of [56,58,52,44].entries()) {
-      assert.ok(Math.abs(summary.sizes[i][1]-h)<=1,"Figma height "+i);
+    for (const [i,h] of [52,52,52,44].entries()) {
+      assert.ok(Math.abs(summary.sizes[i][1]-h)<=1,"Control height "+i);
       if(i<3) assert.equal(summary.sizes[i][0],366);
     }
   }

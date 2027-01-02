@@ -969,18 +969,6 @@ body.is-loading .app-shell {
   outline-offset: 2px;
 }
 
-html[data-scheme="dark"] #desktop-nav {
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--glass-track) 95%, #000000 5%) 0%,
-    color-mix(in srgb, var(--glass-track) 92%, rgba(255, 255, 255, 0.05)) 100%
-  );
-  border-color: rgba(255, 255, 255, 0.10);
-  box-shadow:
-    inset 0 1px 2px rgba(0, 0, 0, 0.42),
-    0 8px 18px -12px rgba(0, 0, 0, 0.55);
-}
-
 .tab-count {
   font-size: 11px;
   font-weight: 700;
@@ -3445,7 +3433,10 @@ html[data-dock="full"] .mobile-dock {
 }
 
 html[data-dock="icons"] .dock-btn span {
-  display: none;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
 }
 
 html[data-dock="icons"] .mobile-dock {
@@ -3454,8 +3445,8 @@ html[data-dock="icons"] .mobile-dock {
 }
 
 .dock-glider {
-  top: 5px;
-  bottom: 5px;
+  top: 4px;
+  bottom: 4px;
 }
 
 .dock-btn {
@@ -3467,8 +3458,8 @@ html[data-dock="icons"] .mobile-dock {
   background: transparent;
   color: var(--ink-secondary);
   font-family: inherit;
-  min-height: 46px;
-  padding: 4px 2px;
+  min-height: 44px;
+  padding: 2px;
   border-radius: 999px;
   display: flex;
   flex-direction: column;
@@ -3481,8 +3472,9 @@ html[data-dock="icons"] .mobile-dock {
 }
 
 .dock-btn span {
-  font-size: 9.5px;
-  font-weight: 700;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.15;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3501,10 +3493,8 @@ html[data-dock="icons"] .mobile-dock {
   color: var(--ink-primary);
 }
 
-.dock-btn.is-active svg {
-  color: var(--accent-color);
-  transform: scale(1.08) translateY(-1px);
-}
+.dock-btn:not(.is-active) .dock-solid,
+.dock-btn.is-active svg use { display: none; }
 
 .dock-btn:active {
   transform: scale(0.92);
@@ -4084,10 +4074,9 @@ html .liquid-glass-nav :is(.nav-segment, .dock-btn, .seg-btn):not(.is-active):no
   justify-content: space-between;
   gap: 2px;
   width: 100%;
-  padding: 5px;
+  padding: 4px;
 }
-.mobile-dock-content .dock-btn { gap: 2px; }
-.mobile-dock-content .dock-btn svg { width: 20px; height: 20px; }
+.mobile-dock-content .dock-btn svg { width: 22px; height: 22px; }
 html[data-dock="full"] .mobile-dock.liquid-glass-nav { border-radius: 18px 18px 0 0; }
 html[data-dock="full"] .mobile-dock-content { padding-inline: 8px; }
 

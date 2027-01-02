@@ -110,12 +110,23 @@ async function run(){
       }
       check(rect(card.querySelector("button.product-action-btn")).height>=44,"CTA height");
       const header=$(".top-bar"), balance=$("#top-balance-value");
+      check(parseFloat(w.getComputedStyle(header).borderTopLeftRadius)>=rect(header).height/2,"header capsule");
+      check(!/capture/i.test(header.textContent+dock.textContent),"unexpected Capture action");
       check(rect(header).top>=37,"top safe area");
       check(rect(balance).right <= rect(header).right + 1 && fits(balance),"balance fit");
       check([...d.querySelectorAll(".top-utilities button")].every(el=>rect(el).height>=44 && rect(el).width>=44),"top targets");
       if (width<1024) {
         check(rect(dock).bottom<=height-22,"bottom safe area "+Math.round(height-rect(dock).bottom)+"px");
         check(w.getComputedStyle(dock.parentElement).transform==="none","dock has transformed parent");
+        check(rect(dock).height===52 && parseFloat(w.getComputedStyle(dock).borderTopLeftRadius)>=26,"compact capsule");
+        const active=dock.querySelector('[aria-current="page"]');
+        const pill=rect($(".dock-glider"));
+        check(active && Math.abs(pill.left-rect(active).left)<1 && Math.abs(pill.width-rect(active).width)<1,"selection alignment");
+        for(const button of dock.querySelectorAll(".dock-btn")) {
+          check(fits(button.querySelector("span")), "dock label fit");
+          check((w.getComputedStyle(button.querySelector(".dock-solid")).display!=="none")===(button===active),"selected icon");
+          check((w.getComputedStyle(button.querySelector("use")).display==="none")===(button===active),"outline icon");
+        }
         check(rect(dock).width<=width+1,"dock width");
         check([...d.querySelectorAll(".dock-btn")].every(el=>rect(el).width>=44 && rect(el).height>=44),"dock targets");
       }

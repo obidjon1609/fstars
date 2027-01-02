@@ -41,8 +41,6 @@ html[data-scheme="dark"][data-theme="creamy"]:not([data-accent]) {
   --btn-primary-shadow: 0 4px 15px -8px rgb(217 164 65 / 55%);
   --accent-soft: rgb(217 164 65 / 15%);
 }
-html[data-scheme="dark"] .dock-btn.is-active { color: var(--accent-color); }
-html[data-scheme="dark"][data-theme="creamy"]:not([data-accent]) :is(.dock-btn.is-active, .dock-btn.is-active svg, .balance-ico) { color: #eabd62; }
 html[data-scheme="dark"][data-theme="creamy"] {
   --fg-obj-a: #e1d1af;
   --fg-obj-b: #d3933d;
@@ -72,6 +70,7 @@ body.is-loading .app-shell { transform: none; }
 html .top-bar.liquid-glass-nav {
   top: max(12px, var(--safe-top));
   margin-top: max(12px, var(--safe-top));
+  padding: 4px 6px 4px 10px;
   width: min(calc(100% - 2 * max(12px, var(--safe-x))), 1360px);
 }
 .top-bar .brand-lockup, .top-bar .glass-icon-btn, .top-bar .glass-balance-btn { min-height: 44px; }
@@ -80,8 +79,6 @@ html .top-bar.liquid-glass-nav {
 .top-bar .glass-balance-btn { flex-shrink: 1; min-width: 44px; }
 .top-bar .balance-value { white-space: normal; line-height: 1.22; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
 @media (max-width: 520px) {
-  html .top-bar.liquid-glass-nav { padding: 6px 9px; }
-  .top-bar .top-utilities { gap: 4px; }
   .top-bar .glass-balance-btn { gap: 4px; padding: 4px 8px; }
   .top-bar .top-bar-inner { gap: 6px; }
 }
@@ -93,12 +90,10 @@ html .top-bar.liquid-glass-nav {
   .top-bar .nav-segment { padding-inline: 7px; }
   .top-bar .brand-copy, .top-bar .balance-label { display: none; }
 }
-html .main-stage, html .top-bar { padding-inline: max(12px, var(--safe-x)); }
+html .main-stage { padding-inline: max(12px, var(--safe-x)); }
 html .main-stage { padding-bottom: var(--dock-gap); min-width: 0; }
 html .mobile-dock.liquid-glass-nav { bottom: calc(9px + var(--safe-bottom)); }
 html[data-dock="full"] .mobile-dock.liquid-glass-nav { bottom: 0; padding-bottom: calc(7px + var(--safe-bottom)); }
-html .dock-btn { min-height: 48px; min-width: 0; transition: transform 120ms, color 180ms; }
-html .dock-btn span { font-size: 11px; }
 html .back-top-btn { bottom: var(--dock-gap); }
 html .toast-stack { top: calc(12px + var(--safe-top)); }
 html[data-keyboard] .mobile-dock, html[data-keyboard] .back-top-btn { display: none; }
@@ -291,12 +286,53 @@ html[data-grid] .nft-grid .product-price-row { flex-wrap: wrap; min-width: 0; }
   }
   html[data-grid] .nft-grid .product-action-btn svg { display: none; }
 }
-html[data-scheme] .liquid-glass-nav :is(.nav-segment,.dock-btn,.seg-btn).is-active {
-  color: var(--ink-primary);
-}
-html[data-scheme="dark"] .liquid-glass-nav :is(.nav-glider,.dock-glider,.seg-glider),
-html[data-scheme="dark"] .top-bar .glass-icon-btn.is-active {
+html[data-scheme="dark"] .liquid-glass-nav .seg-glider {
   background: color-mix(in srgb, color-mix(in srgb, var(--accent-color) 48%, #141210) 65%, transparent);
+}
+
+/* One neutral capsule material, shared by the live and artwork lenses. */
+html[data-scheme="dark"] :is(.mobile-dock, .top-bar) {
+  --lens-fill: linear-gradient(180deg, rgb(53 53 55 / 70%), rgb(78 78 80 / 70%));
+  --lens-ink: #fafafa;
+  --lens-selection: linear-gradient(165deg, rgb(255 255 255 / 10%), rgb(255 255 255 / 19%));
+  --lens-button: rgb(255 255 255 / 8%);
+  --edge: rgb(255 255 255 / 34%);
+  --edge-soft: rgb(255 255 255 / 8%);
+}
+html[data-scheme="light"] :is(.mobile-dock, .top-bar) {
+  --lens-fill: linear-gradient(180deg, rgb(255 255 255 / 70%), rgb(219 221 225 / 70%));
+  --lens-ink: #202124;
+  --lens-selection: linear-gradient(165deg, rgb(255 255 255 / 80%), rgb(255 255 255 / 48%));
+  --lens-button: rgb(255 255 255 / 38%);
+  --edge: rgb(255 255 255 / 88%);
+  --edge-soft: rgb(33 37 43 / 14%);
+}
+html :is(.mobile-dock, .top-bar) { color: var(--lens-ink); }
+.top-bar :is(.glass-icon-btn, .glass-balance-btn, .balance-label, .balance-ico, .brand-sub),
+html .top-bar .glass-icon-btn.is-active,
+html .mobile-dock .dock-btn,
+html .top-bar #desktop-nav .nav-segment { color: var(--lens-ink); }
+.top-bar .brand-squircle { border-radius: 50%; }
+.top-bar .glass-icon-btn { position: relative; background: transparent; }
+.top-bar .glass-icon-btn svg { width: 20px; height: 20px; }
+.top-bar .brand-lockup { gap: 6px; }
+.top-bar .top-utilities { gap: 2px; }
+
+/* A fine directional edge follows the capsule without casting a halo. */
+@supports (mask-composite: exclude) or (-webkit-mask-composite: xor) {
+  :is(.top-bar, .mobile-dock, .nav-glider, .dock-glider,
+      .top-bar .glass-balance-btn, .top-bar .glass-icon-btn.is-active)::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    padding: 1px;
+    background: linear-gradient(150deg, var(--edge), var(--edge-soft) 27%, transparent 60%, var(--edge));
+    -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+  }
 }
 #tg-account-link { display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
 #tg-account-link > span { flex:1 1 170px; }
