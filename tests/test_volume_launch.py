@@ -32,7 +32,8 @@ class VolumeLaunchTests(unittest.TestCase):
                     self.assertEqual(stat.S_IMODE(db.stat().st_mode), 0o600)
                     self.assertEqual(stat.S_IMODE(root.stat().st_mode), 0o700)
                     self.assertEqual(stat.S_IMODE(extra.stat().st_mode), 0o644)
-                    self.assertEqual(conn.execute("SELECT id FROM orders").fetchone(), (123,))
+                # A SQLite read can update the -shm read marks. Query after both byte comparisons.
+                self.assertEqual(conn.execute("SELECT id FROM orders").fetchone(), (123,))
             finally:
                 conn.close()
 
