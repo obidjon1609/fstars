@@ -97,10 +97,17 @@ async function run(){
       }
     }
     check(!!card,"missing card");
-    check(w.getComputedStyle($("#rent-gifts-grid")).gridTemplateColumns.split(" ").length===3,"three NFT columns");
+    for (const grid of d.querySelectorAll(".nft-grid")) {
+      const tracks=w.getComputedStyle(grid).gridTemplateColumns;
+      // Hidden tabs retain the computed repeat() form in some engines.
+      check(/^repeat\(2,/.test(tracks) || tracks.split(/\s+/).filter(v=>v.endsWith("px")).length===2,"two NFT columns "+grid.id+" "+tracks);
+    }
+    check(!d.querySelector(".flow-heart, [data-save]"),"unexpected NFT likes");
     check(!$("#rent-gifts-grid").textContent.includes("Ijara e’loni"),"generic listing badge");
     check(d.documentElement.scrollWidth<=width+1,"horizontal overflow");
     if(card) {
+      const art=rect(card.querySelector(".product-media"));
+      check(art.width>=rect($("#rent-gifts-grid")).width*.46 && Math.abs(art.height-art.width)<1,"large square NFT artwork");
       card.scrollIntoView({block:"center",behavior:"instant"});
       await sleep(180);
       for(const selector of [".product-title",".product-price",".product-action-btn"]) {
@@ -112,13 +119,15 @@ async function run(){
       const header=$(".top-bar"), balance=$("#top-balance-value");
       check(parseFloat(w.getComputedStyle(header).borderTopLeftRadius)>=rect(header).height/2,"header capsule");
       check(!/capture/i.test(header.textContent+dock.textContent),"unexpected Capture action");
+      check(rect(header).height===(width>=1024?63:59),"header height "+rect(header).height);
+      check(rect($(".brand-squircle svg")).width===28,"logo size");
       check(rect(header).top>=37,"top safe area");
       check(rect(balance).right <= rect(header).right + 1 && fits(balance),"balance fit");
       check([...d.querySelectorAll(".top-utilities button")].every(el=>rect(el).height>=44 && rect(el).width>=44),"top targets");
       if (width<1024) {
         check(rect(dock).bottom<=height-22,"bottom safe area "+Math.round(height-rect(dock).bottom)+"px");
         check(w.getComputedStyle(dock.parentElement).transform==="none","dock has transformed parent");
-        check(rect(dock).height===52 && parseFloat(w.getComputedStyle(dock).borderTopLeftRadius)>=26,"compact capsule");
+        check(rect(dock).height===59 && parseFloat(w.getComputedStyle(dock).borderTopLeftRadius)>=29.5,"compact capsule");
         const active=dock.querySelector('[aria-current="page"]');
         const pill=rect($(".dock-glider"));
         check(active && Math.abs(pill.left-rect(active).left)<1 && Math.abs(pill.width-rect(active).width)<1,"selection alignment");

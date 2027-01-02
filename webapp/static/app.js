@@ -62,7 +62,7 @@
       accent: "auto",
       glassStyle: "liquid",
       glassEffect: "liquid",
-      refraction: 72,
+      refraction: 84,
       radius: "standard",
       font: "onest",
       density: "comfortable",
@@ -1316,7 +1316,6 @@
   // ----- SECTION 4: NFT GIFT IJARA -----
   function initFavorites() {
     const user = state.user?.user_id;
-    $("#rent-favorites").hidden = !user;
     if (state.favoritesUser === user) return;
     state.favoritesUser = user;
     const stored = flow.preference(user, "favorites");
@@ -1326,43 +1325,22 @@
     updateFavoriteUI();
   }
 
-  function favoriteButton(item) {
-    const saved = state.favorites.has(item.nft_address);
-    return `<button type="button" class="flow-icon flow-heart" data-save="${esc(item.nft_address)}"
-      aria-pressed="${saved}" aria-label="${saved ? "Saqlanganlardan olib tashlash" : "Saqlash"}: ${esc(item.nft_name)}"
-      ${state.user?.user_id ? "" : "hidden"}>${ico("ico-heart", 21)}</button>`;
-  }
-
+  // Keep earlier saved listings accessible without offering new likes.
   function updateFavoriteUI() {
     const button = $("#rent-favorites");
+    button.hidden = !state.user?.user_id || !state.favorites.size;
     button.setAttribute("aria-pressed", String(state.savedOnly));
-    button.innerHTML = ico("ico-heart", 17) + `<span>Saqlanganlar · ${state.favorites.size}</span>`;
-    for (const heart of $$("[data-save]")) {
-      const saved = state.favorites.has(heart.dataset.save);
-      heart.hidden = !state.user?.user_id;
-      heart.setAttribute("aria-pressed", String(saved));
-      const name = heart.getAttribute("aria-label").split(": ").slice(1).join(": ");
-      heart.setAttribute("aria-label", (saved ? "Saqlanganlardan olib tashlash: " : "Saqlash: ") + name);
-    }
+    button.textContent = "Saqlanganlar · " + state.favorites.size;
   }
 
-  function toggleFavorite(item) {
-    if (!state.user?.user_id) return;
-    const key = item.nft_address;
-    if (state.favorites.has(key)) state.favorites.delete(key);
-    else {
-      // Store only public listing data. Always obtain a new server quote before payment.
-      const allowed = ["nft_name","nft_address","number","collection_name","collection_address","model",
-        "backdrop","symbol","preview_url","min_days","max_days","price_per_day_uzs","min_price_uzs"];
-      const saved = Object.fromEntries(allowed.filter(k => item[k] != null).map(k => [k, item[k]]));
-      state.favorites.set(key, saved);
-    }
+  function removeSavedListing(item) {
+    if (!state.user?.user_id || !state.savedOnly || !state.favorites.delete(item.nft_address)) return;
     const persisted = flow.preference(state.user.user_id, "favorites", Array.from(state.favorites.values()));
-    const label = state.favorites.has(key) ? "NFT saqlandi" : "Saqlanganlardan olib tashlandi";
-    showToast(persisted ? label : label + " · Faqat shu seansda");
-    triggerHaptic("light");
+    closeSheet();
+    showToast(persisted ? "Saqlanganlardan olib tashlandi" : "Faqat shu seansda olib tashlandi");
+    if (!state.favorites.size) state.savedOnly = false;
     updateFavoriteUI();
-    if (state.savedOnly) renderRentGiftsGrid();
+    loadRentGifts(true);
   }
 
   function resetRent() {
@@ -1658,7 +1636,7 @@
       state.rentSeenCursors.clear();
       state.rentGifts = [];
       $("#rent-result").textContent = "E’lonlar yuklanmoqda…";
-      grid.innerHTML = Array.from({ length: 9 }, () => `<div class="skeleton-card"></div>`).join("");
+      grid.innerHTML = Array.from({ length: 8 }, () => `<div class="skeleton-card"></div>`).join("");
       updateScrollSentinel("rent", { loading: false, hasMore: false, count: 0 });
     } else {
       updateScrollSentinel("rent", {
@@ -1762,7 +1740,6 @@
     return `<article class="product-card flow-rent-card" data-rental="${esc(item.nft_address)}">
       <div class="product-media">
         ${item.preview_url ? `<img src="${esc(item.preview_url)}" alt="" loading="lazy" decoding="async">` : `<div class="gift-emoji-stage">${ico("ico-nft", 34)}</div>`}
-        ${favoriteButton(item)}
       </div>
       <div class="product-body">
         ${rentStatus(item) ? `<span class="flow-availability" data-state="${flow.availability(item)}">${rentStatus(item)}</span>` : ""}
@@ -1800,14 +1777,9 @@
       ? `Saqlanganlar · ${count}. Narx tafsilotlarda qayta tekshiriladi.`
       : `${count} ta mos e’lon · ${source.length} ta yuklandi`;
     if (!count) {
-      if (saved && !state.favorites.size) {
-        notice(grid, "NFT kartasidagi yurakni bosing. Saqlanganlar shu yerda ko‘rinadi.",
-          () => $("#rent-favorites").click(), "Katalog", false);
-      } else {
-        const more = !saved && state.rentCursor;
-        notice(grid, more ? "Bu sahifada mos e’lon topilmadi. Keyingi sahifani tekshiring." :
-          "Mos NFT topilmadi. Qidiruv yoki filtrlarni o‘zgartiring.", resetRent, "Tozalash", false);
-      }
+      const more = !saved && state.rentCursor;
+      notice(grid, more ? "Bu sahifada mos e’lon topilmadi. Keyingi sahifani tekshiring." :
+        "Mos NFT topilmadi. Qidiruv yoki filtrlarni o‘zgartiring.", resetRent, "Tozalash", false);
     }
     return filtered.length;
   }
@@ -1831,7 +1803,6 @@
       <div class="flow-detail">
         <div class="flow-art">
           ${item.preview_url ? `<img src="${esc(item.preview_url)}" decoding="async" alt="${esc(name)}">` : ico("ico-nft", 60)}
-          ${extend ? "" : favoriteButton(item)}
         </div>
         <div class="flow-caption">
           ${item.collection_name ? `<span>${esc(item.collection_name)}</span>` : ""}
@@ -1839,6 +1810,8 @@
           ${extra ? `<span>${esc(extra)}</span>` : ""}
           ${item.owner_verified === true && item.owner_name ? `<span>Egasi · ${esc(item.owner_name)}</span>` : ""}
           ${address ? `<details><summary>NFT manzili</summary><code>${esc(address)}</code></details>` : ""}
+          ${!extend && state.savedOnly && state.favorites.has(item.nft_address)
+            ? '<button type="button" class="btn-glass" id="remove-saved-listing">Saqlanganlardan olib tashlash</button>' : ""}
           ${extend || !rentStatus(item) ? "" : `<span class="flow-availability">${rentStatus(item)}</span>`}
         </div>
       </div>
@@ -1862,8 +1835,7 @@
           <button class="btn-glass" type="button" id="rent-edit" hidden>O‘zgartirish</button>
           <button type="button" class="btn-obsidian btn-full" id="sheet-rent-buy" disabled>Hisoblanmoqda…</button>
         </div>` : `<p class="flow-state">Bu NFT uchun ijara shartlari hozir mavjud emas. Katalogni yangilang.</p>`}`);
-    const heart = $("#sheet-body [data-save]");
-    if (heart) heart.onclick = () => toggleFavorite(item);
+    $("#remove-saved-listing")?.addEventListener("click", () => removeSavedListing(item));
     if (!canQuote) return;
 
     const editor = $("#rent-editor"), breakdown = $("#rent-quote-breakdown");
@@ -2201,7 +2173,7 @@
         featured.innerHTML = "";
       }
       if (grid) {
-        grid.innerHTML = Array.from({ length: 9 }, () => `<div class="skeleton-card"></div>`).join("");
+        grid.innerHTML = Array.from({ length: 8 }, () => `<div class="skeleton-card"></div>`).join("");
       }
       updateScrollSentinel("nft", { loading: false, hasMore: false, count: 0 });
     } else {
@@ -3457,8 +3429,7 @@
       const key = card.dataset.rental;
       const item = state.rentGifts.find(x => x.nft_address === key) || (state.savedOnly && state.favorites.get(key));
       if (!item) return;
-      if (e.target.closest("[data-save]")) toggleFavorite(item);
-      else openRentSheet(item);
+      openRentSheet(item);
     });
     $("#rent-sort")?.addEventListener("change", (e) => {
       state.rentSort = e.target.value;

@@ -79,19 +79,32 @@ test("launch, Telegram insets, offline status, navigation and scroll restoration
   assert.equal(w.scrollY,285);
 });
 
-test("save on card, remove in detail, clear filters and query collection", async t=>{
-  const {w,$,requests,click} = fixture(t);
-  await pause();
-  click("[data-save]");
+const seedSaved = w => w.localStorage.setItem("fstars.flow.v1:77:favorites", JSON.stringify([listing]));
+
+test("previously saved NFTs remain accessible and removable without a like action", async t=>{
+  const {w,$,click} = fixture(t, undefined, "rent", seedSaved);
+  await pause(60);
+  assert.equal($("#rent-favorites").hidden,false);
   click("#rent-favorites");
-  assert.equal($("[data-save]").getAttribute("aria-pressed"),"true");
   click("[data-rental] .product-action-btn");
   assert.equal($(".flow-detail h3").textContent,listing.nft_name);
-  click("#sheet-body [data-save]");
-  assert.ok(!$("#rent-gifts-grid [data-rental]"));
+  assert.equal($(".flow-heart, [data-save]"),null);
+  click("#remove-saved-listing");
+  await pause(50);
+  assert.equal($("#rent-favorites").hidden,true);
+  assert.equal(w.localStorage.getItem("fstars.flow.v1:77:favorites"),"[]");
+  assert.ok($("[data-rental]"));
+});
+
+test("no likes in cards or details, clear filters and query collection", async t=>{
+  const {w,$,requests,click} = fixture(t);
+  await pause(60);
+  assert.equal($("#rent-favorites").hidden,true);
+  assert.equal($("[data-save], .flow-heart"),null);
+  click("[data-rental] .product-media");
+  assert.equal($(".flow-detail h3").textContent,listing.nft_name);
+  assert.equal($("#sheet-body [data-save], #remove-saved-listing"),null);
   $("#action-sheet").close();
-  click("#rent-favorites");
-  await pause();
   click("#rent-filter-open");
   const form = $("#rent-filters");
   form.elements.min.value="5000";
@@ -446,9 +459,8 @@ test("saved cards reflect a newer unavailability from the provider", async t=>{
   let count=0;
   const {w,$,click,requests}=fixture(t,r=>{
     if (r.path.endsWith("/rent/gifts")) return {result:{items:[{...listing,available:++count===1}]}};
-  });
+  }, "rent", seedSaved);
   await pause(70);
-  click("[data-save]");
   $("#rent-sort").dispatchEvent(new w.Event("change"));
   await pause(65);
   click("#rent-favorites");

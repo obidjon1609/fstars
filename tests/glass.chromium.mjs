@@ -81,7 +81,7 @@ try {
     const capabilities=await page.evaluate(async()=>{
       document.body.classList.remove("is-loading");
       window.lens=window.FStarsGlass.mount();
-      window.lens.configure("liquid",72);
+      window.lens.configure("liquid",84);
       await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
       return {
         renderer:document.documentElement.dataset.lg,
@@ -102,7 +102,7 @@ try {
       if (r > 200 && g > 100 && g < 210 && b < 80) gold++;
     }
     console.log("Gold star pixels", gold);
-    assert.ok(gold >= 60, "Missing filled FStars emblem");
+    assert.ok(gold >= 140, "Missing filled FStars emblem");
     // Position the selection using the actual button geometry, without app startup.
     for(const index of [0,2,1]) {
       const position=await page.evaluate(async index=>{
@@ -148,7 +148,7 @@ try {
       window.lens.configure("solid",30);
       return {same,scale,remaining:document.querySelectorAll("#liquid-glass-defs filter,.lg-art").length};
     });
-    assert.deepEqual(changed,{same:true,scale:10.8,remaining:0});
+    assert.deepEqual(changed,{same:true,scale:12.6,remaining:0});
     await page.close();
   }
   if(!useWebKit) {
@@ -169,6 +169,7 @@ try {
       press("#btn-quick-design");
       await wait();
       const slider=$("#studio-refraction");
+      const initial=slider.value;
       slider.value="85";
       slider.dispatchEvent(new Event("input",{bubbles:true}));
       slider.dispatchEvent(new Event("change",{bubbles:true}));
@@ -193,16 +194,17 @@ try {
           && selection && Math.abs(+selection.getAttribute("x")-pos)<=1;
         modes.push([key, !!valid, getComputedStyle(dock).borderBottomLeftRadius]);
       }
-      return {sizes,scale,saved:saved.refraction,off,modes,errs:window.testErrors};
+      return {sizes,initial,scale,saved:saved.refraction,off,modes,errs:window.testErrors};
     });
     console.log("Studio",JSON.stringify(summary));
-    assert.equal(summary.scale,30.6);
+    assert.equal(summary.initial,"84");
+    assert.equal(summary.scale,35.7);
     assert.equal(summary.saved,85);
     assert.equal(summary.off,true);
     assert.equal(summary.modes.every(m=>m[1]),true);
     assert.equal(summary.modes[0][2],"0px");
     assert.deepEqual(summary.errs,[]);
-    for (const [i,h] of [52,52,52,44].entries()) {
+    for (const [i,h] of [59,59,52,44].entries()) {
       assert.ok(Math.abs(summary.sizes[i][1]-h)<=1,"Control height "+i);
       if(i<3) assert.equal(summary.sizes[i][0],366);
     }

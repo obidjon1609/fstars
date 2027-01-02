@@ -7,9 +7,9 @@
   --safe-top: max(env(safe-area-inset-top, 0px), var(--flow-top, 0px));
   --safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--flow-bottom, 0px));
   --safe-x: max(env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px), var(--flow-x, 0px));
-  --dock-gap: calc(104px + var(--safe-bottom));
+  --dock-gap: calc(111px + var(--safe-bottom));
   --flow-height: var(--tg-viewport-stable-height, 100vh);
-  scroll-padding-block: calc(85px + var(--safe-top)) var(--dock-gap);
+  scroll-padding-block: calc(92px + var(--safe-top)) var(--dock-gap);
 }
 html[data-scheme="dark"][data-theme="creamy"] {
   --bg-cream: #101010;
@@ -70,7 +70,7 @@ body.is-loading .app-shell { transform: none; }
 html .top-bar.liquid-glass-nav {
   top: max(12px, var(--safe-top));
   margin-top: max(12px, var(--safe-top));
-  padding: 4px 6px 4px 10px;
+  padding: 7px 7px 8px 10px;
   width: min(calc(100% - 2 * max(12px, var(--safe-x))), 1360px);
 }
 .top-bar .brand-lockup, .top-bar .glass-icon-btn, .top-bar .glass-balance-btn { min-height: 44px; }
@@ -92,6 +92,7 @@ html .top-bar.liquid-glass-nav {
 }
 html .main-stage { padding-inline: max(12px, var(--safe-x)); }
 html .main-stage { padding-bottom: var(--dock-gap); min-width: 0; }
+html .mobile-dock-content .dock-btn { min-height: 51px; gap: 3px; }
 html .mobile-dock.liquid-glass-nav { bottom: calc(9px + var(--safe-bottom)); }
 html[data-dock="full"] .mobile-dock.liquid-glass-nav { bottom: 0; padding-bottom: calc(7px + var(--safe-bottom)); }
 html .back-top-btn { bottom: var(--dock-gap); }
@@ -180,10 +181,6 @@ html [hidden] { display: none !important; }
 .flow-catalog-tools [aria-pressed="true"] { color: var(--accent-color); background: var(--accent-soft); }
 .flow-icon { display: grid; place-items: center; border: 0; background: transparent; color: var(--ink-secondary); width: 44px; height: 44px; border-radius: 50%; flex-shrink: 0; }
 .flow-rent-card .product-media, .flow-art { position: relative; }
-.flow-heart { position: absolute; z-index: 3; top: 5px; right: 5px; color: #fff; background: rgb(15 14 13 / 77%); border: 1px solid var(--flow-rim); }
-.flow-heart[aria-pressed="true"] { color: #f6c363; }
-.flow-heart svg, #rent-favorites svg { fill: none; }
-.flow-heart[aria-pressed="true"] svg, #rent-favorites[aria-pressed="true"] svg { fill: currentColor; }
 .flow-availability, .flow-result, .flow-terms, #rent-quote-breakdown { font-size: 13px; line-height: 1.5; color: var(--ink-secondary); }
 .flow-availability { font-size: 12px; font-weight: 600; }
 .flow-availability[data-state="available"]::before { content: ""; background: #54b480; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; }
@@ -196,7 +193,7 @@ html [hidden] { display: none !important; }
 .flow-error { color: #ad3232; line-height: 1.45; }
 .flow-error:empty { display: none; }
 html[data-scheme="dark"] .flow-error { color: #ffada6; }
-.flow-art { display: grid; place-items: center; margin-inline: auto; background: var(--glass-well); width: min(100%, 29vh, 268px); aspect-ratio: 1; overflow: hidden; border-radius: var(--radius-lg); }
+.flow-art { display: grid; place-items: center; margin-inline: auto; background: var(--glass-well); width: min(100%, 32vh, 296px); aspect-ratio: 1; overflow: hidden; border-radius: var(--radius-lg); }
 .flow-art img { width: 100%; height: 100%; object-fit: contain; min-height: 0; }
 .flow-caption { text-align: center; gap: 5px; margin-top: 12px; line-height: 1.4; color: var(--ink-secondary); font-size: 14px; overflow-wrap: anywhere; }
 .flow-caption h3 { font-size: clamp(19px,5vw,24px); margin: 0; color: var(--ink-primary); }
@@ -231,8 +228,6 @@ html .glass-sheet .sheet-body { overflow-y: auto; }
 html .product-body .product-title { display: block; -webkit-line-clamp: unset; max-height: none; }
 html .product-body .product-action-btn { margin-top: auto; }
 html .catalog-grid .product-body { flex: 1 1 auto; min-width: 0; }
-html .flow-heart { cursor: pointer; }
-html .flow-heart svg { width: 21px; height: 21px; }
 html .flow-rent-card { cursor: pointer; }
 html button:disabled { cursor: default; }
 html .seg-btn, .flow-history-filter button, .glider { transition-duration: 180ms; }
@@ -264,25 +259,25 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] ::before, html[data-m
   transition: none !important; animation: none !important; scroll-behavior: auto !important;
 }
 
-/* NFT cards stay in three equal tracks, including phones and Telegram's inset view. */
+/* Keep NFT artwork in two equal columns independently of gift catalog preferences. */
 html[data-grid] :is(#rent-gifts-grid, #nft-gifts-grid, #nft-my-grid) {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: clamp(6px, 2vw, 14px);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(10px, 2.8vw, 18px);
 }
 html[data-grid] .nft-grid .product-card { min-width: 0; flex-direction: column; }
 html[data-grid] .nft-grid .product-media { width: 100%; height: auto; aspect-ratio: 1; }
 html[data-grid] .nft-grid .product-price-row { flex-wrap: wrap; min-width: 0; }
 @media (max-width: 535px) {
-  html[data-grid] .nft-grid .product-body { padding: clamp(6px, 1.7vw, 10px); gap: 5px; }
+  html[data-grid] .nft-grid .product-body { padding: clamp(9px, 2.6vw, 13px); gap: 6px; }
   html[data-grid] .nft-grid .product-body :is(.product-title,.product-price) {
-    font-size: clamp(12px, 3.1vw, 15px); letter-spacing: -.015em;
+    font-size: clamp(14px, 3.7vw, 16px); letter-spacing: -.015em;
   }
   html[data-grid] .nft-grid .product-body :is(.product-meta-line,.product-subprice,.field-meta,.flow-availability) {
-    font-size: 11px; max-width: 100%; padding-inline: 0; white-space: normal; overflow-wrap: anywhere;
+    font-size: 12px; max-width: 100%; padding-inline: 0; white-space: normal; overflow-wrap: anywhere;
   }
   html[data-grid] .nft-grid .product-action-btn {
-    width: 100%; min-width: 0; min-height: 44px; height: auto; font-size: 12px; padding: 6px 3px;
+    width: 100%; min-width: 0; min-height: 44px; height: auto; font-size: 13px; padding: 7px 4px;
   }
   html[data-grid] .nft-grid .product-action-btn svg { display: none; }
 }
@@ -292,27 +287,39 @@ html[data-scheme="dark"] .liquid-glass-nav .seg-glider {
 
 /* One neutral capsule material, shared by the live and artwork lenses. */
 html[data-scheme="dark"] :is(.mobile-dock, .top-bar) {
-  --lens-fill: linear-gradient(180deg, rgb(53 53 55 / 70%), rgb(78 78 80 / 70%));
-  --lens-ink: #fafafa;
-  --lens-selection: linear-gradient(165deg, rgb(255 255 255 / 10%), rgb(255 255 255 / 19%));
-  --lens-button: rgb(255 255 255 / 8%);
+  --lens-fill: linear-gradient(175deg, rgb(124 132 146 / 70%), rgb(76 82 94 / 68%) 43%, rgb(97 106 120 / 70%));
+  --lens-ink: #fff;
+  --lens-selection: linear-gradient(155deg, rgb(255 255 255 / 24%), rgb(255 255 255 / 10%) 55%, rgb(255 255 255 / 20%));
+  --lens-button: rgb(255 255 255 / 13%);
   --edge: rgb(255 255 255 / 34%);
   --edge-soft: rgb(255 255 255 / 8%);
 }
 html[data-scheme="light"] :is(.mobile-dock, .top-bar) {
-  --lens-fill: linear-gradient(180deg, rgb(255 255 255 / 70%), rgb(219 221 225 / 70%));
+  --lens-fill: linear-gradient(175deg, rgb(255 255 255 / 76%), rgb(232 239 248 / 70%) 48%, rgb(253 254 255 / 74%));
   --lens-ink: #202124;
   --lens-selection: linear-gradient(165deg, rgb(255 255 255 / 80%), rgb(255 255 255 / 48%));
   --lens-button: rgb(255 255 255 / 38%);
   --edge: rgb(255 255 255 / 88%);
   --edge-soft: rgb(33 37 43 / 14%);
 }
-html :is(.mobile-dock, .top-bar) { color: var(--lens-ink); }
+html :is(.mobile-dock, .top-bar) {
+  --lens-depth: 21;
+  color: var(--lens-ink);
+}
+html[data-scheme="dark"] :is(.top-bar, .mobile-dock) { text-shadow: 0 1px 2px rgb(0 0 0 / 55%); }
+html[data-scheme="dark"] :is(.top-bar, .mobile-dock) button { text-shadow: inherit; }
 .top-bar :is(.glass-icon-btn, .glass-balance-btn, .balance-label, .balance-ico, .brand-sub),
 html .top-bar .glass-icon-btn.is-active,
 html .mobile-dock .dock-btn,
 html .top-bar #desktop-nav .nav-segment { color: var(--lens-ink); }
-.top-bar .brand-squircle { border-radius: 50%; }
+.top-bar .brand-squircle {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: #111622;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 22%);
+}
+.top-bar .brand-name { color: var(--lens-ink); font-weight: 800; }
 .top-bar .glass-icon-btn { position: relative; background: transparent; }
 .top-bar .glass-icon-btn svg { width: 20px; height: 20px; }
 .top-bar .brand-lockup { gap: 6px; }
